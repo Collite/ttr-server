@@ -30,6 +30,7 @@ import org.tatrman.automation.api.graphRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.AUTOMATION_AUTH
@@ -162,6 +163,7 @@ class PieceReadersSpec :
         "by a run it is the bundle the run was pinned to, after another one is served, for as long as it is kept" {
             replica("r0").use { r ->
                 val first = r.refresh().id
+                r.rig.engine.start()
                 val preview = runBlocking { r.bundles.refresh(SLOT, checkNotNull(Caller.of(maya))) }.bundle.id
                 val run = r.ask("one")
                 val trial = r.ask("two", """, "slot": "$SLOT", "dryRun": true""", maya)
@@ -191,11 +193,13 @@ class PieceReadersSpec :
                             it.getObject(1, UUID::class.java)
                         }.single()
                 r.graph("?runId=$run") shouldBe "404 bundle_unknown"
-                // Files that an earlier version took and this one does not.
+                // Files that an earlier version took and this one does not. The sum fits, so none is damaged.
+                val manifest = "{}".toByteArray()
                 r.rig.execute(
-                    "UPDATE automation.bundle_files SET content = ? " +
+                    "UPDATE automation.bundle_files SET content = ?, sha256 = ? " +
                         "WHERE bundle_id LIKE 'preview:%' AND path LIKE '%/release_order.bundle/manifest.json'",
-                    "{}".toByteArray(),
+                    manifest,
+                    Fingerprints.sha256(manifest),
                 ) shouldBe 1
                 val trial =
                     r.rig

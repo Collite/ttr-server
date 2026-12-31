@@ -103,7 +103,12 @@ class WorkflowGraphSpec :
                     paths.size shouldBe piece.steps.size
                     graph.all("edges").filter { it.word("from") !in paths || it.word("to") !in paths }.shouldBeEmpty()
                     // All but the first are led to, for these samples have nothing behind an end.
-                    val led = graph.all("edges").filter { it.word("kind") != "uses" }.map { it.word("to") }.toSet()
+                    val led =
+                        graph
+                            .all("edges")
+                            .filter { it.word("kind") != "uses" }
+                            .map { it.word("to") }
+                            .toSet()
                     (paths.toSet() - led) shouldBe setOf(paths.first())
                     for (expression in piece.steps.mapNotNull { it.expr }) "$graph" shouldNotContain expression
                 }

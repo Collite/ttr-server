@@ -78,7 +78,12 @@ class Instances(
             /** Null for a text that no page has given. */
             fun of(text: String): Cursor? =
                 runCatching {
-                    val (at, run) = Base64.getUrlDecoder().decode(text).toString(UTF_8).split(' ')
+                    val (at, run) =
+                        Base64
+                            .getUrlDecoder()
+                            .decode(text)
+                            .toString(UTF_8)
+                            .split(' ')
                     Cursor(Instant.parse(at), UUID.fromString(run)).takeIf {
                         // The database knows fewer years than the text can name.
                         it.text() == text && it.startedAt.atOffset(ZoneOffset.UTC).year in 1..9999

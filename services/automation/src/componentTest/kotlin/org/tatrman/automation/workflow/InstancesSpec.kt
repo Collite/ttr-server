@@ -26,8 +26,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.instanceRoutes
@@ -158,8 +162,15 @@ class InstancesSpec :
                         val run = a.ask("lines_of_each")
                         try {
                             check(reached.await(60, TimeUnit.SECONDS)) { "the run did not get to its innermost step" }
-                            // The loops, the rounds, the do and the step in it are all begun and none has ended.
-                            a.rig.journal(run).count { " started" in it } shouldBe 6
+                            // Both rounds, the do and the step in it are begun, and none has ended.
+                            val begun = a.rig.journal(run).filter { " started" in it }
+                            begun.map { it.substringBefore(' ') } shouldBe
+                                listOf(
+                                    "for_each_1[0]",
+                                    "for_each_1[0]/per_line[0]",
+                                    "for_each_1[0]/per_line[0]/said",
+                                    "for_each_1[0]/per_line[0]/said/block",
+                                )
                             val (status, one) = b.get("/$run")
                             withClue("$one") {
                                 status shouldBe 200
@@ -206,9 +217,14 @@ class InstancesSpec :
         }
 
         "a step that failed says how, in the service's own words" {
+            // Not one of the codes for which the step is entered again.
+            val code = buildJsonObject { put("code", "INTERNAL") }
             val door =
                 RoundsDoor {
-                    if (it.label == "blocks") listOf(listOf(1L, "stock")) else error("host erp-7 is not there")
+                    if (it.label != "blocks") {
+                        throw AutomationException(ErrorCode.DOOR_REFUSED, "host erp-7 is not there", code)
+                    }
+                    listOf(listOf(1L, "stock"))
                 }
             asCaller {
                 replica("r0", door).use { r ->
@@ -218,7 +234,14 @@ class InstancesSpec :
                     r.sealed(run)
                     val one = r.get("/$run").second
                     withClue("$one") {
-                        one.getValue("steps").jsonArray.count { "failure" in it.jsonObject } shouldBe 1
+                        one
+                            .getValue("steps")
+                            .jsonArray
+                            .map { it.jsonObject }
+                            .single { it.text("path") == "for_each_1[0]/lines" }
+                            .getValue("failure")
+                            .jsonObject
+                            .text("message") shouldBe "INTERNAL: the query service failed"
                         "$one" shouldNotContain "erp-7"
                         "$one" shouldContain "\"kind\":\"step\""
                     }
@@ -421,4 +444,5 @@ class InstancesSpec :
     })
 
 private val BASE = Instant.parse("2025-01-01T01:00:00Z")
+
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
