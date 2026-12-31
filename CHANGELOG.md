@@ -69,11 +69,11 @@ outside this repo could notice is in.
   which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
   `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
   (`AUTOMATION_OPS_REVIEW_ROLES`, in the chart `automation.ops.reviewRoles`), which is empty by default. The package `automation.ops` has the
-  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again. **Before the update,** when a
-  deployment has a `review`:
-  - **It needs a new approval, once:** the share is now a part of its fingerprint.
-  - **A commit is refused** when the parameter is missing, is no decimal from 0 to 1 with four digits at most, or is there twice with
-    different values. Until now nothing looked at it.
+  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again. When a deployment has a `review`:
+  - **Before the update look at its parameter.** A commit is refused when the parameter is missing, is no decimal from 0 to 1 with four
+    digits at most, or is there twice with different values. Until now nothing looked at it.
+  - **After the update approve the deployment again, once.** The share is now a part of its fingerprint, and a request for the deployment
+    is `409 not_approved` until then.
   - Runs that an older version admitted are not drawn from.
 
   More in the [reference](docs/reference/units/automation.md#the-review-of-decisions). **Update with all replicas stopped (`Recreate`).**

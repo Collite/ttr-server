@@ -1203,7 +1203,7 @@ what the table says.
 | `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates. `error` and `sends`: what a target said, in its own words, and a database names the key of a row that it refused |
 | `automation.verdict_rows` | a row for each verdict, with its candidate |
 | `automation.review_items` | `candidate` of each decision that was [drawn for a person](#the-review-of-decisions), and `note`, a person's own text. An item whose time is over is not shown, and is still there |
-| `automation.run_protocol` | the `note` of a review too. What each step was given and what it read. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
+| `automation.run_protocol` | what each step was given and what it read, and the `note` of a review. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |
 | `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
 | `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
@@ -1435,9 +1435,10 @@ meanwhile, so a service with very many runs is updated when little is asked of i
 
 ### The review of decisions
 
-A deployment says of which decisions a person looks at a share: `review: { release: released_sample }` names for the route `release`
-the parameter that holds the share. When a run has ended, the service draws from its decisions, and a person with a role in
-`ops.reviewRoles` says of each drawn one whether it was right. **A verdict is a record. Nothing that the run did changes by it.**
+The `review` of a deployment says for which routes a person looks at a share of the decisions: `review: { release: released_sample }`
+names, for the route `release`, the parameter that holds the share. When a run has ended, the service draws from its decisions, and a
+person with a role in `ops.reviewRoles` says of each drawn one whether it was right. **A verdict is a record. Nothing that the run did
+changes by it.**
 
 ```json
 {"itemId": "…", "runId": "…", "workflow": "release_all", "step": "per_block[2]/verdict", "candidate": {"block_id": 7},
