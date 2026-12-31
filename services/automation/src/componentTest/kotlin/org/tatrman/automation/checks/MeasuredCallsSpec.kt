@@ -55,9 +55,8 @@ class MeasuredCallsSpec :
             start: Boolean = true,
             compared: Boolean = true,
             block: (CheckRig) -> Unit,
-        ) = CheckRig(main, changed, start = start, compared = compared).use {
+        ) = CheckRig(main, changed, start = start, compared = compared, answering = { HOLD }).use {
             it.preview(maya)
-            it.gateway.answering = { HOLD }
             block(it)
         }
 
