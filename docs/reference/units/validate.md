@@ -7,6 +7,12 @@ plus the list of security rules it applied (`SecurityRuleApplied`), which the ex
 - **Security.** Row-level policies wrap each matching table scan in a filter; [column rules](#column-rules) reject
   (`deny`) or give out another value (`mask`). A policy that applies to a caller and cannot be enforced for it refuses the plan (`access_denied`, then the
   reason) instead of running without the predicate.
+- **Plain names.** A collation, a type or a table hint in a question has to be a plain name, otherwise the plan is
+  refused (`name_not_plain`): a collation of letters, digits and `_` (more signs follow in a later version); in
+  `CONVERT` and `TRY_CONVERT` one of SQL Server's own types, with at most two numbers or `MAX` in brackets, and as the
+  style a written number; one of SQL Server's own table hints, with names or numbers as options and no comment. Put an
+  index name with signs other than A to Z, digits and `_` in brackets, `INDEX([IX_ZÁKAZNÍK])`, and a comma between two
+  hints when one of them has options.
 - **Row cap.** A limit on every answer, see [Row caps](#row-caps).
 - **Strict coercion** (request option `strict_coercion`): rejects implicit type widening the database would do
   silently (`strict_coercion_rejected`).

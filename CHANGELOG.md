@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`validate`: a collation, a type or a table hint in a question has to be a plain name.** Another one is refused with `name_not_plain`,
+  and the message says which of the three it is. In this version a collation may have letters, digits and `_`; more signs follow in a
+  later one. **After the update** these are refused too: in `CONVERT` and `TRY_CONVERT` a type of your own, and a style that is not a
+  written number; in `WITH (…)` a comment, an index name with signs other than A to Z, digits and `_` that is not in brackets, and an
+  index and another hint without a comma between them. More in the [reference](docs/reference/units/validate.md).
 - **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
   name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
   look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With
