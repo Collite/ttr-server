@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
+  name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
+  look for `model-load warning` in the log and correct what it names: a later version can refuse such a model. With
+  `METADATA_STRICT_SWAP=false` there is no report and no such warning. More in the
+  [reference](docs/reference/units/metadata.md#model-loading).
 - **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
   `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
   entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
