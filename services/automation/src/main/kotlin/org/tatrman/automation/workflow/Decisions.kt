@@ -379,8 +379,9 @@ class Decisions(
             val told = Answer(ask.name, recipe.keyColumns, answer, ask.key, remarks.takeIf { typing != null })
             fits(candidates, answer)
             val verdicts = Verdicts(ask.name, told.rows)
-            // What it was made from: the rows of the parts and of the sets that are given, and what an LLM typed.
-            val given = parts.mapKeys { it.key.name } + sets + typed.associate { it.name to it.table }
+            // What it was made from: the rows that were read, also those that only an LLM was asked about, the sets that
+            // are given, and what an LLM typed.
+            val given = read.mapKeys { it.key.name } + sets + typed.associate { it.name to it.table }
             val more =
                 mapOf(
                     "decision" to verdicts.counts(),

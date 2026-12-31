@@ -489,8 +489,10 @@ private fun line(route: String): JsonObject =
         """{"status": "done", "decisions": [{"step": "verdict", "candidate": {"line_id": 1}, "route": "$route"}]}""",
     )
 
-/** A loop: its set is staged, so that a store can hold it. */
-private fun loops(result: String = """{"status": "partial"}"""): JsonObject =
+/** A loop, whose only round fails: its set is staged, so that a store can hold it. */
+private fun loops(
+    result: String = """{"status": "failed", "rounds": [{"step": "per_block", "round": 0, "outcome": "failed"}]}""",
+): JsonObject =
     goldenCase(
         "a credit block",
         """{"workflow": "release_each", "key": {"order": 3}}""",

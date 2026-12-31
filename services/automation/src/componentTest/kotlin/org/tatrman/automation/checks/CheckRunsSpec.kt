@@ -722,7 +722,7 @@ class CheckRunsSpec :
                     "it",
                     """{"workflow": "release_each", "key": {"order": 3}}""",
                     """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}""",
-                    """{"status": "partial"}""",
+                    """{"status": "failed", "rounds": [{"step": "per_block", "round": 0, "outcome": "failed"}]}""",
                 )
             val config = ChecksConfig(caseTimeout = Duration.ofSeconds(2))
             val answer = answer("workflow", "release_each", case, config = config, staging = slow)
@@ -789,7 +789,7 @@ class CheckRunsSpec :
                     "it",
                     """{"workflow": "release_each", "key": {"order": 3}}""",
                     """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}""",
-                    """{"status": "partial"}""",
+                    """{"status": "failed", "rounds": [{"step": "per_block", "round": 0, "outcome": "failed"}]}""",
                 )
             val answer = answer("workflow", "release_each", case, staging = store)
             away.get() shouldBe false
@@ -814,6 +814,8 @@ class CheckRunsSpec :
                     case.text("reason") shouldContain "could not be started"
                 }
                 rig.runs().shouldBeEmpty()
+                // The next commit has all its files.
+                rig.next()
                 rig.checked("workflow:decide_line").text("state") shouldBe "done"
             }
         }
