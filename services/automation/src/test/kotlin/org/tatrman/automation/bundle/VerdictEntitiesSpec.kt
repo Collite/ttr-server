@@ -12,6 +12,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import org.tatrman.automation.Logged
 import org.tatrman.automation.config.PreviewsConfig
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TokenKind
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
@@ -173,16 +175,17 @@ class VerdictEntitiesSpec :
             later.bundle(id)?.id shouldBe id
         }
 
+        val said =
+            "recipe wish_block: its verdicts were of the package automation.generated and are now of " +
+                "orders.generated, in the same table $entity. If this is another recipe, give it another name. " +
+                "If it has moved, name the new package in TRANSLATE_PLACED_PACKAGES"
+
         "a recipe whose entity is of another package than in the served bundle is named, in the answer and in the log" {
             val moved = WorkflowBundles.compiledNow().apply { movedTo("orders.generated") }
             val bundles = replica(MemoryBook(), listOf(WorkflowBundles.compiledNow(), moved, moved))
             Logged().use { log ->
                 val first = bundles.refresh().bundle
                 first.warnings.shouldBeEmpty()
-                val said =
-                    "recipe wish_block: its verdicts were of the package automation.generated and are now of " +
-                        "orders.generated, in the same table $entity. If this is another recipe, give it another " +
-                        "name. If it has moved, name the new package in TRANSLATE_PLACED_PACKAGES"
                 bundles.refresh().bundle.warnings shouldBe listOf(said)
                 bundles.served.shouldNotBeNull().warnings shouldBe listOf(said)
                 log.of(Bundles::class.java) shouldBe listOf("automation: $said")
@@ -192,6 +195,35 @@ class VerdictEntitiesSpec :
                     it.bundle.warnings.shouldBeEmpty()
                 }
             }
+        }
+
+        "a preview names it too, against what is served" {
+            val moved = WorkflowBundles.compiledNow().apply { movedTo("orders.generated") }
+            val branch = "model/maya/1"
+            val head = "b".repeat(40)
+            val proof = ChangePreviewProof("00000000-0000-0000-0000-000000000001", "17", "refs/heads/$branch", head, 1)
+            val bundles =
+                Bundles(
+                    "master",
+                    PreviewsConfig(listOf("model/maya/*"), 24),
+                    { WorkflowBundles.checkout(WorkflowBundles.compiledNow()) },
+                    WorkflowBundles.loader(),
+                    MemoryBook(),
+                    previewAuthority = ChangePreviewAuthority { _, _, _ -> proof },
+                    previewSource =
+                        PreviewBundleSource { _, _, load ->
+                            load(WorkflowBundles.checkout(moved, commit = head, branch = branch))
+                        },
+                    refreshRoles = setOf("ops"),
+                )
+            val served = bundles.refresh().bundle
+            val maya =
+                Caller("sub-maya", "maya", setOf("ops"), TokenKind.PERSON, "unused", issuer = "https://realm.test")
+            val preview = bundles.refresh(branch, maya).bundle
+            preview.kind shouldBe BundleKind.PREVIEW
+            preview.warnings shouldBe listOf(said)
+            bundles.served shouldBe served
+            served.warnings.shouldBeEmpty()
         }
 
         "the first bundle of a service says nothing of packages" {
