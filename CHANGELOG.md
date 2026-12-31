@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
+  connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
+  exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
+  Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.api
 
+import org.tatrman.automation.EndOfMemory
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -33,6 +34,9 @@ data class HealthReport(
 /** What the health report reads. */
 interface HealthSources {
     fun dbReachable(): Boolean
+
+    /** This replica is stopping: it takes nothing new, and ends what it has begun. */
+    fun draining(): Boolean
 
     /** False when the service cannot do its work before it is started again. */
     fun working(): Boolean
@@ -87,7 +91,8 @@ data class ProbeStatus(
 )
 
 /**
- * `/health` (liveness: the process answers, and only a new one could do more), `/ready` (the ledger answers) and
+ * `/health` (liveness: the process answers, and only a new one could do more), `/ready` (the ledger answers, and the replica
+ * is not stopping) and
  * `/automation/health`.
  */
 fun Route.healthRoutes(sources: HealthSources) {
@@ -99,7 +104,10 @@ fun Route.healthRoutes(sources: HealthSources) {
         }
     }
     get("/ready") {
-        val ready = runCatching { sources.dbReachable() }.getOrDefault(false)
+        // Kubernetes knows of a stop that it asked for, and not of one by which the service ends itself.
+        val ready =
+            !sources.draining() &&
+                runCatching { sources.dbReachable() }.onFailure(EndOfMemory::tell).getOrDefault(false)
         if (ready) {
             call.respond(
                 ProbeStatus("UP"),
@@ -113,6 +121,7 @@ fun Route.healthRoutes(sources: HealthSources) {
             try {
                 healthReport(sources)
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 log.warn("health: a source failed; answering DOWN{}", e.databaseError(), e)
                 HealthReport("DOWN", null, null, refreshFailed = false, paused = sources.pausedByInstallation())
             }

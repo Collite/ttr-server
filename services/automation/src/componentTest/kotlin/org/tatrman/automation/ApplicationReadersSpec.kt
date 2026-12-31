@@ -539,7 +539,8 @@ class ApplicationReadersSpec :
                 // This notification starts shutdown, before the engine has drained its HTTP calls.
                 // The former Stopping subscription closed the real application pool at this point.
                 installed.monitor.raise(ApplicationStopping, installed)
-                client.get("/ready").status shouldBe HttpStatusCode.OK
+                // No new call is sent here any more; those that still come are answered.
+                client.get("/ready").status shouldBe HttpStatusCode.ServiceUnavailable
                 for ((suffix, bearer) in listOf("" to token, "/protocol" to operator, "/batch" to token)) {
                     client.get("/automation/runs/$id$suffix") { bearerAuth(bearer) }.status shouldBe HttpStatusCode.OK
                 }

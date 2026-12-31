@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.staging
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.*
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.databaseError
@@ -22,6 +23,7 @@ class StagingSweeper(
                         withContext(Dispatchers.IO) { retention.sweep(id, store::deleteRun) }
                     }
                 } catch (e: Exception) {
+                    EndOfMemory.tell(e)
                     log.warn("staging cleanup failed for run {}; the next pass will retry{}", id, e.databaseError(), e)
                 }
             }

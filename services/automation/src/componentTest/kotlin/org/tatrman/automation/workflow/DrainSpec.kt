@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
 import com.typesafe.config.ConfigValueFactory
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.jsonObject
+import org.slf4j.LoggerFactory
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.SilentProxy
 import org.tatrman.automation.config.WorkflowConfig
@@ -113,6 +117,39 @@ class DrainSpec :
                     drained.get(10, TimeUnit.SECONDS) shouldBe true
                     rig.locked("replica-0") shouldBe 0
                 } finally {
+                    gate.countDown()
+                    stopping.shutdown()
+                }
+            }
+        }
+
+        "a stop without memory for its own first part still waits for the write in flight" {
+            val gate = CountDownLatch(1)
+            val broken =
+                object : AppenderBase<ILoggingEvent>() {
+                    override fun append(event: ILoggingEvent) {
+                        if ("is stopping" in event.message) throw OutOfMemoryError("Java heap space")
+                    }
+                }.apply { start() }
+            val log = LoggerFactory.getLogger(WorkflowEngine::class.java) as Logger
+            WorkflowRig.rig(held(gate)) { rig ->
+                val run = rig.request("held")
+                await("the call is in flight") { calls.takeIf { it.size == 1 } }
+                val stopping = Executors.newSingleThreadExecutor()
+                log.addAppender(broken)
+                try {
+                    val drained = stopping.submit<Boolean> { rig.engine.drain() }
+                    Thread.sleep(1_000)
+                    drained.isDone shouldBe false
+                    gate.countDown()
+                    drained.get(10, TimeUnit.SECONDS) shouldBe true
+                    rig.locked("replica-0") shouldBe 0
+                    rig
+                        .rows("SELECT effect FROM automation.effects WHERE run_id = ? AND step_path = 'release'", run) {
+                            it.getString(1)
+                        }.shouldContainExactly("done_confirmed")
+                } finally {
+                    log.detachAppender(broken)
                     gate.countDown()
                     stopping.shutdown()
                 }

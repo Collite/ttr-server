@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -195,6 +196,7 @@ class Bundles(
                 refused = null
                 log.info("automation: served now follows {}", bundle.id)
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 refreshFailed = true
                 refused = slot.bundleId to clock.instant().plus(TRY_AGAIN)
                 refreshed(NOT_FOLLOWED)
@@ -455,6 +457,7 @@ class Bundles(
             try {
                 source.checkout(branch)
             } catch (e: CheckoutFailedException) {
+                EndOfMemory.tell(e)
                 refreshFailed = true
                 log.warn("automation: refresh of {} failed: {}", branch, e.message)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, e.message ?: "checkout failed")
@@ -530,7 +533,8 @@ class Bundles(
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
                     load(checkout, BundleKind.PREVIEW).also { files = BundleFiles.read(checkout.root, it.passedOver) }
                 }
-            } catch (_: CheckoutFailedException) {
+            } catch (e: CheckoutFailedException) {
+                EndOfMemory.tell(e)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")
             }
         if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()
@@ -618,6 +622,7 @@ internal fun CoroutineScope.launchPreviewEviction(
         try {
             bundles.evictIdlePreviews()
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: it would end the evictions until the next start. There may be no memory to report it, and what
             // the report ends with, which can be this same error, is let go.
             try {
