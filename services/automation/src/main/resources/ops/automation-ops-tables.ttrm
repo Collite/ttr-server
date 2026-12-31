@@ -198,6 +198,7 @@ def table ops_admission_refusals { description: "What callers were refused",
 }
 
 // The operator's lists. None of them has a trial on a preview or a check.
+// Each names its table in full: a bare name is looked up in the schema `dbo`.
 
 def query writes_not_confirmed {
     description: "Writes that may or may not have happened",
@@ -208,7 +209,7 @@ def query writes_not_confirmed {
     ],
     sourceText: """sql
 SELECT run_id, workflow, step_path, operation, why, origin, dry_run, started_at, finished_at
-FROM ops_effects
+FROM db.automation.ops_effects
 WHERE effect = 'done_not_confirmed' AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
 ORDER BY started_at DESC
 """
@@ -223,7 +224,7 @@ def query runs_failed {
     ],
     sourceText: """sql
 SELECT id, workflow, started_at, sealed_at, failure_step, failure_kind, origin, request_key, dry_run
-FROM ops_runs
+FROM db.automation.ops_runs
 WHERE status = 'failed' AND workflow IS NOT NULL AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
 ORDER BY workflow, started_at DESC
 """
@@ -238,7 +239,7 @@ def query runs_partial {
     ],
     sourceText: """sql
 SELECT id, workflow, started_at, sealed_at, failure_step, failure_kind, origin, request_key, dry_run
-FROM ops_runs
+FROM db.automation.ops_runs
 WHERE partial = TRUE AND workflow IS NOT NULL AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
 ORDER BY workflow, started_at DESC
 """
@@ -253,7 +254,7 @@ def query approvals_needed {
     ],
     sourceText: """sql
 SELECT run_id, workflow, step_path, operation, request_key, origin, dry_run, started_at
-FROM ops_effects
+FROM db.automation.ops_effects
 WHERE effect = 'needs_approval' AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
 ORDER BY started_at DESC
 """
@@ -264,7 +265,7 @@ def query callbacks_undelivered {
     language: SQL,
     sourceText: """sql
 SELECT id, run_id, workflow, client, address, correlation, attempts, last_error, sealed_at
-FROM ops_callbacks
+FROM db.automation.ops_callbacks
 WHERE state = 'undelivered'
 ORDER BY sealed_at DESC
 FETCH FIRST 1000 ROWS ONLY
@@ -279,7 +280,7 @@ def query runs_unsealed_old {
     ],
     sourceText: """sql
 SELECT id, workflow, started_at, deadline, status, origin, dry_run
-FROM ops_runs
+FROM db.automation.ops_runs
 WHERE sealed_at IS NULL AND deadline < {now} AND slot IS NULL AND kind <> 'check'
 ORDER BY deadline
 FETCH FIRST 1000 ROWS ONLY
@@ -296,7 +297,7 @@ def query runs_by_origin {
     ],
     sourceText: """sql
 SELECT id, workflow, status, partial, started_at, sealed_at, failure_step, failure_kind, request_key, dry_run
-FROM ops_runs
+FROM db.automation.ops_runs
 WHERE origin = {origin} AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
 ORDER BY started_at DESC
 """
@@ -314,7 +315,7 @@ def query runs_by_key {
     ],
     sourceText: """sql
 SELECT run_id, status, partial, started_at, sealed_at, origin, dry_run
-FROM ops_run_keys
+FROM db.automation.ops_run_keys
 WHERE workflow = {workflow} AND field_name = {field} AND field_value = {content}
   AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
 ORDER BY started_at DESC
@@ -330,27 +331,27 @@ def query counts_by_route_and_effect {
     ],
     sourceText: """sql
 SELECT workflow, 'decision' AS counted, route AS outcome, COUNT(*) AS how_many
-FROM ops_decisions
+FROM db.automation.ops_decisions
 WHERE route IS NOT NULL AND dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
 GROUP BY workflow, route
 UNION ALL
 SELECT workflow, 'refused_candidate' AS counted, refused_reason AS outcome, COUNT(*) AS how_many
-FROM ops_decisions
+FROM db.automation.ops_decisions
 WHERE route IS NULL AND dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
 GROUP BY workflow, refused_reason
 UNION ALL
 SELECT workflow, 'write' AS counted, COALESCE(effect, state) AS outcome, COUNT(*) AS how_many
-FROM ops_effects
+FROM db.automation.ops_effects
 WHERE dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND run_started_at >= {since} AND run_started_at < {until}
 GROUP BY workflow, COALESCE(effect, state)
 UNION ALL
 SELECT workflow, 'run' AS counted, CASE WHEN partial = TRUE THEN 'partial' ELSE status END AS outcome, COUNT(*) AS how_many
-FROM ops_runs
+FROM db.automation.ops_runs
 WHERE dry_run = FALSE AND slot IS NULL AND kind <> 'check' AND workflow IS NOT NULL AND started_at >= {since} AND started_at < {until}
 GROUP BY workflow, CASE WHEN partial = TRUE THEN 'partial' ELSE status END
 UNION ALL
 SELECT workflow, 'failure' AS counted, failure_kind AS outcome, COUNT(*) AS how_many
-FROM ops_runs
+FROM db.automation.ops_runs
 WHERE dry_run = FALSE AND slot IS NULL AND kind <> 'check' AND failure_kind IS NOT NULL AND started_at >= {since} AND started_at < {until}
 GROUP BY workflow, failure_kind
 """
@@ -365,7 +366,7 @@ def query admission_refused {
     ],
     sourceText: """sql
 SELECT refused_at, client, principal, code, workflow, request_id, request_key
-FROM ops_admission_refusals
+FROM db.automation.ops_admission_refusals
 WHERE refused_at >= {since} AND refused_at < {until}
 ORDER BY refused_at DESC
 """

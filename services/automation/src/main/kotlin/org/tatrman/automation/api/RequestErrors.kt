@@ -35,6 +35,7 @@ enum class RequestErrorCode(
     USER_NOT_ACCEPTED("user_not_accepted", HttpStatusCode.UnprocessableEntity),
     NO_GRANT("no_grant", HttpStatusCode.Forbidden),
     NOT_APPROVED("not_approved", HttpStatusCode.Conflict),
+    REQUEST_TOO_LARGE("request_too_large", HttpStatusCode.PayloadTooLarge),
     KEY_INVALID("key_invalid", HttpStatusCode.UnprocessableEntity),
     CALLBACK_ADDRESS_NOT_ALLOWED("callback_address_not_allowed", HttpStatusCode.UnprocessableEntity),
     REQUEST_UNKNOWN("request_unknown", HttpStatusCode.NotFound),

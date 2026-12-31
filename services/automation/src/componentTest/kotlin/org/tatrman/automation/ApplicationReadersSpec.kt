@@ -3,12 +3,16 @@ package org.tatrman.automation
 
 import com.typesafe.config.ConfigFactory
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopping
+import io.ktor.server.routing.HttpMethodRouteSelector
+import io.ktor.server.routing.getAllRoutes
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.*
@@ -532,6 +536,44 @@ class ApplicationReadersSpec :
             }
             api(overrides = "automation.retention.protocolDays = 2\nautomation.clock.skew = 36h") { _ ->
                 client.get(path) { bearerAuth(operator) }.status shouldBe HttpStatusCode.Gone
+            }
+        }
+
+        "every route that takes a body has a limit for it" {
+            api("automation { devRoutes = true, maxRequestBytes = 65536 }") { installed ->
+                val taking = listOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete)
+                // What is no part of a path stands in parentheses.
+                val noPath = Regex("""/\([^)]*\)""")
+                val name = Regex("""\{\w+}""")
+                val routes =
+                    installed.routing { }.getAllRoutes().mapNotNull { route ->
+                        val method = (route.selector as? HttpMethodRouteSelector)?.method
+                        val path = route.toString().replace(noPath, "").replace(name, "x")
+                        (method to path).takeIf { method in taking && path.startsWith("/automation") }
+                    }
+                val refused =
+                    routes.associateWith { (method, path) ->
+                        client
+                            .request(path) {
+                                this.method = checkNotNull(method)
+                                bearerAuth(operator)
+                                contentType(ContentType.Application.Json)
+                                setBody(" ".repeat(65_537))
+                            }.status
+                    }
+                refused.filterValues { it != HttpStatusCode.PayloadTooLarge }.keys.map { it.second } shouldBe
+                    // It counts for itself.
+                    listOf("/automation/runs/import")
+                refused.keys.map { it.second } shouldContainAll
+                    listOf(
+                        "/automation/requests",
+                        "/automation/operations/x/call",
+                        "/automation/raw/procedure",
+                        "/automation/query",
+                        "/automation/pause",
+                        "/automation/dev/approvals",
+                        "/automation/refresh",
+                    )
             }
         }
 
