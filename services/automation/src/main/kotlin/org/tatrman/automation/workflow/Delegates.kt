@@ -14,6 +14,7 @@ import org.cibseven.bpm.engine.impl.persistence.entity.ExecutionEntity
 import org.cibseven.bpm.engine.variable.VariableMap
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.byLackOfMemory
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.databaseError
@@ -146,7 +147,10 @@ internal class TtrStep(
                 } catch (e: Exception) {
                     if (e.byLackOfMemory()) return outOfMemory(run, path, step, entry.attempt, sends, came, e)
                     val lost = lost(step, entry.attempt, sends)
-                    runCatching { journal.broke(run, path, e, lost) }.exceptionOrNull()?.let(e::addSuppressed)
+                    runCatching { journal.broke(run, path, e, lost) }.exceptionOrNull()?.let {
+                        EndOfMemory.tell(it)
+                        e.addSuppressed(it)
+                    }
                     throw e
                 }
             }
@@ -177,9 +181,12 @@ internal class TtrStep(
                 val own = sends?.last ?: attempt
                 journal.outOfMemory(run, path, step, attempt, own, lost(step, attempt, sends), came)
             } catch (e: Throwable) {
+                EndOfMemory.tell(error)
                 error.addSuppressed(e)
                 throw error
             }
+        // After the journal: the process ends by it.
+        EndOfMemory.tell(error)
         val end = answered?.outcome ?: "left to another entry"
         log.error("run {}: the memory ran out in the step {}, whose outcome is {}", run, path, end, error)
         return answered

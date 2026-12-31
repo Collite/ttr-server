@@ -119,6 +119,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import io.ktor.events.EventDefinition
+import io.ktor.server.engine.EmbeddedServer
 import javax.sql.DataSource
 
 private val log = LoggerFactory.getLogger("org.tatrman.automation.Application")
@@ -136,6 +137,9 @@ private val BUNDLE_FILES_KEPT = Duration.ofDays(1)
 private const val STOP_GRACE_MILLIS = 1_000L
 private const val STOP_TIMEOUT_MILLIS = 5_000L
 
+/** What a stop may take beside the longest step. The chart gives Kubernetes the same. */
+private val STOP_BEYOND_THE_STEPS = Duration.ofSeconds(30)
+
 fun main() = serve(ConfigFactory.load())
 
 fun serve(
@@ -148,27 +152,47 @@ fun serve(
     System.setProperty("io.ktor.server.engine.ShutdownHook", "false")
     val serverConfig = KtorConfigFactory.fromConfig(config, SERVICE, DEFAULT_PORT)
     var running: Application? = null
-    val server =
+    lateinit var server: EmbeddedServer<*, *>
+    val stop =
+        Once {
+            try {
+                running?.let { it.monitor.raise(Draining, it) }
+            } catch (e: Throwable) {
+                log.error("automation: the drain failed; stopping without it", e)
+            } finally {
+                server.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
+            }
+        }
+    server =
         KtorServerBootstrap.createServer(serverConfig) {
+            val longestStep = AutomationConfig.load(config).workflow.longestStep
+            EndOfMemory.install(EndOfMemory(longestStep.plus(STOP_BEYOND_THE_STEPS), stop::run))
+            EndOfMemory.hearEndedThreads()
             module(config, workflowsOf, admissionOf)
             running = this
         }
-    Runtime.getRuntime().addShutdownHook(
-        Thread({
-            running?.let { app ->
-                try {
-                    app.monitor.raise(Draining, app)
-                } catch (e: Exception) {
-                    log.error("automation: the drain failed; stopping without it", e)
-                }
-            }
-            server.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
-        }, "stop"),
-    )
+    Runtime.getRuntime().addShutdownHook(Thread(stop::run, "stop"))
     server.start(wait = true)
+    EndOfMemory.ofProcess?.awaitExit()
 }
 
-/** The process was told to stop and HTTP still answers; whoever subscribes returns when its work has ended. */
+/**
+ * The stop of the process: at a signal and when the memory has run out, whichever comes first. The other waits until it has
+ * ended, for the process ends as soon as the hook does.
+ */
+internal class Once(
+    private val stop: () -> Unit,
+) {
+    private var begun = false
+
+    @Synchronized fun run() {
+        if (begun) return
+        begun = true
+        stop()
+    }
+}
+
+/** The process stops and HTTP still answers; whoever subscribes returns when its work has ended. */
 val Draining = EventDefinition<Application>()
 
 /**
@@ -257,7 +281,8 @@ fun Application.module(
             refreshRoles = automation.previews.refreshRoles,
         )
     val pause = Pause(db.getDataSource(), automation.paused)
-    val sources = LedgerHealthSources(ledger, pause, bundles) { workflowEngine.working() }
+    val draining = AtomicBoolean()
+    val sources = LedgerHealthSources(ledger, pause, bundles, draining::get) { workflowEngine.working() }
 
     if (automation.auth.audience == null) {
         log.warn(
@@ -329,7 +354,6 @@ fun Application.module(
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.
     workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
-    val draining = AtomicBoolean()
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         // Before the database goes: a request that still comes is refused, not answered with its failure.
@@ -540,10 +564,12 @@ internal suspend fun refreshQuietly(refresh: suspend () -> Unit) {
     try {
         refresh()
     } catch (e: AutomationException) {
+        EndOfMemory.tell(e)
         log.warn("automation: refresh — {} {}", e.code.code, e.message)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
+        EndOfMemory.tell(e)
         // An Error too: it would end the poll. There may be no memory to report it, and what the report ends with, which can
         // be this same error, is let go.
         try {
@@ -559,8 +585,11 @@ private class LedgerHealthSources(
     private val ledger: Ledger,
     private val pause: Pause,
     private val bundles: Bundles,
+    private val stopping: () -> Boolean,
     private val engineWorks: () -> Boolean,
 ) : HealthSources {
+    override fun draining(): Boolean = stopping()
+
     override fun dbReachable(): Boolean = ledger.ping()
 
     override fun working(): Boolean = engineWorks()

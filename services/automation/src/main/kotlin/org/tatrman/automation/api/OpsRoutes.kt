@@ -41,7 +41,10 @@ fun Route.opsRoutes(
     val model = OpsArtefact(opsModel(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
     val archive = OpsArtefact(opsArchive(model.bytes), archiveType)
     val policies =
-        OpsArtefact(opsPolicies(config.roles).encodeToByteArray(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
+        OpsArtefact(
+            opsPolicies(config.roles, config.onlyByName).encodeToByteArray(),
+            ContentType.Text.Plain.withCharset(Charsets.UTF_8),
+        )
     get(OPS_PACKAGE_PATH) {
         gate.requireOpsReader(call, config)
         call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
@@ -101,13 +104,17 @@ internal fun opsArchive(model: ByteArray): ByteArray =
             }
         }.toByteArray()
 
-internal fun opsPolicies(roles: Set<String>): String {
+internal fun opsPolicies(
+    roles: Set<String>,
+    onlyByName: Boolean,
+): String {
     val substitutions =
-        if (roles.isEmpty()) {
-            ConfigFactory.empty()
-        } else {
-            ConfigFactory.parseMap(mapOf("automationOpsRoles" to roles.sorted()))
-        }
+        ConfigFactory.parseMap(
+            buildMap {
+                if (roles.isNotEmpty()) put("automationOpsRoles", roles.sorted())
+                if (onlyByName) put("automationOpsOnlyByName", true)
+            },
+        )
     val resolved =
         ConfigFactory
             .parseResources("ops/policies.conf")

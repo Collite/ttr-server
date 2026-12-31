@@ -689,13 +689,18 @@ class Decisions(
                 put("parameters", JsonObject((bindings - "as_of").mapValues { recorded(it.value.value) }))
                 put("reads", JsonArray((island.parts + island.beside).mapNotNull { reads[it.name] }))
                 if (sets.isNotEmpty()) put(GIVEN, JsonArray(sets.values.toList()))
-                typing?.record()?.takeIf { it.isNotEmpty() }?.let { calls ->
-                    put(StepRecords.LLM_CALLS, bounded(JsonSize.of(calls)) { calls })
-                }
+                typing?.record()?.takeIf { it.isNotEmpty() }?.let { put(StepRecords.LLM_CALLS, kept(it)) }
                 misfits?.let { put("misfits", it.counts()) }
                 more.forEach { (name, value) -> put(name, value) }
                 cause?.let { put("cause", clean(it)) }
             }
+
+        /** Calls that are too large for the record are there without their texts: the form of each has to be seen. */
+        private fun kept(calls: JsonArray): JsonElement {
+            val kept = bounded(JsonSize.of(calls)) { calls }
+            if (kept !is JsonObject) return kept
+            return JsonObject(kept + ("calls" to JsonArray(calls.map { JsonObject((it as JsonObject) - "asked") })))
+        }
 
         /** What the decision was given, counted before anything is made of it: it may be far more than is kept. */
         private fun kept(tables: Map<String, Table>): JsonElement {

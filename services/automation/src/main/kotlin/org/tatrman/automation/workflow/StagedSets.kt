@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -60,6 +61,7 @@ internal object StagedSets {
         } catch (e: StagingRefused) {
             throw e
         } catch (e: Exception) {
+            EndOfMemory.tell(e)
             throw StagingFailed(e)
         }
         return reference(ref, table.rows.size, bytes)
@@ -98,6 +100,7 @@ internal object StagedSets {
             } catch (_: NoSuchKeyException) {
                 throw released()
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 log.warn("the staging store does not give {}", reference["ref"], e)
                 throw AutomationException(
                     ErrorCode.CONNECTOR_UNAVAILABLE,
@@ -184,6 +187,7 @@ internal object StagedSets {
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 throw StagingFailed(e)
             }
         // Another try would read the same. Bytes that are no set can also ask the decoder for any amount of memory.

@@ -18,7 +18,8 @@ internal suspend inline fun pause(
         wait(ms)
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+        EndOfMemory.tell(e)
         Thread.sleep(minOf(ms, 1_000))
     }
 }
@@ -35,7 +36,8 @@ internal inline fun onePass(pass: () -> Unit) {
         pass()
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+        EndOfMemory.tell(e)
         // The next pass comes.
     }
 }

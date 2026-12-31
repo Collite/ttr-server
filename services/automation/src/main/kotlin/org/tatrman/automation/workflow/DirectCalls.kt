@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
@@ -281,7 +282,8 @@ class DirectCalls(
     ): RunView {
         fun record(code: String) {
             val json =
-                runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap())
+                runCatching { Json.parseToJsonElement(body) as? JsonObject }.onFailure(EndOfMemory::tell).getOrNull()
+                    ?: JsonObject(emptyMap())
             refusals.record(caller, AdmissionRefusals.Asked(text(json, "requestId"), name(json)), code)
         }
         return try {

@@ -25,6 +25,15 @@ outside this repo could notice is in.
   sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing
   changes. **Before the update:** a client that sends the header on these routes and relies on its own role needs
   the role for the person, or leaves the header out.
+- **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
+  connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
+  exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
+  Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
+- **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
+  [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
+- **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
+  gets `relation_undecided` for a relation of another schema that leads there. More in the
+  [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
@@ -32,6 +41,9 @@ outside this repo could notice is in.
   to know the new effect.
 - **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
+  was sent. The approval of a call does not cover it, so an update of the service or of the compiler can change it. More in the
+  [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
@@ -67,6 +79,8 @@ outside this repo could notice is in.
 - **`worker-mssql`, `worker-polars` charts: the same network policy as `worker-postgres`, off by default.** With
   `networkPolicy.enabled`, only the pods of `networkPolicy.grpcFrom` (`dispatch`) reach the gRPC port; the HTTP port
   stays open. Where `charon` uses the Polars worker, it needs an entry of its own.
+- **`automation`: the ops policies cover the service's own tables beside its entities.** They refuse a
+  caller without an ops role instead of answering with no rows, and they no longer rule the entity `approvals`.
 - **`automation`: a recipe can decide over the set of another step.** A workflow whose `decide` gives its recipe a set, such as the rows
   that a `call` has read, is no longer refused with `501`. The set is read from the staging, at most `query.maxLimit` rows of it, and the
   protocol names the step it came from, in `given`. A commit in which the set does not have the columns that the recipe declares is not

@@ -12,7 +12,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.security.MessageDigest
 import java.time.Duration
+import java.util.HexFormat
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -37,6 +39,16 @@ class StandInGateway : AutoCloseable {
                     .jsonObject
                     .getValue("content")
                     .jsonPrimitive.content
+
+        /** SHA-256 of the schema's bytes as they arrived. */
+        val form: String
+            get() {
+                // A quote in the prompt is written with a backslash before it.
+                val schema = body.substringAfter("\"strict\":true,\"schema\":", "").removeSuffix("}}}")
+                check(Json.parseToJsonElement(schema) == schema()) { "the schema is not where it was looked for" }
+                val sum = MessageDigest.getInstance("SHA-256").digest(schema.toByteArray())
+                return "sha256:${HexFormat.of().formatHex(sum)}"
+            }
 
         fun schema(): JsonObject =
             listOf(

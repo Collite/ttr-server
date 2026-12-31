@@ -388,6 +388,8 @@ data class OpsConfig(
     val importDeployments: Map<String, Set<String>> = emptyMap(),
     /** Who may pause the service by the route; nobody when it is empty. */
     val pauseRoles: Set<String> = emptySet(),
+    /** The estate's word that none of its connections opens in the service's own schemas; for the offered policies. */
+    val onlyByName: Boolean = false,
 ) {
     init {
         require((roles + readerSubjects + importDeployments.keys).all { it.isNotBlank() && it == it.trim() }) {
@@ -419,6 +421,7 @@ data class OpsConfig(
                         ).toSet()
                 },
                 if (ops.hasPath("pauseRoles")) AutomationConfig.names(ops.getString("pauseRoles")) else emptySet(),
+                ops.hasPath("onlyByName") && ops.getBoolean("onlyByName"),
             )
         }
     }
