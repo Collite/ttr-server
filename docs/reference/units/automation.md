@@ -1427,11 +1427,16 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   - **What these five held with it.** Writing and replacing the verdicts of 9,999 candidates with up to 40 integer columns more than the
     sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
     widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
-    caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time the services
-    need more, and how much was not measured.
+    caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time most of eight
+    such reads failed, and nearly all of four or more large writes; two or three were not measured:
+    [the figures](query.md#large-calls-at-the-same-time).
+  - **What sends large calls at the same time.** One replica sends the large writes of its decisions one after the other, for it makes
+    [one large decision at a time](#large-decisions). Several replicas do not wait for each other, and the `call`s of queries are not held
+    apart in one replica either. So with several replicas, or with workflows that read much by a `call`, start the large ones at
+    different times.
   - **Many large steps at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
     Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
-    limit. With the smaller heap before, single calls failed instead. It did not happen in our runs.
+    limit. With the smaller heap before, single calls failed instead.
   - **What their pods hold.** Up to about 180 MiB after the start, up to about 900 MiB under the widest steps, and up to about 680 MiB
     still when the work is done. The charts' request is 512 MiB, so leave room on the node, or raise the request.
   - **Charts without a share** leave the heap at a quarter of the memory limit, 256 MiB of 1 GiB. `worker-mssql` is one of them, and it was

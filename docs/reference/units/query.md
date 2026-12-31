@@ -56,6 +56,25 @@ again, so do not repeat it. Any other failure of these calls may pass.
 `query_unavailable`, "the query service ran out of memory": nothing has run, and a later try may pass. After that it is
 `query_failed`, which does not say whether anything has run, and for a procedure call a gRPC status, as for any unknown outcome.
 
+<a id="large-calls-at-the-same-time"></a>
+**Large calls at the same time.** Send at most four large reads at once, and large writes one after the other. With the charts' values
+four large reads at once are answered. Of eight at once most fail, and mostly together: in eight tries all eight were answered twice,
+five once, and one or none five times. After such a failure send fewer at a time. Measured in two runs on a laptop,
+with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each. A read had 9,999 rows and
+33 MB, a write 9,999 rows, about 14 MB sent and 10 MB answered:
+
+| At the same time | Answered |
+|---|---|
+| four reads, half of the tries beside one write | 32 of 32 |
+| eight reads, half of the tries beside one write | 25 of 64 |
+| one write beside four or eight reads | 8 of 8 |
+| four or eight writes, with some reads beside them | 1 of 24 |
+
+Two or three writes at once, five to seven reads, more pods and more memory were not measured. The failed reads had
+`worker_stream_failed` or `query_failed`, most of the failed writes `query_unavailable`, and a few a gRPC status. A failed write said so
+after 7 to 100 seconds; one that ran beside reads alone took 12 to 18. None of the failed writes left a row, but a gRPC status does not
+say so: read the rows back before you send such a write again.
+
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
 question that meets another model empties it; `POST /refresh` empties it on request. A question over entities, and any
