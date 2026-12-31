@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.VerdictTable
@@ -598,6 +599,47 @@ class VerdictTableStepsSpec :
             shouldThrow<AutomationException> {
                 Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(WorkflowBundles.load(dir))
             }.message!! shouldContain "destructive primary key change ${VerdictRuns.SCHEMA}.still_blocked_verdict"
+        }
+
+        "a key that a newer compiler made a bigint: the table of before takes it, its rows stay, and it is read back" {
+            val name = "release_payment_block"
+            Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(WorkflowBundles.load(dir))
+            sql(
+                "INSERT INTO ${VerdictRuns.SCHEMA}.${name}_verdict (run, step, block_id, ordinal, as_of, " +
+                    "parameters_fp, run_as, written_at) VALUES ('before', 'verdict', 7, 0, now(), 'fp', 'caller', now())",
+            )
+            val catalog = dir.resolve("automation/$name/$name.bundle/catalog/${name}_verdict.ttrm")
+            val before = catalog.readText()
+            val after = before.replace("block_id { type: int,", "block_id { type: bigint,")
+            catalog.writeText(after)
+            dir.resolve(WorkflowBundles.manifest(name)).let {
+                val column = Regex("(\"columns\": \\[[^\\]]*?\"name\": \"block_id\",\\s*\"type\": )\"int\"")
+                // The manifest has the sum of the file too.
+                val text = it.readText().replace(Fingerprints.sha256(before), Fingerprints.sha256(after))
+                val from = text.indexOf("\"verdictSchema\"")
+                it.writeText(text.take(from) + text.drop(from).replaceFirst(column, "$1\"bigint\""))
+            }
+            val block = 3_000_000_000
+            val parts =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(block, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(block, 7L, 100L, "90.10".toBigDecimal())),
+                )
+            losingTheEnd {
+                served(parts) { b, door ->
+                    val run = b.ask("decide_payment", """{"block": $block}""")
+                    val result = b.ended(run)
+                    withClue("$result") { result.text("status") shouldBe "done" }
+                    rows(run, name) shouldContainExactly listOf("verdict $block 0 keep -")
+                    // The second one read the row of the first by its key, and took it away.
+                    door.requests.size shouldBe 2
+                    ds.readCommitted { c ->
+                        c.query("SELECT block_id FROM ${VerdictRuns.SCHEMA}.${name}_verdict WHERE run = 'before'") {
+                            it.getLong(1)
+                        }
+                    } shouldBe listOf(7L)
+                }
+            }
         }
 
         "a thousand candidates, and the same entered again" {

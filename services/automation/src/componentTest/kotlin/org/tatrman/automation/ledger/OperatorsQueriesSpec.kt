@@ -23,10 +23,16 @@ import org.tatrman.ttr.metadata.model.ModelDescriptor
 import org.tatrman.ttr.metadata.reconcile.ModelReconciler
 import org.tatrman.ttr.metadata.source.FileBasedSource
 import org.tatrman.ttr.metadata.source.LocalFsStorage
+import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
+import kotlin.io.path.copyTo
+import kotlin.io.path.createParentDirectories
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.writeText
 
 /**
  * The operator's lists as the door answers them: the package is loaded as metadata loads it, the pinned translator
@@ -37,11 +43,22 @@ class OperatorsQueriesSpec :
     StringSpec({
         val ds = LedgerTestDb.ready().getDataSource()
 
+        // The package's files as the service's archive has them, beside a table of the estate's own.
+        val root = Files.createTempDirectory("ops-model")
+        Path.of("src/main/resources/ops").listDirectoryEntries("*.ttrm").forEach {
+            it.copyTo(root.resolve("automation/ops/${it.name}").createParentDirectories())
+        }
+        root.resolve("shop/tables.ttrm").createParentDirectories().writeText(
+            "package shop\nmodel db schema dbo\n\n" +
+                "def table ops_runs { primaryKey: [\"id\"], columns: [def column id { type: text, isKey: true }] }\n",
+        )
         val loaded =
             ModelReconciler(ModelDescriptor(id = "ops", name = "ops")).reconcile(
-                listOf(FileBasedSource("ops", 100, LocalFsStorage("ops", Path.of("src/main/resources/ops"))).load()),
+                listOf(FileBasedSource("ops", 100, LocalFsStorage("ops", root)).load()),
             )
-        val queries = loaded.model.queries.values.associateBy { it.qname.name }
+        val queries =
+            loaded.model.queries.values
+                .associateBy { it.qname.name }
         val handle = SnapshotModelHandle.from(modelSnapshot(loaded.model))
 
         fun execute(sql: String) =
@@ -77,6 +94,7 @@ class OperatorsQueriesSpec :
                         targetSchema = SchemaCode.DB,
                         sourceSchema = SchemaCode.DB,
                         parameters = given.map { (name, value) -> SqlParam(name, types.getValue(name), value) },
+                        strictLane = true,
                     ).let { it as? ParseResult.Success ?: error("$name: $it") }
                     .plan
             val physical =
@@ -221,17 +239,21 @@ class OperatorsQueriesSpec :
 
         "each table of the package is a view with the same columns in the same order" {
             val views =
-                ds.connection.use { c ->
-                    c.createStatement().use { s ->
-                        s
-                            .executeQuery(
-                                "SELECT table_name, column_name FROM information_schema.columns " +
-                                    "WHERE table_schema = 'automation' AND table_name LIKE 'ops\\_%' " +
-                                    "ORDER BY table_name, ordinal_position",
-                            ).use { rs -> buildList { while (rs.next()) add(rs.getString(1) to rs.getString(2)) } }
-                    }
-                }.groupBy({ it.first }, { it.second })
-            val tables = (loaded.model.schemas["db"] as DbSchema).tables.values
+                ds.connection
+                    .use { c ->
+                        c.createStatement().use { s ->
+                            s
+                                .executeQuery(
+                                    "SELECT table_name, column_name FROM information_schema.columns " +
+                                        "WHERE table_schema = 'automation' AND table_name LIKE 'ops\\_%' " +
+                                        "ORDER BY table_name, ordinal_position",
+                                ).use { rs -> buildList { while (rs.next()) add(rs.getString(1) to rs.getString(2)) } }
+                        }
+                    }.groupBy({ it.first }, { it.second })
+            val tables =
+                (loaded.model.schemas["db"] as DbSchema)
+                    .tables.values
+                    .filter { it.qname.namespace == "automation" }
             tables.associate { table ->
                 table.qname.name to table.columns.map { it.qname.name.substringAfterLast('.') }
             } shouldBe views
