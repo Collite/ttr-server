@@ -111,7 +111,7 @@ data class RunRequest(
         /** The length a number may have, and the size of its exponent: far inside what the ledger's jsonb holds. */
         private const val MAX_DIGITS = 1000
 
-        private fun refuse(message: String): Nothing =
+        internal fun refuse(message: String): Nothing =
             throw AutomationException(
                 ErrorCode.BAD_REQUEST,
                 message,

@@ -20,6 +20,7 @@ import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.Typings
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorldScope
+import org.tatrman.automation.delivery.CallbackMessage
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerCheck
 import org.tatrman.automation.identity.CallerVerifier
@@ -374,11 +375,22 @@ class ServedAdmission(
                     buildJsonObject { put("delivery", declared.delivery) },
                 )
             }
-            if (declared.callbackAddresses.any { CallbackAddress.isUnder(callback.address, it) }) return
-            throw RequestRefused(
-                RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
-                "the callback's address is under none the client ${declared.qname.name} may use",
-            )
+            if (CallbackAddress.hasQuery(callback.address)) {
+                throw RequestRefused(
+                    RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
+                    "the callback's address has a query; it is stored and shown to operators, so it may have none",
+                    buildJsonObject { put("reason", "query") },
+                )
+            }
+            if (declared.callbackAddresses.none { CallbackAddress.isUnder(callback.address, it) }) {
+                throw RequestRefused(
+                    RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
+                    "the callback's address is under none the client ${declared.qname.name} may use",
+                )
+            }
+            if (declared.callbackFormat == CallbackMessage.CAMUNDA && callback.correlation.isNullOrBlank()) {
+                RunRequest.refuse("callback.correlation is required: it names the process that waits for the result")
+            }
         }
     }
 

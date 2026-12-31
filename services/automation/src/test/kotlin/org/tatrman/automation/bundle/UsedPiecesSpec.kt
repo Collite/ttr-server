@@ -564,7 +564,7 @@ class UsedPiecesSpec :
 
             /** What is said of a commit whose set has every one of them, and whose recipe declares each as a [type]. */
             fun refused(type: String): List<String> {
-                val dir = WorkflowBundles.compiledNow()
+                val dir = oneCaller()
                 val all = columns.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
                 dir.declare("decide_given", "steps.0.out.schema.properties", all)
                 val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
@@ -613,7 +613,7 @@ class UsedPiecesSpec :
             val last = Regex("""\{\s*"name": "short_quantity",\s*"type": "int"\s*}""")
 
             fun load(given: Map<String, String>): Bundle {
-                val dir = WorkflowBundles.compiledNow()
+                val dir = oneCaller()
                 val more = given.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
                 dir.declare("decide_given", "steps.0.out.schema.properties", more)
                 val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
@@ -659,3 +659,9 @@ class UsedPiecesSpec :
     })
 
 private const val TEXT = """{"type": "string"}"""
+
+/** `missing_given` with one caller, `decide_given`: a case that gives the recipe other columns changes that one with it. */
+private fun oneCaller(): Path =
+    WorkflowBundles.compiledNow().also {
+        it.resolve("automation/given_each").toFile().deleteRecursively() shouldBe true
+    }
