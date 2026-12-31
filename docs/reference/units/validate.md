@@ -117,8 +117,8 @@ value: the answer, and also every filter, join, sort, group and aggregate.
 `column_denied`, also one that does not ask for the column. To leave the other columns open, use `mask`.
 
 **A rule on a column of an entity is about the questions that name this entity.** It does not hold for its table, and not in
-another entity that is made from it by a stored query. A rule on rows of the entity does hold there, in each language of a
-question, but not for the table. A rule on the table, on its rows or on a column, holds for every question that reads the table,
+another entity that is made from it by a stored query. A rule on rows of the entity does hold there (for a question in TransDSL or in
+the DataFrame DSL with a `translate` after 0.12.0), but not for the table. A rule on the table, on its rows or on a column, holds for every question that reads the table,
 also through an entity in which the column has another name.
 
 **Update `validate` before `translate`, or both together,** where a rule on tables is loaded. A plan can have a part that an older

@@ -22,8 +22,11 @@ internal fun PlanNode.withoutMarks(): PlanNode = unmarked(this) as PlanNode
 
 internal fun PlanNode.readsWorkspace(): Boolean = messagesIn(this).any { it is WorkspaceRef }
 
-/** The entities that this plan reads, by whichever kind of scan. */
-internal fun PlanNode.entities(): Set<QualifiedName> =
+/**
+ * What this plan reads that is no table, by whichever kind of scan. A name without its schema word is one of tables: the
+ * translator looks it up there alone. Only the plan of a stored query can have one here.
+ */
+internal fun PlanNode.readsBesideTables(): Set<QualifiedName> =
     messagesIn(this)
         .mapNotNull {
             when (it) {
@@ -31,7 +34,7 @@ internal fun PlanNode.entities(): Set<QualifiedName> =
                 is TableScanNode -> it.table
                 else -> null
             }
-        }.filter { it.schemaCode == SchemaCode.ER }
+        }.filter { it.schemaCode != SchemaCode.DB && it.schemaCode != SchemaCode.SCHEMA_CODE_UNSPECIFIED }
         .toSet()
 
 private fun messagesIn(message: Message): Sequence<Message> =

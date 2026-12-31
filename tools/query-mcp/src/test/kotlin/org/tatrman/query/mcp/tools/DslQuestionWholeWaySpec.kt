@@ -10,10 +10,14 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.mcp.identity.IdentitySource
 import org.tatrman.mcp.identity.UserIdentity
@@ -131,6 +135,61 @@ class DslQuestionWholeWaySpec :
             }
         }
 
+        // The author of such a question writes the position of a parameter by hand.
+        "compile: two parameters, one with its type and one without, are bound by their places in the SQL" {
+            val given =
+                buildJsonObject {
+                    put("which", JsonPrimitive(3))
+                    put("high", JsonPrimitive(10))
+                }
+            val inSql =
+                Way(
+                    "",
+                ).compiled("SELECT id, amount FROM note WHERE amount > {high} AND id = {which}", Language.SQL, given)
+            val places = """WHERE "amount" > ? AND "id" = ?"""
+            inSql.text() shouldContain places
+            inSql.bound() shouldBe listOf("high", "which")
+            val columns = """{"name": "id"}, {"name": "amount"}"""
+            for ((high, which) in listOf(0 to 1, 1 to 0)) {
+                val condition =
+                    """{"function": {"operation": "and", "operands": [
+                        {"function": {"operation": "gt", "operands": [{"columnRef": {"name": "amount"}},
+                          {"parameter": {"name": "high", "positionalIndex": $high}, "resultType": "int"}]}},
+                        {"function": {"operation": "eq", "operands": [{"columnRef": {"name": "id"}},
+                          {"parameter": {"name": "which", "positionalIndex": $which}}]}}]}}"""
+                val sources =
+                    mapOf(
+                        Language.TRANSFORMATION_DSL to
+                            """{"core": [{"dataObject": ${note.json()}}], "columns": [$columns],
+                                "filter": $condition}""",
+                        Language.DATAFRAME_DSL to
+                            """{"ops": [{"from": {"table": ${note.json()}}}, {"select": {"columns": [$columns]}},
+                                {"filter": {"condition": $condition}}]}""",
+                    )
+                for ((language, source) in sources) {
+                    withClue("$language | $high, $which") {
+                        val answer = Way("").compiled(source, language, given)
+                        answer.text() shouldContain places
+                        answer.bound() shouldBe inSql.bound()
+                    }
+                }
+            }
+        }
+
+        "compile: the same for a question on an entity, with its schema stated" {
+            for (columns in listOf(listOf("id"), listOf("id", "wage"))) {
+                for (rule in listOf(onTable, onEntity)) {
+                    val inSql = Way(rule).compile(memo, Language.SQL, columns, stated = "er")
+                    inSql shouldContain "note"
+                    for (language in dsls) {
+                        withClue("$language | $columns | $rule") {
+                            Way(rule).compile(memo, language, columns, stated = "er") shouldBe inSql
+                        }
+                    }
+                }
+            }
+        }
+
         "compile: an entity without its schema stated is refused by its name" {
             for (language in dsls) {
                 withClue(language) {
@@ -159,6 +218,28 @@ private fun name(
 private val note = name(SchemaCode.DB, "dbo", "note")
 private val memo = name(SchemaCode.ER, "entity", "memo")
 
+private fun QualifiedName.json() = """{"schemaCode": "$schemaCode", "namespace": "$namespace", "name": "$name"}"""
+
+/** The SQL that `compile` shows, or the text of its refusal. */
+private fun CallToolResult.text(): String =
+    structuredContent
+        ?.get("compiledSql")
+        ?.jsonPrimitive
+        ?.content ?: toString()
+
+/** The names of the values, in the order in which the SQL takes them. */
+private fun CallToolResult.bound(): List<String> =
+    structuredContent
+        ?.get("parameterPlan")
+        ?.jsonArray
+        .orEmpty()
+        .map {
+            it.jsonObject
+                .getValue("name")
+                .jsonPrimitive
+                .content
+        }
+
 private fun QualifiedName.amount() = if (this == note) "amount" else "wage"
 
 private fun rule(
@@ -178,12 +259,11 @@ private fun source(
     language: Language,
     columns: List<String>,
 ): String {
-    val named = """{"schemaCode": "${from.schemaCode}", "namespace": "${from.namespace}", "name": "${from.name}"}"""
     val names = columns.joinToString { """{"name": "$it"}""" }
     return when (language) {
         Language.SQL -> "SELECT ${columns.joinToString()} FROM ${from.name}"
-        Language.TRANSFORMATION_DSL -> """{"core": [{"dataObject": $named}], "columns": [$names]}"""
-        else -> """{"ops": [{"from": {"table": $named}}, {"select": {"columns": [$names]}}]}"""
+        Language.TRANSFORMATION_DSL -> """{"core": [{"dataObject": ${from.json()}}], "columns": [$names]}"""
+        else -> """{"ops": [{"from": {"table": ${from.json()}}}, {"select": {"columns": [$names]}}]}"""
     }
 }
 
@@ -326,24 +406,29 @@ private class Way(
         from: QualifiedName,
         language: Language,
         columns: List<String>,
-    ): String {
+        stated: String = "",
+    ): String = compiled(source(from, language, columns), language, stated = stated).text()
+
+    suspend fun compiled(
+        source: String,
+        language: Language,
+        parameters: JsonObject = JsonObject(emptyMap()),
+        stated: String = "",
+    ): CallToolResult {
         val languages =
             mapOf(Language.SQL to "sql", Language.TRANSFORMATION_DSL to "transdsl", Language.DATAFRAME_DSL to "dfdsl")
         val arguments =
             buildJsonObject {
-                put("source", JsonPrimitive(source(from, language, columns)))
+                put("source", JsonPrimitive(source))
                 put("source_language", JsonPrimitive(languages.getValue(language)))
                 put("target_dialect", JsonPrimitive("postgresql"))
+                put("parameters", parameters)
+                put("source_schema", JsonPrimitive(stated))
             }
-        val result =
-            CompileTool(config, tools, checks).execute(
-                CallToolRequest(params = CallToolRequestParams("compile", arguments)),
-                UserIdentity(id = "ann", roles = emptySet(), source = IdentitySource.TOKEN),
-            )
-        return result.structuredContent
-            ?.get("compiledSql")
-            ?.jsonPrimitive
-            ?.content ?: result.toString()
+        return CompileTool(config, tools, checks).execute(
+            CallToolRequest(params = CallToolRequestParams("compile", arguments)),
+            UserIdentity(id = "ann", roles = emptySet(), source = IdentitySource.TOKEN),
+        )
     }
 
     private val tools =

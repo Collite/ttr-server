@@ -142,6 +142,43 @@ class DslQuestionSpec :
             }
         }
 
+        "a stored query in one of these languages that reads another stored query is refused by the name of that one" {
+            val onEntity = SmallShop.validateWith(Rules.rule(SmallShop.staffPay, Rules.mask("wage")))
+            for (stored in SmallShop.payInDslByName) {
+                for (question in DslQuestions.naming(stored, "wage")) {
+                    for (service in listOf(free, onEntity)) {
+                        withClue("$question | ${stored.name}") {
+                            val answer = service.ask(question)
+                            answer.plan shouldBe null
+                            answer.codes shouldBe listOf("schema_mixed")
+                            val text =
+                                SmallShop
+                                    .parsed(question)
+                                    .messagesList
+                                    .single()
+                                    .humanMessage
+                            text shouldContain "obj.query.all_pay"
+                            text shouldContain "in SQL"
+                        }
+                    }
+                }
+            }
+        }
+
+        "one that reads a table is answered, and the rules on the table hold" {
+            val masked = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount")))
+            for (stored in SmallShop.salaryInDslByName) {
+                for (question in DslQuestions.naming(stored, "amount")) {
+                    withClue("$question | ${stored.name}") {
+                        free.ask(question).plan shouldNotBe null
+                        val scans = Plans.scans(checkNotNull(masked.ask(question).plan))
+                        scans.filter { it.table == salary }.shouldNotBeEmpty()
+                        scans.filterNot { it.masks("amount") }.shouldBeEmpty()
+                    }
+                }
+            }
+        }
+
         "a rule on the rows of an entity holds in a question on one that is made from it" {
             val narrowed = Rules.not("wage", "70001", "int")
             val service = SmallShop.validateWith(Rules.rule(SmallShop.staffPay, narrowed = narrowed))

@@ -20,7 +20,10 @@ import org.tatrman.translator.codec.dfdsl.DfDslCodec
 import org.tatrman.translator.codec.transdsl.TransDslCodec
 import org.tatrman.translator.framework.HartlandJoinModel
 import org.tatrman.translator.framework.HartlandStackModel
+import org.tatrman.translator.framework.InMemoryModelHandle
 import org.tatrman.translator.framework.ModelHandle
+import org.tatrman.translator.framework.ModelSavedQuery
+import org.tatrman.translator.framework.SavedQueryBody
 import org.tatrman.translator.joiner.JoinerPlanWalker
 import org.tatrman.translator.orchestrator.TranslateResult
 import org.tatrman.translator.orchestrator.Translator
@@ -138,11 +141,16 @@ class WrittenPlanSpec :
             }
         }
 
-        "a question on tables that names an entity is schema_mixed, by its name, also with no schema stated" {
+        "a question that names an entity and is not stated on entities is schema_mixed, by its name" {
             for (entity in listOf(shopper, shopperRevenue)) {
                 for ((language, source) in columns(entity, "shopper_id")) {
                     val stated = request(language, source, SchemaCode.DB)
-                    for (request in listOf(stated, stated.toBuilder().clearSourceSchema().build())) {
+                    val others =
+                        listOf(
+                            stated.toBuilder().clearSourceSchema().build(),
+                            stated.toBuilder().setSourceSchema(SchemaCode.OBJ).build(),
+                        )
+                    for (request in others + stated) {
                         withClue("$language | ${entity.name} | ${request.sourceSchema}") {
                             val answer = service.parseToRelNode(request)
                             answer.hasPlan() shouldBe false
@@ -151,6 +159,44 @@ class WrittenPlanSpec :
                             refusal.code shouldBe "schema_mixed"
                             refusal.humanMessage shouldContain "er.entity.${entity.name}"
                         }
+                    }
+                }
+            }
+        }
+
+        // Metadata keeps the plan of such a stored query as it is written.
+        "a stored query in one of these languages may name its table without the schema word" {
+            val stored =
+                HartlandStackModel
+                    .erQuery("shoppers")
+                    .toBuilder()
+                    .setSchemaCode(SchemaCode.OBJ)
+                    .build()
+            val inSql =
+                service.parseToRelNode(
+                    request(Language.SQL, "SELECT customer.shopper_id FROM customer", SchemaCode.DB),
+                )
+            val select = """"columns": [{"name": "shopper_id"}]"""
+            val bodies =
+                listOf(
+                    TransDslCodec.parseJson("""{"core": [{"dataObject": {"name": "customer"}}], $select}"""),
+                    DfDslCodec.parseJson(
+                        """{"ops": [{"from": {"table": {"name": "customer"}}}, {"select": {$select}}]}""",
+                    ),
+                )
+            for (body in bodies) {
+                val shop =
+                    InMemoryModelHandle(
+                        tables = HartlandJoinModel.tables,
+                        savedQueries = listOf(ModelSavedQuery(stored)),
+                        savedQueryBodies = mapOf(stored to SavedQueryBody(body, emptyList(), emptyList())),
+                    )
+                val asked = TranslatorServiceImpl(StaticModelHandleProvider(shop))
+                for ((language, source) in columns(stored, "shopper_id")) {
+                    withClue("$language | $body") {
+                        val answer = asked.parseToRelNode(request(language, source, SchemaCode.DB))
+                        answer.messagesList.shouldBeEmpty()
+                        HartlandStackModel.tableScans(answer.plan) shouldBe HartlandStackModel.tableScans(inSql.plan)
                     }
                 }
             }

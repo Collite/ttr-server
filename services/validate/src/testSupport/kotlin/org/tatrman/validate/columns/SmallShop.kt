@@ -34,6 +34,8 @@ import org.tatrman.translate.v1.ParseResponse
 import org.tatrman.translate.v1.SqlDialect
 import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
+import org.tatrman.translator.codec.dfdsl.DfDslCodec
+import org.tatrman.translator.codec.transdsl.TransDslCodec
 import org.tatrman.validate.client.LocalPolicyClient
 import org.tatrman.validate.client.StaticMetadataClient
 import org.tatrman.validate.grpc.ValidateServiceImpl
@@ -167,6 +169,13 @@ object SmallShop {
     /** The same for the stored query over a table. */
     val goodPayByName = name(SchemaCode.OBJ, "query", "good_pay__filter")
 
+    /**
+     * Stored queries that are written in the DataFrame DSL and in TransDSL. Metadata keeps their plans as they are
+     * written. The first two read [allPay], the others the table.
+     */
+    val payInDslByName = listOf("pay_in_frames", "pay_in_parts").map { name(SchemaCode.OBJ, "query", it) }
+    val salaryInDslByName = listOf("salary_in_frames", "salary_in_parts").map { name(SchemaCode.OBJ, "query", it) }
+
     /** An entity over a stored query that leaves rows out. */
     val highPay = entityName("high_pay")
     private val onlyHighPay = name(SchemaCode.ER, "query", "only_high_pay")
@@ -295,6 +304,11 @@ object SmallShop {
         name: QualifiedName,
         sql: String,
         lane: SchemaCode = SchemaCode.ER,
+    ): ObjectEntry = storedPlan(name, parse(translateOver(snapshot(plain)), sql, Language.SQL, lane).plan)
+
+    private fun storedPlan(
+        name: QualifiedName,
+        plan: PlanNode,
     ): ObjectEntry =
         entry(name)
             .setQuery(
@@ -302,8 +316,27 @@ object SmallShop {
                     .newBuilder()
                     .setSourceLanguage(org.tatrman.meta.v1.Language.SQL)
                     .setParseStatus(ParseStatus.PARSE_STATUS_PARSED)
-                    .setCanonicalForm(parse(translateOver(snapshot(plain)), sql, Language.SQL, lane).plan),
+                    .setCanonicalForm(plan),
             ).build()
+
+    /** The [columns] of [from] as two stored queries, one in each language; [names] are the names of the two. */
+    private fun storedInDsl(
+        names: List<QualifiedName>,
+        from: QualifiedName,
+        vararg columns: String,
+    ): List<ObjectEntry> {
+        val schema = from.schemaCode
+        val source = """{"schemaCode": "$schema", "namespace": "${from.namespace}", "name": "${from.name}"}"""
+        val select = """"columns": [${columns.joinToString { """{"name": "$it"}""" }}]"""
+        val (inFrames, inParts) = names.map { it.toBuilder().setSchemaCode(SchemaCode.DB).build() }
+        return listOf(
+            storedPlan(
+                inFrames,
+                DfDslCodec.parseJson("""{"ops": [{"from": {"table": $source}}, {"select": {$select}}]}"""),
+            ),
+            storedPlan(inParts, TransDslCodec.parseJson("""{"core": [{"dataObject": $source}], $select}""")),
+        )
+    }
 
     private val model: ModelSnapshot =
         snapshot(
@@ -317,7 +350,9 @@ object SmallShop {
                 ) +
                 entity(goodPay, columns.take(3), goodPayFilter, toTable = false) +
                 storedQuery(onlyHighPay, "select id, who, wage from staff_pay where wage > $GOOD") +
-                entity(highPay, payViewColumns, onlyHighPay),
+                entity(highPay, payViewColumns, onlyHighPay) +
+                storedInDsl(payInDslByName, allPayByName, "id", "who", "wage") +
+                storedInDsl(salaryInDslByName, salary.name, "id", "person", "amount"),
         )
 
     private val translate = translateOver(model)

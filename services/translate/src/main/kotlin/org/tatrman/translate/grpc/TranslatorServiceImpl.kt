@@ -171,8 +171,8 @@ class TranslatorServiceImpl(
      * it is written, so the plan goes in once more, as a plan: then its scans name their columns, its joins get their
      * conditions and its stored queries are put in.
      *
-     * On tables this is done in two steps. The first one leads no entity to its table: when the plan has one then,
-     * named by the question or by a stored query that it reads, the question is refused.
+     * On tables this is done in two steps. The first one leads no entity to its table, and the second one takes a plan
+     * that reads tables alone: with anything else in it, from the question or from a stored query, it is refused.
      */
     private fun parseWritten(
         served: ServedModel,
@@ -197,11 +197,17 @@ class TranslatorServiceImpl(
             parse(served, asPlan(plan).setTargetSchema(SchemaCode.ER).setExpandLogicalBodies(false).build())
         val named = (asNamed.result as? ParseResult.Success)?.plan
         if (named == null || hasHole(named)) return asNamed
-        val entities = named.entities()
-        if (entities.isNotEmpty()) {
+        val others = named.readsBesideTables()
+        if (others.isNotEmpty()) {
+            val (entities, unread) = others.partition { it.schemaCode == SchemaCode.ER }
             val refusal =
-                "The question reads entities, by itself or through a stored query, and is stated on tables or on no " +
-                    "schema: ${entities.map { it.dotted() }.sorted().joinToString()}. State source_schema er"
+                if (entities.isNotEmpty()) {
+                    "The question reads entities, by itself or through a stored query, and its source_schema is not " +
+                        "er: ${entities.map { it.dotted() }.sorted().joinToString()}. State source_schema er"
+                } else {
+                    "The question reads a stored query in TransDSL or in the DataFrame DSL that reads what is no " +
+                        "table: ${unread.map { it.dotted() }.sorted().joinToString()}. Write that stored query in SQL"
+                }
             return asNamed.copy(result = ParseResult.Failure(code = "schema_mixed", message = refusal))
         }
         return parse(served, asPlan(named).build())

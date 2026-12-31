@@ -16,20 +16,6 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`translate`: a question in TransDSL or in the DataFrame DSL goes through the same steps as one in SQL.** This holds from the version
-  after 0.12.0.
-  **A TransDSL question over several tables can give fewer rows.** Its tables are joined by the one foreign key between them, as
-  `FROM paper, salary` in SQL is: with these two in `core` and `amount > 100` as the `filter` the answer had every paper beside every such
-  salary, and now it has each paper beside its own. Without a foreign key the rows stay, and the answer has the warning `JOIN_NO_RELATION`,
-  which is new for these questions; with several it is `JOIN_AMBIGUOUS_RELATIONS`. A question on entities was joined by the model already.
-  - Such a question that is stated on tables and reads an entity, by itself or through a stored query, is refused with `schema_mixed`:
-    state the schema `er`. [query-mcp](docs/reference/units/query-mcp.md)'s `compile` takes a question without `source_schema` as one on
-    tables.
-  - It is answered where a rule has a `mask`, and a rule on the rows of an entity holds in an entity that is made from it by a stored
-    query, as for SQL.
-  - An unknown table, column or function is refused with `rel_node_schema_resolution_failed`, before the question reaches a worker.
-  - These are the codes of `translate` and of `compile`. `query` says `translator_rejected` for both, with the same text.
-  - More in the [reference](docs/reference/units/translate.md).
 - **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
   name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
   look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With
@@ -66,17 +52,33 @@ outside this repo could notice is in.
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
   the [reference](docs/reference/units/automation.md#the-callback).
+- **`translate`: a question in TransDSL or in the DataFrame DSL goes through the same steps as one in SQL.** This holds from the version
+  after 0.12.0.
+  **A TransDSL question over several tables can give fewer rows.** Its tables are joined by the one foreign key between them, as
+  `FROM paper, salary` in SQL is: with these two in `core` and `amount > 100` as the `filter` the answer had every paper beside every such
+  salary, and now it has each paper beside its own. Without a foreign key the rows stay, and the answer has the warning `JOIN_NO_RELATION`,
+  which is new for these questions; with several it is `JOIN_AMBIGUOUS_RELATIONS`. A question on entities was joined by the model already.
+  - Such a question that is stated on tables and reads an entity, by itself or through a stored query, is refused with `schema_mixed`:
+    state the schema `er`. [query-mcp](docs/reference/units/query-mcp.md)'s `compile` takes a question without `source_schema` as one on
+    tables.
+  - Where a rule has a `mask` it is answered, so there is no need any more to ask in SQL. A rule on the rows of an entity holds in an
+    entity that is made from it by a stored query, as for SQL.
+  - A stored query in TransDSL or in the DataFrame DSL that reads another stored query is refused with `schema_mixed` in a question on
+    tables. Write it in SQL.
+  - A plan inside such a question is taken without `expanded_from`, as `query` takes a plan that a caller sends.
+  - An unknown table, column or function is refused with `rel_node_schema_resolution_failed`, before the question reaches a worker.
+  - These are the codes of `translate` and of `compile`. `query` says `translator_rejected` for both, with the same text.
+  - More in the [reference](docs/reference/units/translate.md).
 - **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
   rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
   the other columns of a table, and what a rule on a column of an entity does not cover.
   **Before the update** look at your rules with `mask`, and write each `mask-value` in the type of its column: a text in place of a number
-  is shown, but a sum over it is refused. SQL Server refuses a question that groups or sorts by a masked column. **A question in TransDSL or
-  in the DataFrame DSL on a table whose rule has a `mask` needs a `translate` after 0.12.0:** with an older one it is refused, with
-  `plan_part_unknown`. Ask in SQL until then.
+  is shown, but a sum over it is refused. SQL Server refuses a question that groups or sorts by a masked column. **Ask in SQL where a rule
+  has a `mask`:** a question in TransDSL or DataFrame DSL on such a table is refused now, with `plan_part_unknown`. On an entity whose
+  table has the rule it goes on.
   **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
   know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
-- **`query`, `translate`: a plan that a caller sends is taken without `expanded_from`,** also inside a question in TransDSL or in the
-  DataFrame DSL. That field is `translate`'s to set.
+- **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
@@ -121,6 +123,15 @@ outside this repo could notice is in.
   [every place that keeps a key](docs/reference/units/automation.md#where-a-candidates-key-is-kept), for whoever has to delete one.
   The update builds four indexes on `automation.runs` and `automation.effects`; no run is written meanwhile.
   **Update with all replicas stopped (`Recreate`).**
+- **`automation`: a run's protocol is deleted when its time is over.** Until now the way to it closed `retention.protocolDays` (400) after the
+  run's end, and the rows stayed for good. Now they are deleted, and with them what each step gave back and what a target said. The run,
+  its result, its effects and its verdicts stay. **Look at the number before the update:** nothing brings a protocol back but a
+  backup. The first start deletes nothing for seven days, and neither does a new number, also no refused request and no run of a check;
+  the log says at each start how many protocols are due and from when they go. Where a law says after how many days one has to be gone, set the number at least seven days
+  lower. The gauge `automation_protocols_due` is new. The status of a run of an older version no longer says how many rows each route had,
+  once its protocol is gone. The update builds an index on `automation.runs`; no run is written meanwhile.
+  **Update with all replicas stopped (`Recreate`).** More in the
+  [reference](docs/reference/units/automation.md#when-a-protocol-is-deleted).
 - **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
