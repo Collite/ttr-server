@@ -314,7 +314,7 @@ class Checks(
                     c
                         .query(
                             "SELECT kind, name FROM automation.check_pieces WHERE check_id = ? AND NOT has_cases " +
-                                "UNION SELECT split_part(u, ':', 1), substr(u, strpos(u, ':') + 1) " +
+                                "UNION SELECT split_part(u.value, ':', 1), substr(u.value, strpos(u.value, ':') + 1) " +
                                 "FROM automation.checks k, jsonb_array_elements_text(k.unread) u WHERE k.id = ?",
                             id,
                             id,
