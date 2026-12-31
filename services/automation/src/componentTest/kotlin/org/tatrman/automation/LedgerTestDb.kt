@@ -108,7 +108,8 @@ object LedgerTestDb {
             exec(
                 "TRUNCATE automation.bundles, automation.runs, automation.run_outputs, automation.run_evaluations, " +
                     "automation.program_windows, automation.approvals, automation.batches, automation.batch_rows, " +
-                    "automation.run_protocol, automation.admission_refusals, automation.switches CASCADE",
+                    "automation.run_protocol, automation.admission_refusals, automation.switches, " +
+                    "automation.checks CASCADE",
             )
         }
     }

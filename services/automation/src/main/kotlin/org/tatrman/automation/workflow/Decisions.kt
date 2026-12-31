@@ -130,7 +130,7 @@ class Decisions(
      */
     private val maxRecordValues: Long = 500_000,
     /** Who asks an LLM; null where no gateway is set up. */
-    private val typist: Typist? = null,
+    private val typist: Typists? = null,
     /** Of the database that a decision is made in. */
     private val settings: List<String> = DuckDb.CLOSED,
 ) {
@@ -233,7 +233,7 @@ class Decisions(
         }
 
         /** What an LLM was asked; null when nothing was. */
-        private var typing: Typist.Session? = null
+        private var typing: TypingSession? = null
 
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
@@ -379,8 +379,9 @@ class Decisions(
             val told = Answer(ask.name, recipe.keyColumns, answer, ask.key, remarks.takeIf { typing != null })
             fits(candidates, answer)
             val verdicts = Verdicts(ask.name, told.rows)
-            // What it was made from: the rows of the parts and of the sets that are given, and what an LLM typed.
-            val given = parts.mapKeys { it.key.name } + sets + typed.associate { it.name to it.table }
+            // What it was made from: the rows that were read, also those that only an LLM was asked about, the sets that
+            // are given, and what an LLM typed.
+            val given = read.mapKeys { it.key.name } + sets + typed.associate { it.name to it.table }
             val more =
                 mapOf(
                     "decision" to verdicts.counts(),
@@ -487,8 +488,9 @@ class Decisions(
             val run = checkNotNull(ask.scope) { "a decision that asks an LLM has to say for which run" }.run
             val session =
                 typist
-                    .Session(
+                    .session(
                         ask.name,
+                        ask.path,
                         run,
                         held::add,
                     ) { Duration.ofNanos(end - now()) }

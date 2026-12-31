@@ -363,15 +363,21 @@ class Bundles(
         }
     }
 
+    /** The bundle of a slot, and of a preview the person it is of. */
+    class Slotted(
+        val bundle: Bundle,
+        val owner: PreviewPerson?,
+    )
+
     /**
      * The preview of [branch] as it is now, whosever it is; null when there is none. It is for a caller whose role
      * allows every slot: nobody is looked up, and it is kept no longer for having been read.
      */
-    fun previewOf(branch: String): Bundle? =
+    fun previewOf(branch: String): Slotted? =
         book
             .previews()
             .firstOrNull { it.branch == branch && allowed(branch) && !expired(it.lastUsedAt, clock.instant()) }
-            ?.let { readable(it.bundleId) }
+            ?.let { slot -> readable(slot.bundleId)?.let { Slotted(it, slot.preview?.owner) } }
 
     private fun candidate(
         id: String,

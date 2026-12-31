@@ -4,6 +4,7 @@ package org.tatrman.automation.ledger
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.writer.modelSnapshot
@@ -135,7 +136,10 @@ class OperatorsQueriesSpec :
         /** The names of the runs in the column [at], in their order. */
         fun List<List<String?>>.runs(at: Int = 0) = map { names[it[at]] ?: "another" }
 
-        /** One run of the workflow `lists`, begun on 1 March 2026 at [at], UTC. Without a [result] it has no end. */
+        /**
+         * One run of the workflow `lists`, begun on 1 March 2026 at [at], UTC. Without a [result] it has no end. With [check] it
+         * is that of a golden case.
+         */
         fun run(
             name: String,
             at: String,
@@ -147,17 +151,25 @@ class OperatorsQueriesSpec :
             deadline: String = "2027-01-01T00:00:00Z",
             dry: Boolean = false,
             trial: Boolean = false,
+            check: Boolean = false,
         ) {
             val id = UUID.randomUUID().toString()
             names[id] = name
             val end = if (result == null) "NULL, NULL" else "'2026-03-01T12:00:00Z', '$result'"
-            val slot = if (trial) "'pr-7', 'issuer', 'ann', 'demo'" else "NULL, NULL, NULL, NULL"
+            val slot =
+                when {
+                    trial -> "'pr-7', 'issuer', 'ann', 'demo'"
+                    check -> "NULL, NULL, NULL, 'checks'"
+                    else -> "NULL, NULL, NULL, NULL"
+                }
+            val asOf = if (check) "'2026-01-01T00:00:00Z'" else "NULL"
+            val asked = if (check) "'check', NULL, NULL, NULL" else "'workflow', 'lists', '$id', 'h'"
             execute(
                 "INSERT INTO automation.runs (id, recipe, status, kind, client, request_id, content_hash, key, " +
                     "workflow, deadline, started_at, sealed_at, result, partial, origin, dry_run, slot, " +
-                    "slot_issuer, slot_subject, world) VALUES ('$id', 'lists', '$status', 'workflow', 'lists', " +
-                    "'$id', 'h', '{\"order\": \"$order\"}', 'lists', '$deadline', '2026-03-01T${at}Z', $end, " +
-                    "$partial, '$origin', ${dry || trial}, $slot)",
+                    "slot_issuer, slot_subject, world, as_of) VALUES ('$id', 'lists', '$status', $asked, " +
+                    "'{\"order\": \"$order\"}', 'lists', '$deadline', '2026-03-01T${at}Z', $end, " +
+                    "$partial, '$origin', ${dry || trial || check}, $slot, $asOf)",
             )
         }
 
@@ -197,7 +209,9 @@ class OperatorsQueriesSpec :
             run("trial", "10:32:00", "failed", failed, partial = true, trial = true)
             run("open", "10:20:00", "running", null, origin = "x", order = "SO-9", deadline = "2026-03-01T10:50:00Z")
             run("open trial", "10:21:00", "running", null, deadline = "2026-03-01T10:50:00Z", trial = true)
-            for (run in listOf("first", "trial")) {
+            run("check", "10:33:00", "failed", failed, partial = true, check = true)
+            run("open check", "10:22:00", "running", null, deadline = "2026-03-01T10:50:00Z", check = true)
+            for (run in listOf("first", "trial", "check")) {
                 write(run, "w", "10:05:00", "done_not_confirmed", "not_confirmed")
                 write(run, "a", "10:06:00", "needs_approval", "needs_approval")
                 write(run, "d", "10:07:00", "done_confirmed")
@@ -259,7 +273,37 @@ class OperatorsQueriesSpec :
             } shouldBe views
         }
 
-        "a period holds its beginning and not its end, and no list has a trial" {
+        "a query of the estate's own finds no golden case: no view has its run" {
+            fun count(
+                relation: String,
+                column: String,
+                run: String,
+            ) = ds.connection.use { c ->
+                c.createStatement().use { s ->
+                    s.executeQuery("SELECT count(*) FROM automation.$relation WHERE $column::text = '${id(run)}'").use {
+                        it.next()
+                        it.getInt(1)
+                    }
+                }
+            }
+            for ((view, table) in mapOf(
+                "ops_runs" to "runs",
+                "ops_run_keys" to "runs",
+                "ops_steps" to "effects",
+                "ops_effects" to "effects",
+                "ops_decisions" to "verdict_rows",
+            )) {
+                withClue(view) {
+                    val column = if (view == "ops_runs") "id" else "run_id"
+                    count(table, if (table == "runs") "id" else "run_id", "check") shouldBeGreaterThan 0
+                    count(view, column, "check") shouldBe 0
+                    // A trial is there, and has its slot.
+                    count(view, column, "trial") shouldBeGreaterThan 0
+                }
+            }
+        }
+
+        "a period holds its beginning and not its end, and no list has a trial or a golden case" {
             ask("runs_failed", *period).let {
                 it.runs() shouldContainExactly listOf("dry", "first")
                 it.last().subList(4, 8) shouldBe listOf("w", "step", "mail", """{"order": "SO-1"}""")

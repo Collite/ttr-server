@@ -192,6 +192,7 @@ open class BundleLoader(
                     recipes = recipes,
                     pieces = pieces,
                     passedOver = read.passedOver.keys,
+                    unread = read.unread,
                     programs = programs,
                     deployments = deployments,
                     deploymentWorlds = deploymentWorlds,

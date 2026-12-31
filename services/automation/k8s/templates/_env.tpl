@@ -160,6 +160,14 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_OPS_PAUSE_ROLES
   value: {{ join "," . | quote }}
 {{- end }}
+{{- with .Values.ops.checkRoles }}
+- name: AUTOMATION_OPS_CHECK_ROLES
+  value: {{ join "," . | quote }}
+- name: AUTOMATION_CHECKS_PARALLEL
+  value: {{ $.Values.checks.parallel | int64 | quote }}
+- name: AUTOMATION_CHECKS_CASE_TIMEOUT
+  value: {{ $.Values.checks.caseTimeout | quote }}
+{{- end }}
 {{- with .Values.ops.reviewRoles }}
 - name: AUTOMATION_OPS_REVIEW_ROLES
   value: {{ join "," . | quote }}
