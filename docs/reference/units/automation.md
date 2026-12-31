@@ -1689,8 +1689,9 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 - **`scores`** is empty in this version, and an LLM call stands under `withoutCases`.
 - **How long it takes.** `checks.parallel` cases run at once, in all replicas together, beside the live runs. When a replica ends, the others go on.
   One thing holds all checks up: a machine that vanishes without closing its connections, in the few milliseconds in which it starts a
-  case. PostgreSQL notices the dead connection by its `tcp_keepalives_idle`, with the defaults of Linux after about two hours. Meanwhile each
-  start of a case fails after 150 seconds with a warning in the log, and after three of them the case ends without a verdict. Live runs go on.
+  case. PostgreSQL notices the dead connection by its `tcp_keepalives_idle`, with the defaults of Linux after about two hours. A lower
+  `tcp_keepalives_idle` shortens that. Meanwhile each start of a case fails after 150 seconds with a warning in the log, and after three of
+  them the case ends without a verdict. Live runs go on.
 - **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end, by the same number as
   [a protocol](#when-a-protocol-is-deleted): a new one deletes nothing for seven days. What passed stays,
   and a case that did not says that its differences were deleted.
