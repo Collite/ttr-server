@@ -42,6 +42,9 @@ class PolicyRegistry(
     /** Whether any rule on tables is loaded, for whomever. */
     fun hasTableRules(): Boolean = policies.isNotEmpty()
 
+    /** Whether any rule on tables applies to [caller], on whichever table. */
+    fun hasTableRulesFor(caller: Caller): Boolean = policies.any { it.appliesTo(caller) }
+
     /**
      * A rule that applies to [caller] and may turn out to cover [relation], though it does not by the model's names.
      * Null when there is none. [names] are the model's, which [relation] is one of.

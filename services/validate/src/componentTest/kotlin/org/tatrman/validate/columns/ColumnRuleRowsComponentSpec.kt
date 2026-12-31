@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.validate.columns
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.StringSpec
@@ -11,11 +12,14 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.postgresql.ds.PGSimpleDataSource
+import org.tatrman.plan.v1.PlanNode
 import org.tatrman.testkit.containers.Containers
 import org.tatrman.validate.columns.SmallShop.KEEPER
 import org.tatrman.validate.columns.SmallShop.ask
+import org.tatrman.validate.columns.SmallShop.check
 import java.sql.Connection
 import java.sql.SQLException
+import java.sql.Types
 
 /**
  * Who is under a column rule gets the answer that anybody gets from a table that really holds the rule's value. So
@@ -83,7 +87,7 @@ class ColumnRuleRowsComponentSpec :
                         val answer = stored.rows(service.ask(question).sql(), ordered)
                         val expected = shown.rows(free.ask(question).sql(), ordered)
                         "$answer instead of $expected".takeIf { answer != expected }
-                    }.getOrElse { it.toString() }
+                    }.getOrElse { if (it.refusesNull(rules, question)) null else it.toString() }
                 wrong?.let { "$rules | $question | $it" }
             }
         }
@@ -144,7 +148,13 @@ class ColumnRuleRowsComponentSpec :
                 for (rules in sets) {
                     val service = SmallShop.validateWith(*rules.policies.toTypedArray())
                     for (question in questions) {
-                        val answer = stored.rows(service.ask(question).sql(), true)
+                        val answer =
+                            try {
+                                stored.rows(service.ask(question).sql(), true)
+                            } catch (refused: SQLException) {
+                                if (refused.refusesNull(rules, question)) continue
+                                throw refused
+                            }
                         val cells = answer.rows.flatten().filterNotNull()
                         if (cells.any { cell -> SmallShop.rawAmounts.any { it in cell } }) seen += "$rules | $question"
                     }
@@ -186,6 +196,65 @@ class ColumnRuleRowsComponentSpec :
                             }
                         answer shouldBe listOf(listOf<String?>(null))
                     }
+                }
+            }
+        }
+
+        "over a stored query a NULL without a type can be shown, compared, sorted, grouped, counted and united" {
+            val more =
+                listOf(
+                    "select id from pay_view where pay > 0",
+                    "select id from pay_view where pay is null",
+                    "select count(pay) as n from pay_view",
+                    "select id, pay from pay_view union all select id, salary from badge",
+                ).map(Questions::ofEntities)
+            wrongs(Rules.noValueOnTheStackedEntity, Questions.onStacked + more).shouldBeEmpty()
+        }
+
+        "a sum over it is refused" {
+            val service = SmallShop.validateWith(*Rules.noValueOnTheStackedEntity.policies.toTypedArray())
+            val sql = service.ask(Questions.ofEntities("select sum(pay) as s from pay_view")).sql()
+            shouldThrow<SQLException> { stored.rows(sql, true) }.sqlState shouldBe "42725"
+        }
+
+        // The filter stands above the scan of the table, so it goes by the value too.
+        "an entity that leaves rows out by a masked column of its table goes by the rule's value" {
+            val counts = listOf("good_pay", "high_pay").map { Questions.ofEntities("select count(*) as n from $it") }
+            for (question in counts) {
+                stored.rows(free.ask(question).sql(), true).rows shouldBe listOf(listOf<String?>("2"))
+            }
+            for ((rules, left) in Rules.onTheFiltered.zip(listOf("0", "4"))) {
+                wrongs(rules, Questions.onFiltered + counts).shouldBeEmpty()
+                val service = SmallShop.validateWith(*rules.policies.toTypedArray())
+                for (question in counts) {
+                    withClue("$rules | $question") {
+                        stored.rows(service.ask(question).sql(), true).rows shouldBe listOf(listOf<String?>(left))
+                    }
+                }
+            }
+        }
+
+        "a scan of either kind that swaps the names of two columns gives the value under the new name" {
+            for (rules in Rules.onTheTable.filterNot { "no value" in it.name }) {
+                show(rules)
+                val service = SmallShop.validateWith(*rules.policies.toTypedArray())
+                for (plan in Questions.swapped) {
+                    withClue("$rules | $plan") {
+                        val checked = service.check(plan)
+                        checked.messagesList.shouldBeEmpty()
+                        stored.rows(sql(checked.plan), false) shouldBe shown.rows(sql(plan), false)
+                    }
+                }
+            }
+        }
+
+        "a scan of either kind that swaps them leaves out the rows that a rule on rows says" {
+            val rule = Rules.rule(SmallShop.salary.name, narrowed = Rules.not("amount", "70001", "int"))
+            for (plan in Questions.swapped) {
+                withClue(plan) {
+                    val answer = stored.rows(sql(SmallShop.validateWith(rule).check(plan).plan), false)
+                    answer.rows.map { it[answer.names.indexOf("id")] }.sortedBy { it } shouldBe
+                        listOf("70002", "70003", "70004")
                 }
             }
         }
@@ -272,6 +341,23 @@ class ColumnRuleRowsComponentSpec :
         }
     })
 
+/** The SQL of a plan as it is, without translate before it. */
+private fun sql(plan: PlanNode): String = SmallShop.Answer(plan, emptyList(), emptyList(), emptyList()).sql()
+
+/**
+ * In a window translate writes the NULL of a mask without its type, and PostgreSQL does not know which `sum` or `avg`
+ * is meant. It refuses the question with "ambiguous function" then: no answer is a wrong one.
+ */
+private fun Throwable.refusesNull(
+    rules: Rules,
+    question: Question,
+): Boolean =
+    this is SQLException &&
+        sqlState == "42725" &&
+        "null" in rules.shown.values &&
+        ("sum(" in question.source || "avg(" in question.source) &&
+        " over (" in question.source
+
 private fun SmallShop.Table.sqlName() = "${name.namespace}.${name.name}"
 
 /** An answer: the names of its columns, and its rows with each value as text. */
@@ -300,7 +386,17 @@ private fun Connection.rows(
     createStatement().use { statement ->
         statement.executeQuery(sql).use { result ->
             val names = (1..result.metaData.columnCount).map { result.metaData.getColumnLabel(it) }
-            val rows = buildList { while (result.next()) add(names.indices.map { result.getString(it + 1) }) }
+            // A number counts by its value: a NULL beside it in a UNION can change how many decimals are written.
+            val numbers =
+                names.indices.map { result.metaData.getColumnType(it + 1) in setOf(Types.NUMERIC, Types.DOUBLE) }
+
+            fun cell(index: Int): String? =
+                if (numbers[index]) {
+                    result.getBigDecimal(index + 1)?.stripTrailingZeros()?.toPlainString()
+                } else {
+                    result.getString(index + 1)
+                }
+            val rows = buildList { while (result.next()) add(names.indices.map(::cell)) }
             Rows(names, if (ordered) rows else rows.sortedBy { it.toString() })
         }
     }

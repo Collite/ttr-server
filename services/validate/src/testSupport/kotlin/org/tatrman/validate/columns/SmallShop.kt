@@ -157,6 +157,14 @@ object SmallShop {
     private val payViewColumns =
         listOf(Column("id", "int"), Column("who", "varchar(20)"), Column("wage", "int", "pay"))
 
+    /** An entity whose binding has a filter: metadata serves that as a stored query on the table. */
+    val goodPay = entityName("good_pay")
+    private val goodPayFilter = name(SchemaCode.DB, "query", "good_pay__filter")
+
+    /** An entity over a stored query that leaves rows out. */
+    val highPay = entityName("high_pay")
+    private val onlyHighPay = name(SchemaCode.ER, "query", "only_high_pay")
+
     private fun QualifiedName.member(member: String): QualifiedName = toBuilder().setName("$name.$member").build()
 
     private fun entry(qname: QualifiedName): ObjectEntry.Builder =
@@ -189,11 +197,12 @@ object SmallShop {
         entity: QualifiedName,
         columns: List<Column>,
         boundTo: QualifiedName,
+        toTable: Boolean = boundTo.schemaCode == SchemaCode.DB,
     ): List<ObjectEntry> {
         val binding = name(SchemaCode.SCHEMA_CODE_UNSPECIFIED, "er2db", "${entity.name}_map")
         val target =
             Er2DbEntityMappingDetail.newBuilder().setEntity(entity).apply {
-                if (boundTo.schemaCode == SchemaCode.DB) table = boundTo else sqlQuery = boundTo
+                if (toTable) table = boundTo else sqlQuery = boundTo
             }
         return listOf(
             entry(entity).setEntity(EntityDetail.getDefaultInstance()).build(),
@@ -276,25 +285,33 @@ object SmallShop {
         )
     }
 
+    private fun storedQuery(
+        name: QualifiedName,
+        sql: String,
+        lane: SchemaCode = SchemaCode.ER,
+    ): ObjectEntry =
+        entry(name)
+            .setQuery(
+                QueryDetail
+                    .newBuilder()
+                    .setSourceLanguage(org.tatrman.meta.v1.Language.SQL)
+                    .setParseStatus(ParseStatus.PARSE_STATUS_PARSED)
+                    .setCanonicalForm(parse(translateOver(snapshot(plain)), sql, Language.SQL, lane).plan),
+            ).build()
+
     private val model: ModelSnapshot =
         snapshot(
             plain +
-                entry(allPay)
-                    .setQuery(
-                        QueryDetail
-                            .newBuilder()
-                            .setSourceLanguage(org.tatrman.meta.v1.Language.SQL)
-                            .setParseStatus(ParseStatus.PARSE_STATUS_PARSED)
-                            .setCanonicalForm(
-                                parse(
-                                    translateOver(snapshot(plain)),
-                                    "select id, who, wage from staff_pay",
-                                    Language.SQL,
-                                    SchemaCode.ER,
-                                ).plan,
-                            ),
-                    ).build() +
-                entity(payView, payViewColumns, allPay),
+                storedQuery(allPay, "select id, who, wage from staff_pay") +
+                entity(payView, payViewColumns, allPay) +
+                storedQuery(
+                    goodPayFilter,
+                    "select id, person, amount from finance.salary where amount > $GOOD",
+                    SchemaCode.DB,
+                ) +
+                entity(goodPay, columns.take(3), goodPayFilter, toTable = false) +
+                storedQuery(onlyHighPay, "select id, who, wage from staff_pay where wage > $GOOD") +
+                entity(highPay, payViewColumns, onlyHighPay),
         )
 
     private val translate = translateOver(model)
@@ -434,6 +451,9 @@ object SmallShop {
     }
 
     private const val VERSION = "m1"
+
+    /** The two entities with a filter have the salaries above this, two of the four. */
+    const val GOOD = 70002
 
     /** The value of the masks. */
     const val MASK = "-77"

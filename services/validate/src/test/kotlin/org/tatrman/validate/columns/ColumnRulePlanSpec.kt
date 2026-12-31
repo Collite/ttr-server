@@ -10,8 +10,10 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import org.tatrman.plan.v1.NamedExpression
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.translate.v1.SqlDialect
+import org.tatrman.validate.columns.Plans.underFilters
 import org.tatrman.validate.columns.SmallShop.KEEPER
 import org.tatrman.validate.columns.SmallShop.ask
 import org.tatrman.validate.columns.SmallShop.check
@@ -53,7 +55,10 @@ class ColumnRulePlanSpec :
                         answer.plan == null -> "refused: ${answer.codes}"
                         scans.isEmpty() -> "does not read the table"
                         else -> {
-                            val open = rules.shown.keys.filterNot { column -> scans.all { it.masks(column) } }
+                            val open =
+                                rules.shown.keys.filterNot { column ->
+                                    scans.all { it.masks(column, narrows = column in rules.rows) }
+                                }
                             open.takeIf { it.isNotEmpty() }?.let { "open: $it" }
                         }
                     }
@@ -132,7 +137,7 @@ class ColumnRulePlanSpec :
                 withClue(question) {
                     val scans = Plans.scans(checkNotNull(rules.answer(question).plan)).filter { it.table == salary }
                     scans.shouldNotBeEmpty()
-                    scans.map { it.filters }.distinct() shouldBe listOf(1)
+                    scans.map { it.filters.size }.distinct() shouldBe listOf(1)
                 }
             }
         }
@@ -189,7 +194,44 @@ class ColumnRulePlanSpec :
             }
         }
 
-        // Translate names every column at a scan. A plan that does not was made by hand.
+        // Translate gives the plan of these two languages back as it is written, and there a scan names no columns.
+        "a question in TransDSL or DataFrame DSL is refused under a mask" {
+            val service = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount")))
+            val onRows = SmallShop.validateWith(Rules.rule(salary))
+            for (question in listOf(
+                Questions.inTransDsl(salary, "id", "person"),
+                Questions.inDataFrameDsl(salary, "id", "person"),
+            )) {
+                withClue(question) {
+                    val refused = service.ask(question)
+                    refused.plan shouldBe null
+                    refused.codes shouldContain "plan_part_unknown"
+                    service.ask(question, KEEPER).plan shouldNotBe null
+                    withClue("a rule on rows alone") { onRows.ask(question).plan shouldNotBe null }
+                }
+            }
+        }
+
+        "on an entity these languages go on under a rule on the table, and are refused under one on the entity" {
+            for (question in listOf(
+                Questions.inTransDsl(SmallShop.staffPay, "id", "wage"),
+                Questions.inDataFrameDsl(SmallShop.staffPay, "id", "wage"),
+            )) {
+                withClue(question) {
+                    val onTable = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount"))).ask(question)
+                    Plans.scans(checkNotNull(onTable.plan) { onTable.codes }).single().masks("amount") shouldBe true
+                    val onEntity =
+                        SmallShop
+                            .validateWith(
+                                Rules.rule(SmallShop.staffPay, Rules.mask("wage")),
+                            ).ask(question)
+                    onEntity.plan shouldBe null
+                    onEntity.codes shouldContain "plan_part_unknown"
+                }
+            }
+        }
+
+        // Translate names every column at a scan, but for the two languages above. Another such plan was made by hand.
         "a scan that does not name its columns is refused under a mask" {
             val service = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount")))
             val bare = Questions.tableScan(salary)
@@ -211,24 +253,68 @@ class ColumnRulePlanSpec :
             answer.messagesList.shouldBeEmpty()
             answer.plan.project.expressionsList
                 .map { it.alias } shouldBe listOf("id", "person")
-            answer.plan.project.input shouldBe some
+            answer.plan.project.input
+                .underFilters() shouldBe some
         }
 
         "on tables a mark in the caller's plan is taken off before anything reads it" {
-            val scan =
-                Questions.tableScan(salary, "id" to "id", "person" to "person", "amount" to "amount")
+            val columns = arrayOf("id" to "id", "person" to "person", "amount" to "amount")
+            val unplaced = salary.toBuilder().clearSchemaCode().build()
             val x = Questions.named("x", Questions.column("amount"))
-            val marked = Questions.project(scan, x, mark = SmallShop.badgeEntity)
             val service = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount")))
-            for (plan in listOf(marked, Questions.union(marked, marked))) {
-                val checked = service.check(plan)
-                checked.messagesList.shouldBeEmpty()
-                Plans.marks(checked.plan).shouldBeEmpty()
-                Plans.scans(checked.plan).filterNot { it.masks("amount") }.shouldBeEmpty()
-            }
-            // The rows of a rule and a closed table do not hang on the mark either.
             val deny = SmallShop.validateWith(Rules.rule(salary, Rules.deny("amount")))
-            deny.check(marked).messagesList.map { it.code } shouldContain "column_denied"
+            for (scan in listOf(
+                Questions.tableScan(salary, *columns),
+                Questions.scan(salary, *columns),
+                Questions.tableScan(unplaced, *columns),
+                Questions.scan(unplaced, *columns),
+            )) {
+                withClue(scan) {
+                    val marked = Questions.project(scan, x, mark = SmallShop.badgeEntity)
+                    for (plan in listOf(marked, Questions.union(marked, marked))) {
+                        val checked = service.check(plan)
+                        checked.messagesList.shouldBeEmpty()
+                        Plans.marks(checked.plan).shouldBeEmpty()
+                        val scans = Plans.scans(checked.plan)
+                        scans.shouldNotBeEmpty()
+                        scans.filterNot { it.masks("amount") }.shouldBeEmpty()
+                    }
+                    // A closed table does not hang on the mark either.
+                    deny.check(marked).messagesList.map { it.code } shouldContain "column_denied"
+                }
+            }
+        }
+
+        "a scan of either kind that swaps the names of two columns is masked by the table's names" {
+            val narrowed = Rules.not("amount", "70001", "int")
+            for (rule in listOf(
+                Rules.rule(salary, Rules.mask("amount")),
+                Rules.rule(salary, Rules.mask("amount"), narrowed = narrowed),
+                Rules.rule(salary, narrowed = narrowed),
+            )) {
+                val masked = "mask" in rule
+                for (plan in Questions.swapped) {
+                    withClue("$rule | $plan") {
+                        val checked = SmallShop.validateWith(rule).check(plan)
+                        checked.messagesList.shouldBeEmpty()
+                        val given =
+                            checked.plan.project.expressionsList
+                                .associate { it.alias to it.expression }
+                        given.keys shouldBe setOf("amount", "person", "id")
+                        given.getValue("amount").columnRef.name shouldBe "id"
+                        given.getValue("id").hasLiteral() shouldBe masked
+                        if (!masked) given.getValue("id").columnRef.name shouldBe "amount"
+                        // The rule's filter reads the scan, which has the table's own names.
+                        val scan = Plans.scans(checked.plan).single()
+                        scan.filters.size shouldBe 1
+                        scan.columns.map { it.alias }.distinct() - "" shouldBe emptyList()
+                        // One projection for both: another one between the two would have the names swapped already.
+                        checked.plan.project.input
+                            .underFilters()
+                            .hasProject() shouldBe false
+                    }
+                }
+            }
         }
 
         "the mark of translate stays in the plan on entities, and the plan that runs has none" {
@@ -263,7 +349,7 @@ class ColumnRulePlanSpec :
                     val masks =
                         Plans.nodes(onEntities).filter {
                             it.hasProject() &&
-                                it.project.input.let { below ->
+                                it.project.input.underFilters().let { below ->
                                     below.hasProject() && below.project.hasExpandedFrom()
                                 }
                         }
@@ -274,6 +360,27 @@ class ColumnRulePlanSpec :
                     }
                 }
             }
+        }
+
+        // The plan has no type for the columns of a stored query.
+        "over a stored query the NULL of a mask has no type" {
+            for (question in Questions.onStacked) {
+                withClue(question) {
+                    val (onEntities) = Rules.noValueOnTheStackedEntity.answer(question).taken
+                    val pay =
+                        Plans
+                            .messages(onEntities)
+                            .filterIsInstance<NamedExpression>()
+                            .single { it.alias == "pay" && it.expression.literal.isNull }
+                            .expression
+                    pay.literal.type shouldBe ""
+                    pay.resultType shouldBe ""
+                }
+            }
+        }
+
+        "a filter of an entity, in its binding or its stored query, goes by the mask of the table's column" {
+            for (rules in Rules.onTheFiltered) wrongs(rules, Questions.onFiltered).shouldBeEmpty()
         }
 
         "without a column rule for the caller or the table a plan stays the same, byte for byte" {
@@ -325,5 +432,22 @@ class ColumnRulePlanSpec :
             // PostgreSQL would read a number here as the place of a column.
             answer.sql(SqlDialect.POSTGRESQL).contains(Regex("GROUP BY\\s+-77")) shouldBe false
             answer.sql(SqlDialect.POSTGRESQL) shouldContain SmallShop.MASK
+            // SQL Server refuses it.
+            answer.sql(SqlDialect.MSSQL) shouldContain Regex("GROUP BY\\s+-77")
+        }
+
+        // SQL Server refuses a constant here, and reads a whole number from 1 on as the place of a column.
+        "a sort by a masked column, as each dialect says it" {
+            for (value in listOf(SmallShop.MASK, "1")) {
+                val service = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount", value)))
+                val answer = service.ask(Questions.ofText("select id from finance.salary order by amount, id"))
+                val window = "select id, row_number() over (order by amount, id) as n from finance.salary"
+                withClue(value) {
+                    answer.sql(SqlDialect.POSTGRESQL).contains(Regex("ORDER BY\\s+$value\\b")) shouldBe false
+                    answer.sql(SqlDialect.MSSQL) shouldContain Regex("ORDER BY\\s+$value\\b")
+                    service.ask(Questions.ofText(window)).sql(SqlDialect.MSSQL) shouldContain
+                        Regex("ORDER BY\\s+$value\\b")
+                }
+            }
         }
     })

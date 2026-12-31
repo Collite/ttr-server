@@ -79,6 +79,7 @@ object Questions {
             "select id, sum(amount) over (partition by person) as s from finance.salary",
             "select id, row_number() over (order by amount, id) as n from finance.salary",
             "select id, count(*) over (partition by amount) as n from finance.salary",
+            "select id, avg(amount) over (partition by person) as a from finance.salary",
             // Joins: a table with a column of the same name, the table twice, a side that may be missing.
             "select o.id, o.amount as own, s.amount from shop.orders o join finance.salary s on o.id = s.id",
             "select * from shop.orders o join finance.salary s on o.id = s.id",
@@ -169,6 +170,15 @@ object Questions {
             "select pay, count(*) as n from pay_view group by pay",
         ).map(::entities)
 
+    /** Entities that leave rows out, by a filter of the binding and by one of the stored query. */
+    val onFiltered =
+        listOf(
+            "select id from good_pay",
+            "select id, who, wage from good_pay",
+            "select id from high_pay",
+            "select id, who, pay from high_pay",
+        ).map(::entities)
+
     /** As [marked], over an entity. None in a window: translate leaves the entity there, and validate refuses that. */
     val markedOnEntities = listOf(plan("a mark over the entity", project(pay, wage, mark = mark), SchemaCode.ER))
 
@@ -210,6 +220,37 @@ object Questions {
 
     fun ofText(sql: String) = tables(sql)
 
+    fun ofEntities(sql: String) = entities(sql)
+
+    /** A question for the columns [names] of [from], in the two languages that are written as JSON. */
+    fun inTransDsl(
+        from: QualifiedName,
+        vararg names: String,
+    ) = inJson(
+        from,
+        Language.TRANSFORMATION_DSL,
+        """{"core": [{"dataObject": ${from.json()}}], "columns": [${names.json()}]}""",
+    )
+
+    fun inDataFrameDsl(
+        from: QualifiedName,
+        vararg names: String,
+    ) = inJson(
+        from,
+        Language.DATAFRAME_DSL,
+        """{"ops": [{"from": {"table": ${from.json()}}}, {"select": {"columns": [${names.json()}]}}]}""",
+    )
+
+    private fun inJson(
+        from: QualifiedName,
+        language: Language,
+        source: String,
+    ) = Question("$language: ${from.name}", from.schemaCode, language, source)
+
+    private fun QualifiedName.json() = """{"schemaCode": "$schemaCode", "namespace": "$namespace", "name": "$name"}"""
+
+    private fun Array<out String>.json() = joinToString { """{"name": "$it"}""" }
+
     fun column(name: String): Expression =
         Expression.newBuilder().setColumnRef(ColumnRef.newBuilder().setName(name)).build()
 
@@ -230,23 +271,33 @@ object Questions {
     ): PlanNode =
         PlanNode
             .newBuilder()
-            .setTableScan(
-                TableScanNode
-                    .newBuilder()
-                    .setTable(table)
-                    .addAllOutputColumns(
-                        columns.map { (own, given) ->
-                            ColumnRef
-                                .newBuilder()
-                                .setName(own)
-                                .setAlias(if (own == given) "" else given)
-                                .build()
-                        },
-                    ),
-            ).build()
+            .setTableScan(TableScanNode.newBuilder().setTable(table).addAllOutputColumns(outputColumns(columns)))
+            .build()
 
-    fun scan(entity: QualifiedName): PlanNode =
-        PlanNode.newBuilder().setScan(ScanNode.newBuilder().setObject(entity)).build()
+    /** The other kind of scan, which has the name of an entity or of a table. */
+    fun scan(
+        from: QualifiedName,
+        vararg columns: Pair<String, String>,
+    ): PlanNode =
+        PlanNode
+            .newBuilder()
+            .setScan(ScanNode.newBuilder().setObject(from).addAllOutputColumns(outputColumns(columns)))
+            .build()
+
+    private fun outputColumns(columns: Array<out Pair<String, String>>): List<ColumnRef> =
+        columns.map { (own, given) ->
+            ColumnRef
+                .newBuilder()
+                .setName(own)
+                .setAlias(if (own == given) "" else given)
+                .build()
+        }
+
+    /** A scan of either kind that gives the key the name of the amount, and the amount that of the key. */
+    val swapped: List<PlanNode> =
+        arrayOf("id" to "amount", "person" to "person", "amount" to "id").let {
+            listOf(tableScan(SmallShop.salary.name, *it), scan(SmallShop.salary.name, *it))
+        }
 
     fun project(
         input: PlanNode,

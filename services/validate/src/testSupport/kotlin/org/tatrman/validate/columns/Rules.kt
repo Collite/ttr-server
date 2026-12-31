@@ -110,6 +110,19 @@ class Rules(
         val onTheStackedEntity =
             Rules("a value, on the stacked entity", listOf(rule(SmallShop.payView, mask("pay"))), masked)
 
+        val noValueOnTheStackedEntity =
+            Rules(
+                "no value, on the stacked entity",
+                listOf(rule(SmallShop.payView, mask("pay", null))),
+                mapOf("amount" to NULL),
+            )
+
+        /** On the table, for the entities that leave rows out by the masked column: with the one none is left. */
+        val onTheFiltered =
+            listOf(MASK, "80000").map {
+                Rules("$it, under a filter", listOf(rule(salary, mask("amount", it))), mapOf("amount" to it))
+            }
+
         /** On the key. */
         val onTheKey =
             listOf(

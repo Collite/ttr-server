@@ -8,6 +8,7 @@ import org.tatrman.plan.v1.Expression
 import org.tatrman.plan.v1.NamedExpression
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.QualifiedName
+import org.tatrman.plan.v1.SchemaCode
 
 /** What a test reads in a plan: each looks at every field of every message, so no kind of node is left out. */
 object Plans {
@@ -16,23 +17,39 @@ object Plans {
         val table: QualifiedName,
         val columns: List<ColumnRef>,
         val projection: List<NamedExpression>?,
-        val filters: Int,
+        val filters: List<Expression>,
     ) {
-        /** The name above the scan of the table's own [column], or null when the scan does not give it. */
-        private fun given(column: String): String? =
-            columns.firstOrNull { it.name == column }?.let { it.alias.ifEmpty { it.name } }
-
-        /** What the projection has for [column]. */
+        /**
+         * What the projection has for the table's own [column]. It has one expression for each column of the scan, in
+         * their order: a scan that renames its columns may leave that to the projection.
+         */
         fun shown(column: String): Expression? =
-            given(column)?.let { name -> projection?.singleOrNull { it.alias == name }?.expression }
+            projection
+                ?.takeIf { it.size == columns.size }
+                ?.getOrNull(columns.indexOfFirst { it.name == column })
+                ?.expression
 
-        /** Whether [column] goes no further than this projection. */
-        fun masks(column: String): Boolean {
-            val name = given(column) ?: return false
+        /**
+         * Whether [column] goes no further than this projection, which has a value in its place. Translate may have
+         * joined the projection with the question's own: then it has other expressions, and the filters under it may be
+         * the question's too. None of these may read the column, but for the rule's own where it [narrows] by it: that
+         * one stands right above the scan.
+         */
+        fun masks(
+            column: String,
+            narrows: Boolean = false,
+        ): Boolean {
             val above = projection ?: return false
-            return shown(column)?.hasLiteral() == true &&
-                above.map { it.alias } == columns.map { it.alias.ifEmpty { it.name } } &&
-                above.none { reads(it.expression, name) }
+            val given = columns.firstOrNull { it.name == column }?.let { it.alias.ifEmpty { it.name } } ?: return false
+
+            fun Expression.readsIt() = reads(this, column) || reads(this, given)
+            val inItsPlace =
+                if (above.size == columns.size) {
+                    shown(column)?.hasLiteral() == true
+                } else {
+                    filters.dropLast(if (narrows) 1 else 0).none { it.readsIt() }
+                }
+            return inItsPlace && above.none { it.expression.readsIt() }
         }
     }
 
@@ -43,15 +60,17 @@ object Plans {
             message: Message,
             above: List<PlanNode>,
         ) {
-            if (message is PlanNode && message.hasTableScan()) {
-                val filters = above.takeLastWhile { it.hasFilter() }.size
+            if (message is PlanNode && message.scansTable()) {
+                val filters = above.takeLastWhile { it.hasFilter() }.map { it.filter.condition }
                 // The projection's own input, and not a subquery in one of its expressions.
                 val projection =
                     above
-                        .getOrNull(above.size - filters - 1)
+                        .getOrNull(above.size - filters.size - 1)
                         ?.takeIf { it.hasProject() && it.project.input.underFilters() == message }
-                val scan = message.tableScan
-                found += Scan(scan.table, scan.outputColumnsList, projection?.project?.expressionsList, filters)
+                val table = if (message.hasTableScan()) message.tableScan.table else message.scan.getObject()
+                val columns =
+                    if (message.hasTableScan()) message.tableScan.outputColumnsList else message.scan.outputColumnsList
+                found += Scan(table, columns, projection?.project?.expressionsList, filters)
             }
             val here = if (message is PlanNode) above + message else above
             children(message).forEach { visit(it, here) }
@@ -59,6 +78,8 @@ object Plans {
         visit(plan, emptyList())
         return found
     }
+
+    private fun PlanNode.scansTable() = hasTableScan() || (hasScan() && scan.getObject().schemaCode == SchemaCode.DB)
 
     fun nodes(plan: PlanNode): List<PlanNode> = messages(plan).filterIsInstance<PlanNode>()
 
@@ -73,7 +94,8 @@ object Plans {
         column: String,
     ) = messages(expression).any { it is ColumnRef && it.name == column }
 
-    private tailrec fun PlanNode.underFilters(): PlanNode = if (hasFilter()) filter.input.underFilters() else this
+    /** What the filters on top of this plan read. */
+    tailrec fun PlanNode.underFilters(): PlanNode = if (hasFilter()) filter.input.underFilters() else this
 
     private fun children(message: Message): List<Message> =
         message.allFields
