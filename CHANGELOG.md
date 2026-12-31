@@ -65,6 +65,18 @@ outside this repo could notice is in.
   what leads from one to another, for what is served, for a preview, or for the bundle of a run. `GET /automation/instances` lists the runs with
   the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
   also sees the graph of their own preview. A migration builds two indexes on the table of runs.
+- **`automation`: a person reviews a share of the decisions.** The `review` of a deployment, until now read and not used, says by route
+  which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
+  `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
+  (`AUTOMATION_OPS_REVIEW_ROLES`, in the chart `automation.ops.reviewRoles`), which is empty by default. The package `automation.ops` has the
+  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again. **Before the update,** when a
+  deployment has a `review`:
+  - **It needs a new approval, once:** the share is now a part of its fingerprint.
+  - **A commit is refused** when the parameter is missing, is no decimal from 0 to 1 with four digits at most, or is there twice with
+    different values. Until now nothing looked at it.
+  - Runs that an older version admitted are not drawn from.
+
+  More in the [reference](docs/reference/units/automation.md#the-review-of-decisions). **Update with all replicas stopped (`Recreate`).**
 - **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
   `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
   sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing
