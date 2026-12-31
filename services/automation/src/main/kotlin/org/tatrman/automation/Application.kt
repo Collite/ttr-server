@@ -38,6 +38,7 @@ import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.config.VerdictSink
+import org.tatrman.automation.delivery.Callbacks
 import org.tatrman.automation.engine.DeploymentDefinitions
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AuthorMap
@@ -349,6 +350,14 @@ fun Application.module(
     val workflows = workflowsOf(bundles, performers)
     // It stops the start when the database does not suit it.
     workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
+    val callbacks =
+        Callbacks(
+            db.getDataSource(),
+            bundles::clients,
+            automation.connections,
+            automation.callbacks,
+        )
+    val callbacksRead = telemetry.callbacks(callbacks::open)
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         // Before the database goes: a request that still comes is refused, not answered with its failure.
@@ -371,9 +380,16 @@ fun Application.module(
     monitor.subscribe(ApplicationStopping) { draining.set(true) }
     monitor.subscribe(Draining) {
         draining.set(true)
+        callbacks.stopTaking()
         workflowEngine.drain()
     }
     workflowEngine.start()
+    callbacks.start(this)
+    // Before the database closes; the calls under way end first.
+    monitor.subscribe(ApplicationStopping) {
+        callbacksRead.close()
+        runBlocking(Dispatchers.Default) { callbacks.stop() }
+    }
     val served = { bundles.served }
     val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers, bundles::previewAt))
     val workflowRuns =
@@ -510,7 +526,13 @@ private fun bundleLoader(
     automation: AutomationConfig,
     clock: Clock,
     held: List<HeldFiles>,
-) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep, held)
+) = BundleLoader(
+    AuthorMap(automation.auth.authorMap),
+    clock,
+    automation.workflow.longestStep,
+    held,
+    automation.callbacks.credentials,
+)
 
 /**
  * Flyway over schema `automation` (its history table lives there too); answers how many migrations ran.

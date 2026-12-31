@@ -127,6 +127,12 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
   value: {{ .Values.verdicts.sink | quote }}
 - name: AUTOMATION_PAUSED
   value: {{ .Values.paused | quote }}
+- name: AUTOMATION_CALLBACKS_WINDOW_HOURS
+  value: {{ .Values.callbacks.windowHours | int64 | quote }}
+{{- with .Values.callbacks.credentials }}
+- name: AUTOMATION_CALLBACKS_CREDENTIALS
+  value: {{ join "," . | quote }}
+{{- end }}
 - name: AUTOMATION_RAW_ENABLED
   value: {{ .Values.raw.enabled | quote }}
 {{- with .Values.llm }}

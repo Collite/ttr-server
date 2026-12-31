@@ -18,7 +18,10 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,6 +29,7 @@ import org.cibseven.bpm.engine.impl.jobexecutor.ExecuteJobHelper
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.delivery.Callbacks
 import org.tatrman.automation.runner.Upkeep
 import org.tatrman.automation.staging.BoundedStagingStore
 import org.tatrman.automation.staging.StagingStore
@@ -36,6 +40,7 @@ import java.io.IOException
 import java.io.PrintStream
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.sql.DataSource
 import kotlin.concurrent.thread
 
 /** Whoever lets an error of the memory go no further says so in the one place by which the process ends. */
@@ -81,6 +86,15 @@ class TellsOfMemorySpec :
                 },
                 "a staged set that is read" to { e ->
                     StagedSets.read(storeThat(e), JsonObject(mapOf("ref" to JsonPrimitive("a"))))
+                },
+                "a callback that is taken" to { e ->
+                    val db = mockk<DataSource> { every { connection } throws e }
+                    coroutineScope {
+                        val callbacks = Callbacks(db, { emptyList() }, emptyMap())
+                        callbacks.start(this) { delay(10) }
+                        delay(100)
+                        callbacks.stop()
+                    }
                 },
                 "a request that ends as a 500" to { e -> answered(e) shouldBe HttpStatusCode.InternalServerError },
             )

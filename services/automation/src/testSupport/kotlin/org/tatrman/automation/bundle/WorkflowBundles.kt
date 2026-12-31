@@ -181,7 +181,8 @@ object WorkflowBundles {
         longestStep: Duration = Duration.ofSeconds(120),
         held: List<HeldFiles> = emptyList(),
         compared: Boolean = true,
-    ) = object : BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep, held) {
+        callbackCredentials: Set<String> = setOf("TTR_CONN_PROCESS_ENGINE"),
+    ) = object : BundleLoader(AuthorMap(emptyMap()), Clock.systemUTC(), longestStep, held, callbackCredentials) {
         override fun load(
             checkout: Checkout,
             kind: BundleKind,

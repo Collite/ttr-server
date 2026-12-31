@@ -126,6 +126,7 @@ class Sealing(
                 run,
             )
             protocol(c, run, "result", result)
+            Outbox.add(c, run)
         }
     }
 

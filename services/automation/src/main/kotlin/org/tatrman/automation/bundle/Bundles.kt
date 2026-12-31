@@ -21,6 +21,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.pause
 import org.tatrman.automation.rest
+import org.tatrman.ttr.metadata.model.WorldClient
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -208,6 +209,18 @@ class Bundles(
                 )
             }
         }
+    }
+
+    /**
+     * The clients of the bundle that the replicas serve now, for work that no request begins: this replica takes a new one
+     * first. Null when nothing is served, and while the new one does not load here: the earlier one no longer holds then.
+     */
+    fun clients(): List<WorldClient>? {
+        if (servedSlot() != null) {
+            follow()
+            if (servedSlot() != null) return null
+        }
+        return served?.worlds?.values?.flatMap { it.clients }
     }
 
     /** The shared slot when it is ahead of this replica. The slot of another branch is not this configuration's. */

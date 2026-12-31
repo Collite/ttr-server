@@ -21,11 +21,17 @@ import java.util.concurrent.Flow
 internal suspend fun HttpClient.answer(
     request: HttpRequest,
     most: Int,
-): HttpResponse<String?> {
-    val sent =
-        sendAsync(request) { head ->
-            if (head.statusCode() in 200..299) AnswerBody(most) else BodySubscribers.replacing(null)
-        }
+): HttpResponse<String?> =
+    ask(request) { head ->
+        if (head.statusCode() in 200..299) AnswerBody(most) else BodySubscribers.replacing(null)
+    }
+
+/** The answer to [request]. When the caller is cancelled the connection is closed. */
+internal suspend fun <T> HttpClient.ask(
+    request: HttpRequest,
+    body: HttpResponse.BodyHandler<T>,
+): HttpResponse<T> {
+    val sent = sendAsync(request, body)
     try {
         // Of what it waits for, `await` makes a future that is over. The client ends a request only by its own future, and
         // only while that one is not over: so another one is waited for.
