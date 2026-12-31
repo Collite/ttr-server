@@ -26,7 +26,7 @@ import org.tatrman.automation.identity.Caller
 /**
  * Every route below this one takes a body of at most [most] bytes; a larger one is `413 request_too_large`, and [refused]
  * is told of it. A length that the caller names is looked at after its token and before the body; whatever it names, no more
- * than one byte over the limit is read.
+ * than one byte over the limit is kept in memory.
  */
 fun Route.bodiesUpTo(
     most: Int,
@@ -76,6 +76,8 @@ internal val BodyLimit =
         on(BodyTaken) { call, body ->
             val caller = checkNotNull(call.principal<Caller>(AUTOMATION_AUTH)) { "a body is read without a caller" }
             val read = body.readBuffer(most + 1)
+            // An error that closed the body ends the reading without a word, and what is there would pass as a whole one.
+            body.closedCause?.let { throw it }
             if (read.size > most) refuse(call, caller)
             ByteReadChannel(read)
         }

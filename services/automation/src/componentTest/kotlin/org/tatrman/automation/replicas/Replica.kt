@@ -15,6 +15,7 @@ import org.tatrman.automation.workflow.write
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -124,6 +125,17 @@ class Replica(
                 .build(),
             HttpResponse.BodyHandlers.ofString(),
         )
+
+    /** The first line of the answer to a [request] that is sent as it is, also one that no client would send. */
+    fun raw(request: String): String? =
+        Socket(InetAddress.getLoopbackAddress(), port).use { socket ->
+            socket.soTimeout = 60_000
+            socket.getOutputStream().run {
+                write(request.toByteArray())
+                flush()
+            }
+            socket.getInputStream().bufferedReader().readLine()
+        }
 
     /** The write of [run] is in flight on this replica. */
     fun entered(run: String): Boolean = entry(dir, name, run).exists()

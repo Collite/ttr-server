@@ -21,6 +21,7 @@ import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.authenticate
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.ApplicationReceivePipeline
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
@@ -28,15 +29,18 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.serialization.json.JsonObject
+import org.tatrman.automation.endsTheProcess
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
+import java.io.IOException
 
 private const val MOST = 100
 
@@ -56,9 +60,20 @@ class BodyLimitSpec :
         fun api(
             paused: Boolean = false,
             draining: Boolean = false,
+            cutBy: Throwable? = null,
             block: suspend ApplicationTestBuilder.() -> Unit,
         ) = testApplication {
             application {
+                if (cutBy != null) {
+                    // In the place of the body that was sent: the first bytes of one, and then the error.
+                    receivePipeline.intercept(ApplicationReceivePipeline.Before) {
+                        val body = ByteChannel()
+                        body.writeFully("""{"a": """.encodeToByteArray())
+                        body.flush()
+                        body.cancel(cutBy)
+                        proceedWith(body)
+                    }
+                }
                 install(ContentNegotiation) { json() }
                 install(Authentication) {
                     AutomationBearerProvider.register(
@@ -92,7 +107,7 @@ class BodyLimitSpec :
             block()
         }
 
-        /** A JSON object of [bytes] bytes. It says that it has [named], or, with null, nothing of its length. */
+        /** A JSON object of [bytes] bytes, or nothing. It says that it has [named], or, with null, nothing of its length. */
         class Body(
             private val bytes: Int,
             named: Int?,
@@ -100,8 +115,9 @@ class BodyLimitSpec :
             override val contentLength = named?.toLong()
             override val contentType = ContentType.Application.Json
 
-            override suspend fun writeTo(channel: ByteWriteChannel) =
-                channel.writeFully("""{"a": "${"x".repeat(bytes - 9)}"}""".encodeToByteArray())
+            override suspend fun writeTo(channel: ByteWriteChannel) {
+                if (bytes > 0) channel.writeFully("""{"a": "${"x".repeat(bytes - 9)}"}""".encodeToByteArray())
+            }
         }
 
         suspend fun ApplicationTestBuilder.send(
@@ -132,17 +148,36 @@ class BodyLimitSpec :
             recorded.shouldBeEmpty()
         }
 
-        "one byte more is refused and recorded, whatever the request says of its length" {
+        "one byte more is refused and recorded, with its length named and without" {
             api {
                 for (named in listOf(MOST + 1, null)) {
                     for (path in listOf("/automation/text", "/automation/object")) {
                         withClue("$path, length $named") { send(path, Body(MOST + 1, named)).isRefused() }
                     }
                 }
+                // By its name alone: there is nothing to count.
+                withClue("named and not sent") { send("/automation/text", Body(0, MOST + 1)).isRefused() }
             }
             handled.shouldBeEmpty()
             val each = listOf("/automation/text", "/automation/object").map { it to "request_too_large" }
-            recorded shouldContainExactly each + each
+            recorded shouldContainExactly each + each + each.first()
+        }
+
+        "a body whose reading ends with an error is not taken for a whole one, and one of the memory ends the process" {
+            for ((error, ends) in listOf(OutOfMemoryError("Java heap space") to true, IOException("away") to false)) {
+                val answers = mutableListOf<HttpStatusCode>()
+                withClue("$error") {
+                    endsTheProcess {
+                        api(cutBy = error) {
+                            answers += send("/automation/text", Body(MOST, null)).status
+                            answers += send("/automation/object", Body(MOST, null)).status
+                        }
+                    } shouldBe ends
+                    answers shouldContainExactly List(2) { HttpStatusCode.InternalServerError }
+                }
+            }
+            handled.shouldBeEmpty()
+            recorded.shouldBeEmpty()
         }
 
         "without a valid token it is 401, and nothing is recorded" {

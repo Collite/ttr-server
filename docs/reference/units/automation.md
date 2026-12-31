@@ -236,8 +236,8 @@ with underscores. A refusal with a 5xx status also leaves one WARN line,
 **The size of a request.** The body of a request has at most `maxRequestBytes`, 1 MiB unless you change it. A larger one is
 `413 request_too_large`, on every route under `/automation`; `detail.maxRequestBytes` has the limit. Whether the replica stops
 or the service is paused is looked at first, then the token, then the size. A request that names its length is refused before
-its body is read, and of any other no more than one byte over the limit is read. The import of offline runs has its own limit,
-1 MiB, and answers `400 bad-request`.
+its body is read; of any other, no more than one byte over the limit is kept in memory. The import of offline runs has its own
+limit, 1 MiB, and answers `400 bad-request`.
 
 ## Workflow runs
 

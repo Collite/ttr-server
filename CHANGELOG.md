@@ -18,6 +18,8 @@ outside this repo could notice is in.
 
 - **`automation`: the body of a request has a limit, 1 MiB.** A larger one is answered `413 request_too_large`, with the limit in
   `detail.maxRequestBytes`. The new setting is `maxRequestBytes` (`AUTOMATION_MAX_REQUEST_BYTES`), in the chart's values too.
+  **An installation whose `grpc.maxMessageSizeBytes` is under 1 MiB has to set it before the update,** to no more than that size, or
+  the service does not start. It is at least 65,536: an installation with a smaller message size has to raise that one first.
 - **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
   connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
   exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
