@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -465,9 +466,11 @@ class CallbacksSpec :
                     rig.sealed(run)
                     rig.attempted(run, 1)
                     clients = clients?.mapNotNull(change)
+                    noneByTheOldClients()
+                    val sent = receiver.got.size
                     rig.dueNow()
                     rig.state(run, "undelivered") shouldBe why
-                    receiver.got shouldHaveSize 1
+                    receiver.got shouldHaveSize sent
                 }
             }
         }
@@ -604,6 +607,12 @@ class CallbacksSpec :
     ) {
         lateinit var running: Callbacks
 
+        /** The delivery's loop runs in it, and beside it each call that is under way. */
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+        /** How often the loop has ended a pass. */
+        val passes = AtomicInteger()
+
         /** The errors by which the process would end. */
         val told = CopyOnWriteArrayList<Throwable>()
         private val events = ListAppender<ILoggingEvent>()
@@ -614,6 +623,18 @@ class CallbacksSpec :
             return {
                 synchronized(events) { events.list.toList() }
                     .map { "${it.formattedMessage} ${it.throwableProxy?.message}" }
+            }
+        }
+
+        /**
+         * Returns when no row is taken any more by the clients as they were before the last change. The delivery reads
+         * them before it takes a row, so that whoever has just read the old ones would still send by them.
+         */
+        fun noneByTheOldClients() {
+            val ended = passes.get()
+            val all = scope.coroutineContext.job
+            await("the clients are read anew") {
+                (passes.get() > ended && all.children.count() == 1).takeIf { it }
             }
         }
 
@@ -668,7 +689,6 @@ class CallbacksSpec :
                         }
                     }
                 val setting = Setting(open, Connections())
-                val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
                 val config = CallbacksConfig(credentials = setOf("TTR_CONN_DESK"))
                 setting.running =
                     Callbacks(
@@ -679,12 +699,15 @@ class CallbacksSpec :
                         callTime,
                         setting.told::add,
                     )
-                setting.running.start(scope) { delay(20) }
+                setting.running.start(setting.scope) {
+                    setting.passes.incrementAndGet()
+                    delay(20)
+                }
                 try {
                     runBlocking { setting.block(rig, receiver) }
                 } finally {
                     runBlocking { setting.running.stop() }
-                    scope.cancel()
+                    setting.scope.cancel()
                     setting.close()
                 }
             }
