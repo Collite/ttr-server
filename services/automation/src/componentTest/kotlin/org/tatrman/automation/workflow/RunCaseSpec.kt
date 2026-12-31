@@ -186,7 +186,7 @@ class RunCaseSpec :
         "a dry run with a read, a decision by a key, a batch and a write is a case with every answer it was given" {
             served { b ->
                 // The callback is no part of the case: its address can hold a secret.
-                val callback = """{"address": "https://shop.example/done?token=s3cret", "correlation": "c-1"}"""
+                val callback = """{"address": "https://shop.example/done/7f3a", "correlation": "c-1"}"""
                 val run = b.done(more = """$DRY, "origin": "a spec", "callback": $callback""")
                 val sealed =
                     b.rig.runs

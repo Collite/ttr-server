@@ -399,6 +399,25 @@ class AdmissionSpec :
             }
         }
 
+        "a callback's address with a query is refused, and the answer says that it is the query" {
+            served {
+                val answer = ask(plain.copy(more = callback("https://process-engine.hartland.example/engine-rest?a=b")))
+                answer.status.value to answer.code() shouldBe (422 to "callback_address_not_allowed")
+                answer.error()["detail"] shouldBe JsonObject(mapOf("reason" to JsonPrimitive("query")))
+            }
+        }
+
+        "a message to a process needs the correlation that names it" {
+            served { r ->
+                for (without in listOf("", """, "correlation": null""", """, "correlation": " """")) {
+                    val more = callback("https://process-engine.hartland.example/engine-rest", without)
+                    val answer = ask(plain.copy(more = more))
+                    withClue(without) { answer.status.value to answer.code() shouldBe (400 to "bad-request") }
+                }
+                r.nothingStarted()
+            }
+        }
+
         "a grant opens the deployments that run as its `as` says, and no others" {
             val deployments =
                 mapOf(
@@ -1170,7 +1189,10 @@ private val PERSONAL =
     def grant { who: role.order_desk, workflow: trailing_names, as: on_behalf_of }
     """.trimEnd()
 
-private fun callback(address: String) = """, "callback": {"address": "$address"}"""
+private fun callback(
+    address: String,
+    correlation: String = ", \"correlation\": \"p-1\"",
+) = """, "callback": {"address": "$address"$correlation}"""
 
 /** Beside the compiled world's own client, grant and deployment. */
 private val MORE =
