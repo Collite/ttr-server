@@ -21,6 +21,7 @@ import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.KtorServerConfig
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
 
@@ -42,7 +43,7 @@ fun main() {
             defaultPort = 7000,
         )
     val healthConfig = ConfigLoader.load()
-    KtorServerBootstrap.createServer(serverConfig) { module(healthConfig, serverConfig, config) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(healthConfig, serverConfig, config) }.serveUntilStopped()
 }
 
 fun Application.module(

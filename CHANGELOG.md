@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **All Kotlin services and MCP tools: a process that has lost its HTTP server ends with the exit code 4.** The log has one line at `ERROR` that
+  begins with `The server is lost`, and Kubernetes starts the container again. A stop by signal keeps its code 143, a failed start its 1 and
+  the end of memory in `automation` its 3. The library
+  `org.tatrman:ktor-configurator` has the function for it, `serveUntilStopped()`. More in the [reference](docs/reference/libraries.md#exit-codes).
 - **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
   name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
   look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With

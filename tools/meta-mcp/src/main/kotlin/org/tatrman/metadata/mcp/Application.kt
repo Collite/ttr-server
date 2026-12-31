@@ -27,6 +27,7 @@ import org.tatrman.metadata.client.GrpcMetadataGrpcClient
 import org.tatrman.metadata.client.MetadataGrpcClient
 import org.tatrman.capabilities.client.CapabilitiesClient
 import org.tatrman.capabilities.v1.Capability
+import shared.ktor.serveUntilStopped
 
 val logger = LoggerFactory.getLogger("meta-mcp")
 
@@ -266,7 +267,7 @@ fun main(args: Array<String>): Unit =
                     },
                 )
             },
-        ).start(wait = true)
+        ).serveUntilStopped()
     }
 
 // =============================================================================

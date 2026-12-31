@@ -34,6 +34,7 @@ import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerConfig
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -188,7 +189,7 @@ fun main() {
                 memory.isLost(redisMaxValueBytes)
             }
         },
-    ).start(wait = true)
+    ).serveUntilStopped()
 }
 
 internal fun buildS3Client(

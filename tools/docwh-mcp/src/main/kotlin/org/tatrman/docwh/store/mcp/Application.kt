@@ -21,6 +21,7 @@ import shared.ktor.mcp.McpTelemetry
 import shared.ktor.mcp.installMcpKtorBase
 import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
+import shared.ktor.serveUntilStopped
 
 private val log = LoggerFactory.getLogger("docwh-mcp")
 
@@ -85,7 +86,7 @@ fun main(): Unit =
                     },
                 )
             },
-        ).start(wait = true)
+        ).serveUntilStopped()
     }
 
 internal fun buildDocwhMcpServer(tools: McpTools): Server {

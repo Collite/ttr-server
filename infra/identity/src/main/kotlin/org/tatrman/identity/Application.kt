@@ -29,6 +29,7 @@ import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.KtorServerConfig
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.libs.db.common.DatabaseConnection
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
@@ -45,7 +46,7 @@ fun main() {
         enabled = config.hasPath("telemetry.enabled") && config.getBoolean("telemetry.enabled"),
     )
     val serverConfig = KtorConfigFactory.fromConfig(config, "whois", 7103)
-    KtorServerBootstrap.createServer(serverConfig) { module(config, serverConfig) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(config, serverConfig) }.serveUntilStopped()
 }
 
 fun Application.module(

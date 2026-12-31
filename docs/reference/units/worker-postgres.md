@@ -95,7 +95,7 @@ write them. The caller gets the message and the receipt at every level.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | liveness |
+| GET | `/health` | liveness: the process answers over HTTP. It does not ask the gRPC server or the connections behind it. A lost HTTP server ends the process with [exit code 4](../libraries.md#exit-codes) |
 | GET | `/ready` | 200 when at least one connection is configured (or in fixture mode) |
 | GET | `/status` | engine, gRPC port, supported connections, active queries, pool statistics |
 

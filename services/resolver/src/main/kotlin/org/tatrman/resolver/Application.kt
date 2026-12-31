@@ -44,6 +44,7 @@ import org.tatrman.resolver.token.ResumeTokenCodec
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.ktor.mcp.McpKtorConfig
 import shared.ktor.mcp.installMcpKtorBase
 import shared.ktor.mcp.installMcpRequestHeaders
@@ -58,7 +59,10 @@ private val log = LoggerFactory.getLogger("org.tatrman.resolver.Application")
 fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "resolver", 7275)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    KtorServerBootstrap
+        .createServer(serverConfig) { module(config) }
+        // The MCP door is a server of its own, and most callers come by it.
+        .serveUntilStopped(ports = listOf(serverConfig.serverPort, config.getInt("mcp.port")))
 }
 
 fun Application.module(config: Config) {

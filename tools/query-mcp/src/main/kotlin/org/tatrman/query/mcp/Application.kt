@@ -38,6 +38,7 @@ import org.tatrman.query.mcp.upstream.GrpcQueryRunnerClient
 import org.tatrman.query.mcp.upstream.GrpcTranslatorClient
 import org.tatrman.query.mcp.upstream.GrpcValidatorClient
 import java.util.concurrent.atomic.AtomicInteger
+import shared.ktor.serveUntilStopped
 
 private val logger = LoggerFactory.getLogger("query-mcp")
 
@@ -191,7 +192,7 @@ fun main(): Unit =
                 }
             }
 
-        queryMcpServer(cfg, appConfig).start(wait = true)
+        queryMcpServer(cfg, appConfig).serveUntilStopped()
     }
 
 internal fun queryMcpServer(

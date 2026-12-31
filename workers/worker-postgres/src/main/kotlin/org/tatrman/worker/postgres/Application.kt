@@ -29,6 +29,7 @@ import org.tatrman.worker.postgres.pipeline.ExecutePipeline
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
 import java.net.InetSocketAddress
@@ -38,7 +39,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.worker.postgres.Applicati
 fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "postgres", 7302)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(config) }.serveUntilStopped()
 }
 
 fun Application.module(config: Config) {

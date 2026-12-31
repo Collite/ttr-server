@@ -114,6 +114,7 @@ import org.tatrman.mcp.identity.JwksBearerVerifier
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.libs.db.common.DatabaseConnection
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
@@ -173,17 +174,20 @@ fun serve(
                 server.stop(STOP_GRACE_MILLIS, STOP_TIMEOUT_MILLIS)
             }
         }
+    val within =
+        AutomationConfig
+            .load(config)
+            .workflow.longestStep
+            .plus(STOP_BEYOND_THE_STEPS)
     server =
         KtorServerBootstrap.createServer(serverConfig) {
-            val longestStep = AutomationConfig.load(config).workflow.longestStep
-            EndOfMemory.install(EndOfMemory(longestStep.plus(STOP_BEYOND_THE_STEPS), stop::run))
+            EndOfMemory.install(EndOfMemory(within, stop::run))
             EndOfMemory.hearEndedThreads()
             module(config, workflowsOf, admissionOf)
             running = this
         }
     Runtime.getRuntime().addShutdownHook(Thread(stop::run, "stop"))
-    server.start(wait = true)
-    EndOfMemory.ofProcess?.awaitExit()
+    server.serveUntilStopped(within = within, beforeTheEnd = { EndOfMemory.ofProcess?.awaitExit() })
 }
 
 /**

@@ -36,6 +36,7 @@ import org.tatrman.translate.model.StaticModelHandleProvider
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import org.tatrman.translator.orchestrator.ParseResult
 import org.tatrman.translator.orchestrator.Translator
 import shared.otel.OtelEndpointConfig
@@ -106,7 +107,7 @@ private suspend fun warmUpCalcite() {
 fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "translate", 7275)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(config) }.serveUntilStopped()
 }
 
 fun Application.module(config: Config) {

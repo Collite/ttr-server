@@ -40,6 +40,7 @@ import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.KtorServerConfig
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import java.util.concurrent.TimeUnit
 
 private val log = LoggerFactory.getLogger("org.tatrman.fuzzy.Application")
@@ -47,7 +48,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.fuzzy.Application")
 fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "fuzzy", 8080)
-    KtorServerBootstrap.createServer(serverConfig) { module(serverConfig) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(serverConfig) }.serveUntilStopped()
 }
 
 /**

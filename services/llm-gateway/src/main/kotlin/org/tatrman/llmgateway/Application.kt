@@ -100,6 +100,7 @@ import org.tatrman.llmgateway.wire.respondGatewayError
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
 
@@ -112,7 +113,7 @@ private const val CATALOG_EPOCH = 1_752_000_000L
 fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "llm-gateway", 7280)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(config) }.serveUntilStopped()
 }
 
 fun Application.module(

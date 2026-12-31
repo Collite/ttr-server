@@ -47,8 +47,8 @@ internal class EndOfMemory(
     }
 
     /**
-     * For the thread that started the service, when the server has stopped: its return would end the process with the code 0,
-     * before the exit with the one that says why.
+     * For whoever is about to end the process for another reason, as when its server has stopped: its own code would come
+     * before the one that says why.
      */
     fun awaitExit() {
         while (told && ending.isAlive) breathe()
