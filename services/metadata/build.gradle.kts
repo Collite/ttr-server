@@ -68,6 +68,10 @@ tasks.test {
     val cnWorlds = rootProject.file("shared/testdata/cn-worlds")
     inputs.dir(cnWorlds).withPropertyName("cnWorlds")
     systemProperty("cnWorlds", cnWorlds.absolutePath)
+    // How a binding may write what it names: one table of cases for translate, validate and metadata.
+    val bindingWays = rootProject.file("shared/testdata/bindings/ways.tsv")
+    inputs.file(bindingWays).withPropertyName("bindingWays")
+    systemProperty("bindingWays", bindingWays.absolutePath)
 }
 
 // MetadataModelLoadComponentSpec reconciles the `model-seed` and `model-tpcds` fixture trees through
