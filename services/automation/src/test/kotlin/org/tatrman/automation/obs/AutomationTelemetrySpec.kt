@@ -9,6 +9,7 @@ import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.metrics.SdkMeterProvider
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
+import org.tatrman.automation.delivery.OpenCallbacks
 import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.ledger.TerminalRun
 import java.time.Instant
@@ -119,6 +120,21 @@ class AutomationTelemetrySpec :
                     labels("hold", "perform", "abandoned") to (1L to 0.3),
                 )
             counters shouldBe durations.mapValues { (_, duration) -> duration.first }
+        }
+
+        "the callbacks that wait and those given up are two gauges, silent while the ledger cannot be read" {
+            val reader = InMemoryMetricReader.create()
+            var read = { OpenCallbacks(3, 1) }
+            val open = AutomationTelemetry(sdk(reader)).callbacks { read() }
+            val names = listOf(AutomationTelemetry.CALLBACKS_PENDING, AutomationTelemetry.CALLBACKS_UNDELIVERED)
+
+            fun values() =
+                reader.collectAllMetrics().associate { it.name to it.longGaugeData.points.map { p -> p.value } }
+
+            values() shouldBe names.zip(listOf(listOf(3L), listOf(1L))).toMap()
+            read = { error("the database is away") }
+            values() shouldBe emptyMap()
+            open.close()
         }
 
         "D-142: the task and queue gauges are gone" {

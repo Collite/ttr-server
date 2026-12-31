@@ -20,6 +20,7 @@ import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.Typings
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorldScope
+import org.tatrman.automation.delivery.CallbackMessage
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerCheck
 import org.tatrman.automation.identity.CallerVerifier
@@ -86,6 +87,48 @@ internal fun Caller.client(): String? =
 fun Caller.requireClient(): String =
     client() ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the token names no client")
 
+/** A client as a [world] of the [bundle] declares it. */
+internal data class DeclaredClient(
+    val bundle: Bundle,
+    val world: WorldScope,
+    val declared: WorldClient,
+)
+
+/** What the served bundle says of the client [id]. No two worlds of a bundle name one client: the load refuses it. */
+internal fun (() -> Bundle?).declaring(id: String): DeclaredClient {
+    val bundle = this() ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
+    return bundle.worlds.values.firstNotNullOfOrNull { w ->
+        w.clients.firstOrNull { it.keycloakClient == id }?.let { DeclaredClient(bundle, w, it) }
+    } ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the client $id is not declared")
+}
+
+/** The person for whom this client asks, by their own [token]; refused when it may not, or the token is no person's. */
+internal fun DeclaredClient.person(
+    token: String,
+    callers: CallerVerifier,
+): Caller {
+    if (!declared.mayImpersonate) {
+        throw RequestRefused(
+            RequestErrorCode.IMPERSONATION_NOT_ALLOWED,
+            "the client ${declared.qname.name} may not ask on behalf of a user",
+        )
+    }
+    val user =
+        when (val check = callers.checkToken(token)) {
+            is CallerCheck.Refused -> throw unauthenticated(check.reason, "the user's token is not valid")
+            is CallerCheck.Verified -> check.caller
+        }
+    // Otherwise a client could give its own token as the user's and pass for a person.
+    if (user.kind != TokenKind.PERSON) {
+        throw RequestRefused(
+            RequestErrorCode.USER_NOT_ALLOWED,
+            "the user's token is a service's, not a person's own",
+            buildJsonObject { put("reason", "not_a_person") },
+        )
+    }
+    return user
+}
+
 /** Admission by what the served bundle declares. Of a trial the preview has the pieces, and nothing else. */
 class ServedAdmission(
     private val served: () -> Bundle?,
@@ -96,13 +139,7 @@ class ServedAdmission(
 ) : Admission {
     override fun client(caller: Caller): ClientAdmission {
         val id = caller.requireClient()
-        val bundle =
-            served() ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
-        // No two worlds of a bundle name one client: the load refuses it.
-        val (world, declared) =
-            bundle.worlds.values.firstNotNullOfOrNull { w ->
-                w.clients.firstOrNull { it.keycloakClient == id }?.let { w to it }
-            } ?: throw RequestRefused(RequestErrorCode.CLIENT_UNKNOWN, "the client $id is not declared")
+        val (bundle, world, declared) = served.declaring(id)
         return OfClient(id, caller, bundle, world, declared)
     }
 
@@ -117,25 +154,7 @@ class ServedAdmission(
 
         override fun user(token: String?): Caller? {
             if (token == null) return null
-            if (!declared.mayImpersonate) {
-                throw RequestRefused(
-                    RequestErrorCode.IMPERSONATION_NOT_ALLOWED,
-                    "the client ${declared.qname.name} may not ask on behalf of a user",
-                )
-            }
-            val user =
-                when (val check = callers.checkToken(token)) {
-                    is CallerCheck.Refused -> throw unauthenticated(check.reason, "the user's token is not valid")
-                    is CallerCheck.Verified -> check.caller
-                }
-            // Otherwise a client could give its own token as the user's and pass for a person.
-            if (user.kind != TokenKind.PERSON) {
-                throw RequestRefused(
-                    RequestErrorCode.USER_NOT_ALLOWED,
-                    "the user's token is a service's, not a person's own",
-                    buildJsonObject { put("reason", "not_a_person") },
-                )
-            }
+            val user = DeclaredClient(bundle, world, declared).person(token, callers)
             if (declared.userRoles.orEmpty().none { grants.holds(user, it) }) {
                 throw RequestRefused(
                     RequestErrorCode.USER_NOT_ALLOWED,
@@ -374,11 +393,22 @@ class ServedAdmission(
                     buildJsonObject { put("delivery", declared.delivery) },
                 )
             }
-            if (declared.callbackAddresses.any { CallbackAddress.isUnder(callback.address, it) }) return
-            throw RequestRefused(
-                RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
-                "the callback's address is under none the client ${declared.qname.name} may use",
-            )
+            if (CallbackAddress.hasQuery(callback.address)) {
+                throw RequestRefused(
+                    RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
+                    "the callback's address has a query; it is stored and shown to operators, so it may have none",
+                    buildJsonObject { put("reason", "query") },
+                )
+            }
+            if (declared.callbackAddresses.none { CallbackAddress.isUnder(callback.address, it) }) {
+                throw RequestRefused(
+                    RequestErrorCode.CALLBACK_ADDRESS_NOT_ALLOWED,
+                    "the callback's address is under none the client ${declared.qname.name} may use",
+                )
+            }
+            if (declared.callbackFormat == CallbackMessage.CAMUNDA && callback.correlation.isNullOrBlank()) {
+                RunRequest.refuse("callback.correlation is required: it names the process that waits for the result")
+            }
         }
     }
 

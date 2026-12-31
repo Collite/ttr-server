@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -46,7 +46,7 @@
     },
     {
       "path": "catalog/release_comment_block_verdict.ttrm",
-      "sha256": "sha256:8bfa222d8c8c8c4b063f3b918738d81e3f3d99a02bd12ad5ad97c232ea5a3723"
+      "sha256": "sha256:6ac50cc6d9d81df7b0807b4796378699f740cf27cfa8ea3ca0fd22f93ed0a8b8"
     },
     {
       "path": "islands/blocks.blocks.sql",
@@ -313,7 +313,7 @@
         },
         {
           "name": "remarks_read",
-          "type": "int"
+          "type": "bigint"
         },
         {
           "name": "parameters_fp",
@@ -371,11 +371,170 @@
           "fingerprint": "sha256:4175fe2f1ba587fb2f15795241cd48ff176cc782b6b5be45b836b1cb7b95ee39",
           "lists": {
             "remarks.remark_type": "order_remark_types"
+          },
+          "table": {
+            "inputs": [
+              {
+                "name": "state",
+                "type": "text",
+                "set": false
+              },
+              {
+                "name": "remarks",
+                "type": "remark",
+                "set": true
+              }
+            ],
+            "bindings": [
+              {
+                "name": "block",
+                "value": "block_state(state: state)"
+              },
+              {
+                "name": "n",
+                "value": "count(remarks)"
+              },
+              {
+                "name": "harmless",
+                "value": "every(remarks, remark_type in (\"release_now\", \"no_request\"))"
+              },
+              {
+                "name": "asks_wait",
+                "value": "exists(remarks, remark_type = \"hold\")"
+              },
+              {
+                "name": "untyped",
+                "value": "exists(remarks, remark_type = \"unknown\")"
+              }
+            ],
+            "columns": [
+              "block",
+              "harmless",
+              "asks_wait",
+              "untyped"
+            ],
+            "mode": "first",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "\"not_active\"",
+                  "-",
+                  "-",
+                  "-"
+                ],
+                "route": "not_active",
+                "because": "{block.because}"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "\"hand_over\"",
+                  "-",
+                  "-",
+                  "-"
+                ],
+                "route": "hand_over",
+                "because": "{block.because}"
+              },
+              {
+                "row": 3,
+                "cells": [
+                  "-",
+                  "true",
+                  "-",
+                  "-"
+                ],
+                "route": "release",
+                "because": "{n} remarks, none asks for a change"
+              },
+              {
+                "row": 4,
+                "cells": [
+                  "-",
+                  "-",
+                  "true",
+                  "-"
+                ],
+                "route": "keep",
+                "because": "the customer asks to wait"
+              },
+              {
+                "row": 5,
+                "cells": [
+                  "\"active\"",
+                  "-",
+                  "-",
+                  "true"
+                ],
+                "route": "hand_over",
+                "because": "a remark could not be read",
+                "values": [
+                  {
+                    "name": "remarks_read",
+                    "value": "n"
+                  }
+                ]
+              }
+            ],
+            "otherwise": {
+              "route": "hand_over",
+              "because": "the customer asks for a change of the order",
+              "values": [
+                {
+                  "name": "remarks_read",
+                  "value": "n"
+                }
+              ]
+            }
           }
         },
         {
           "name": "block_state",
-          "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae"
+          "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae",
+          "table": {
+            "inputs": [
+              {
+                "name": "state",
+                "type": "text",
+                "set": false
+              }
+            ],
+            "columns": [
+              "state"
+            ],
+            "mode": "exclusive",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "\"active\""
+                ],
+                "route": "active",
+                "because": "the block is active"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "\"removed\", \"expired\""
+                ],
+                "route": "not_active",
+                "because": "the block is already {state}"
+              },
+              {
+                "row": 3,
+                "cells": [
+                  "null"
+                ],
+                "route": "hand_over",
+                "because": "the block has no state"
+              }
+            ],
+            "otherwise": {
+              "route": "hand_over",
+              "because": "the block is in the state {state}, which no rule covers"
+            }
+          }
         }
       ],
       "engine": "duckdb",

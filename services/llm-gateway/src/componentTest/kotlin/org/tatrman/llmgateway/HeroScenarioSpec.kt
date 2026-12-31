@@ -184,7 +184,12 @@ class HeroScenarioSpec :
                 exporter.finishedSpanItems.map { it.traceId } shouldContain traceId
                 exporter.finishedSpanItems.any { it.name == "llm-gateway.attempt" } shouldBe true
 
-                // the tap-settled budget moved (real spend on the serving provider)
+                // the tap-settled budget moved (real spend on the serving provider) — poll: the gateway settles a
+                // stream after its last byte, so whoever has read all of it may ask a moment too early
+                var looks = 0
+                while (budgets.usedUsd("golem", month) <= 0.0 && looks++ < 80) {
+                    delay(50)
+                }
                 (budgets.usedUsd("golem", month) > 0.0) shouldBe true
 
                 // the prompt log carries the crossing — poll (async write-behind)

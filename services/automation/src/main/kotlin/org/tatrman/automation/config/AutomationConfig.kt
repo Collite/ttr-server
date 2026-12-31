@@ -39,6 +39,27 @@ data class CallsConfig(
     }
 }
 
+/** The results that clients are sent. */
+data class CallbacksConfig(
+    /** How long after a run's end its result is still tried. */
+    val window: Duration = Duration.ofHours(24),
+    /**
+     * The credentials that may leave the service with a callback, as `TTR_CONN_<NAME>`. The model names both the address and
+     * the credential, so the installation says which of its own may be sent.
+     */
+    val credentials: Set<String> = emptySet(),
+) {
+    init {
+        require(window in Duration.ofHours(1)..Duration.ofHours(MAX_HOURS)) {
+            "automation.callbacks.windowHours must be from 1 to $MAX_HOURS"
+        }
+    }
+
+    private companion object {
+        const val MAX_HOURS = 720L
+    }
+}
+
 /** Where the verdicts of a workflow's decisions are written. */
 enum class VerdictSink {
     /** Into the model's verdict tables, through `query`. */
@@ -462,6 +483,7 @@ data class AutomationConfig(
     val ops: OpsConfig = OpsConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
     val calls: CallsConfig = CallsConfig(),
+    val callbacks: CallbacksConfig = CallbacksConfig(),
     val verdictSink: VerdictSink = VerdictSink.DOOR,
     /** Whether a procedure that no model names can be called. */
     val rawEnabled: Boolean = true,
@@ -473,9 +495,15 @@ data class AutomationConfig(
     val replicas: Int = 1,
     /** `grpc.max-message-size-bytes`: the largest message taken from `query`, and the largest sent to it. */
     val maxMessageBytes: Int = 33_554_432,
+    /** The largest body of a request; the import of runs has its own bound. */
+    val maxRequestBytes: Int = 1_048_576,
 ) {
     init {
         require(maxMessageBytes > 0) { "$MAX_MESSAGE_SIZE must be positive" }
+        require(maxRequestBytes in LEAST_REQUEST_BYTES..maxMessageBytes) {
+            "automation.maxRequestBytes ($maxRequestBytes) must be in $LEAST_REQUEST_BYTES..$maxMessageBytes, " +
+                "which is $MAX_MESSAGE_SIZE"
+        }
         require(replicas > 0) { "automation.replicas must be positive" }
         require(replicas == 1 || staging.kind != "local") {
             "automation.staging.kind = local keeps a run's rows in one replica's own directory; with " +
@@ -493,6 +521,7 @@ data class AutomationConfig(
 
         /** Beside [ROOT], under the name that the other services have it. */
         const val MAX_MESSAGE_SIZE = "grpc.max-message-size-bytes"
+        private const val LEAST_REQUEST_BYTES = 65_536
         val REQUIRED = listOf("db.host", "door.queryUrl", "door.metadataUrl", "auth.jwksUrl", "auth.issuer")
         const val CONNECTION_ENV_PREFIX = "TTR_CONN_"
 
@@ -617,6 +646,16 @@ data class AutomationConfig(
                     ),
                 version = if (c.hasPath("version")) c.getString("version") else "dev",
                 calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
+                callbacks =
+                    CallbacksConfig(
+                        Duration.ofHours(
+                            if (c.hasPath("callbacks.windowHours")) c.getLong("callbacks.windowHours") else 24,
+                        ),
+                        // With or without the prefix: the chart's `credentials` name them without.
+                        names(c.optString("callbacks.credentials").orEmpty())
+                            .map { CONNECTION_ENV_PREFIX + it.removePrefix(CONNECTION_ENV_PREFIX) }
+                            .toSet(),
+                    ),
                 query =
                     QueryConfig(
                         defaultLimit = if (c.hasPath("query.defaultLimit")) c.getInt("query.defaultLimit") else 1000,
@@ -649,6 +688,7 @@ data class AutomationConfig(
                 workflow = WorkflowConfig.load(c),
                 replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
                 maxMessageBytes = if (root.hasPath(MAX_MESSAGE_SIZE)) root.getInt(MAX_MESSAGE_SIZE) else 33_554_432,
+                maxRequestBytes = if (c.hasPath("maxRequestBytes")) c.getInt("maxRequestBytes") else 1_048_576,
             )
         }
 

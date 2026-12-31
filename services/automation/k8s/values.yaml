@@ -105,6 +105,10 @@ door:
 grpc:
   maxMessageSizeBytes: 33554432
 
+# The largest body of a request, in bytes; a larger one is answered `413`. From 65536 up to `grpc.maxMessageSizeBytes`, or the
+# service does not start.
+maxRequestBytes: 1048576
+
 # The memory of large decisions. One whose parts hold at most `smallBytes` together in the heap is made beside any
 # other; of the larger ones one at a time in each replica. `maxHeldShare`: what the parts of one may hold in the heap, in percent
 # of the largest heap; more fails the step. A higher share needs a larger heap, or the memory runs out before it is reached.
@@ -166,6 +170,13 @@ engine:
 # The installation's own switch. `true` pauses the service as PUT /automation/pause does: requests and queries are answered
 # `503 paused`, and a running workflow starts no write. The route cannot end it.
 paused: false
+
+# The results that clients are sent. `windowHours`: how long after a run's end its result is still tried, from 1 to 720.
+# `credentials`: which of the names under `credentials` above may be sent with a callback, e.g. [PROCESS_ENGINE]. The model names
+# both the address and the credential; empty = none is sent, and a client that names one is not called back.
+callbacks:
+  windowHours: 24
+  credentials: []
 
 # POST /automation/raw/procedure: the call of a procedure that no model names, for a caller with the role `raw-write` of
 # the client `auth.audience`. `false` takes the route away. The policy decides on the call in either case.

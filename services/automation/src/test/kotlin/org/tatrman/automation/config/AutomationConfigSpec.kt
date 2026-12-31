@@ -85,6 +85,22 @@ class AutomationConfigSpec :
                 .message shouldBe "automation.verdicts.sink must be door or direct, not table"
         }
 
+        "a callback is tried for a day, or for as many hours as the operator says" {
+            load(required).callbacks.window shouldBe Duration.ofHours(24)
+            load("$required\nautomation.callbacks.windowHours = \"48\"").callbacks.window shouldBe Duration.ofHours(48)
+            for (hours in listOf(0, -1, 721)) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.callbacks.windowHours = $hours") }
+                    .message shouldBe "automation.callbacks.windowHours must be from 1 to 720"
+            }
+        }
+
+        "no credential leaves with a callback but those the operator names, with or without the prefix" {
+            load(required).callbacks.credentials shouldBe emptySet()
+            load("$required\nautomation.callbacks.credentials = \"\"").callbacks.credentials shouldBe emptySet()
+            load("$required\nautomation.callbacks.credentials = \"DESK, TTR_CONN_SHOP\"").callbacks.credentials shouldBe
+                setOf("TTR_CONN_DESK", "TTR_CONN_SHOP")
+        }
+
         "the raw route is on unless the operator switches it off" {
             load(required).rawEnabled shouldBe true
             load("$required\nautomation.raw.enabled = false").rawEnabled shouldBe false
@@ -115,6 +131,18 @@ class AutomationConfigSpec :
             load("$required\ngrpc.max-message-size-bytes = \"67108864\"").maxMessageBytes shouldBe 67_108_864
             shouldThrow<IllegalArgumentException> { load("$required\ngrpc.max-message-size-bytes = 0") }
                 .message shouldBe "grpc.max-message-size-bytes must be positive"
+        }
+
+        "the largest body of a request: 1 MiB, or what the operator says, up to the size of a message" {
+            load(required).maxRequestBytes shouldBe 1_048_576
+            // As the chart gives it.
+            load("$required\nautomation.maxRequestBytes = \"65536\"").maxRequestBytes shouldBe 65_536
+            load("$required\nautomation.maxRequestBytes = 33554432").maxRequestBytes shouldBe 33_554_432
+            for (bad in listOf(0, 65_535, 33_554_433)) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.maxRequestBytes = $bad") }
+                    .message shouldBe "automation.maxRequestBytes ($bad) must be in 65536..33554432, " +
+                    "which is grpc.max-message-size-bytes"
+            }
         }
 
         "several replicas need a staging store they share" {

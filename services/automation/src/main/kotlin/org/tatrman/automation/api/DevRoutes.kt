@@ -18,7 +18,6 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.WorldScope
 import org.tatrman.automation.identity.Caller
-import org.tatrman.automation.identity.caller
 
 /** D-184's request: one approval of a served object's current fingerprint(s). */
 @Serializable
@@ -33,6 +32,7 @@ data class DevApprovalRequest(
 /** The approvals seed, mounted only when `AUTOMATION_DEV_ROUTES=true` (otherwise the path is a plain 404), inside the bearer check. */
 fun Route.devRoutes(
     enabled: Boolean,
+    gate: RoleGate,
     approver: Approver? = null,
     served: () -> Bundle? = { null },
 ) {
@@ -42,7 +42,7 @@ fun Route.devRoutes(
     // in (any world's, for an object no deployment uses yet). Not a v1 public surface.
     if (approver != null) {
         post("/automation/dev/approvals") {
-            val caller = call.caller()
+            val caller = gate.asker(call)
             val request = call.receive<DevApprovalRequest>()
             requireOps(caller, served(), request.objectKind, request.obj)
             val record =

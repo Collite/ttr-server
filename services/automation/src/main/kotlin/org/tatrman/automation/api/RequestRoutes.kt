@@ -4,6 +4,7 @@ package org.tatrman.automation.api
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
@@ -45,7 +46,7 @@ fun Route.requestRoutes(
 }
 
 /** Two of them are no token. */
-internal fun RoutingCall.onBehalfOf(): String? =
+internal fun ApplicationCall.onBehalfOf(): String? =
     request.headers
         .getAll(ON_BEHALF_OF)
         ?.joinToString(",")

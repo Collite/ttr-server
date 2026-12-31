@@ -17,6 +17,7 @@ import io.ktor.server.testing.testApplication
 import io.ktor.util.toMap
 import io.mockk.*
 import kotlinx.serialization.json.*
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.protocolRoutes
 import org.tatrman.automation.identity.*
@@ -82,19 +83,14 @@ class ProtocolRoutesSpec :
             application {
                 install(ContentNegotiation) { json() }
                 install(StatusPages) { installAutomationErrors() }
-                install(Authentication) {
-                    AutomationBearerProvider.register(
-                        this,
-                        CallerVerifier(
-                            JwksBearerVerifier(
-                                HttpJwksKeySource(realm.jwksUrl),
-                                TestRealm.ISSUER,
-                                TestRealm.AUDIENCE,
-                            ),
-                        ),
-                    )
+                val keys = HttpJwksKeySource(realm.jwksUrl)
+                val verifier = CallerVerifier(JwksBearerVerifier(keys, TestRealm.ISSUER, TestRealm.AUDIENCE))
+                install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                routing {
+                    authenticate(AUTOMATION_AUTH) {
+                        protocolRoutes(ProtocolRecorder(ledger), roles, ownRoles(verifier))
+                    }
                 }
-                routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger), roles) } }
             }
             block()
         }

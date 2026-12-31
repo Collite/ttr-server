@@ -2,10 +2,12 @@
 package org.tatrman.automation.ledger
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
@@ -23,6 +25,7 @@ import org.tatrman.automation.bundle.completeWriterCatalogs
 import org.tatrman.automation.identity.AuthorMap
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.writer.Ddl
+import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
 import org.tatrman.ttr.metadata.model.RunAsRef as ModelRunAs
@@ -57,6 +60,12 @@ class ApprovalsSpec :
                 }
             }
 
+        fun refresh(
+            schema: String,
+            door: String? = null,
+        ) = Ddl(ds, { listOf(schema) }, door)
+            .refresh(golden.copy(recipes = golden.recipes.filterKeys { it == recipe }))
+
         beforeSpec {
             val root = ApprovalFixture.copyTo(tempdir().toPath().resolve("approvals"))
             completeWriterCatalogs(root)
@@ -81,12 +90,13 @@ class ApprovalsSpec :
                         bare.recipes +
                             (recipe to r.copy(recipe = withTests, manifest = r.manifest.copy(recipe = withTests))),
                 )
-            Ddl(
-                ds,
-                { listOf("appr_fixture") },
-            ).refresh(golden.copy(recipes = golden.recipes.filterKeys { it == recipe }))
+            refresh("appr_fixture")
         }
-        afterSpec { sql("DROP SCHEMA appr_fixture CASCADE") }
+        afterSpec {
+            sql("DROP SCHEMA IF EXISTS appr_fixture CASCADE")
+            sql("DROP SCHEMA IF EXISTS appr_door CASCADE")
+            sql("DROP SCHEMA IF EXISTS appr_before CASCADE")
+        }
         beforeEach { LedgerTestDb.reset() }
 
         fun approver(bundle: () -> Bundle) = Approver(bundle, book, { now })
@@ -253,4 +263,108 @@ class ApprovalsSpec :
                 )
             strings("SELECT fp_values FROM appr_fixture.approvals WHERE kind = 'values'") shouldBe listOf(fps().values)
         }
-    })
+
+        fun ledger() = strings("SELECT to_jsonb(a)::text FROM automation.approvals a ORDER BY id")
+
+        fun writes(schema: String) =
+            mapOf(
+                "update" to "UPDATE $schema.approvals SET status = 'rejected'",
+                "delete" to "DELETE FROM $schema.approvals",
+                "insert" to
+                    "INSERT INTO $schema.approvals " +
+                    "(id, object_kind, object_name, fp_text, kind, approver, at, status) VALUES " +
+                    "('${UUID.randomUUID()}', 'recipe', 'other', 'sha256:x', 'recipe', 'other', now(), 'approved')",
+            )
+
+        for (write in listOf("update", "delete", "insert")) {
+            "the approvals view takes no $write" {
+                approveAll()
+                val before = ledger()
+                before.size shouldBe 4
+
+                val refused = shouldThrow<SQLException> { sql(writes("appr_fixture").getValue(write)) }
+
+                refused.message!! shouldContain READ_ONLY
+                ledger() shouldBe before
+            }
+        }
+
+        "a door's own user reads the approvals view and does not write it" {
+            LedgerTestDb.asSuperuser {
+                it.execute(
+                    "DO $$ BEGIN CREATE ROLE au_approvals_door; " +
+                        "EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+                )
+            }
+            refresh("appr_door", door = "au_approvals_door")
+            approveAll()
+            val before = ledger()
+
+            fun asDoor(text: String) =
+                ds.connection.use { c ->
+                    c.autoCommit = true
+                    c.createStatement().use { s ->
+                        s.execute("SET ROLE au_approvals_door")
+                        try {
+                            s.execute(text)
+                            s.resultSet?.use { rs -> if (rs.next()) rs.getString(1) else null }
+                        } finally {
+                            s.execute("RESET ROLE")
+                        }
+                    }
+                }
+
+            asDoor("SELECT count(*) FROM appr_door.approvals") shouldBe "4"
+            for ((write, text) in writes("appr_door")) {
+                withClue(write) { shouldThrow<SQLException> { asDoor(text) }.sqlState shouldBe "42501" }
+            }
+            ledger() shouldBe before
+        }
+
+        "a refresh makes the view of an earlier version read-only, and a second refresh changes nothing" {
+            sql("DROP SCHEMA IF EXISTS appr_before CASCADE")
+            sql("CREATE SCHEMA appr_before")
+            sql("CREATE VIEW appr_before.approvals AS ${Ddl.APPROVALS_VIEW}")
+            val update = writes("appr_before").getValue("update")
+            approveAll()
+            val before = ledger()
+
+            fun triggers() =
+                strings(
+                    "SELECT oid || ' ' || tgname FROM pg_trigger WHERE tgrelid = 'appr_before.approvals'::regclass",
+                )
+
+            refresh("appr_before")
+            val first = triggers()
+            first.size shouldBe 1
+            refresh("appr_before")
+
+            triggers() shouldBe first
+            shouldThrow<SQLException> { sql(update) }.message!! shouldContain READ_ONLY
+            ledger() shouldBe before
+        }
+
+        "an approval that the service writes is shown in the view, with the one it replaces" {
+            fun approve(fp: String) =
+                book.approve(
+                    ApprovalRecord(
+                        UUID.randomUUID().toString(),
+                        "llm_call",
+                        "order_remark_type",
+                        "llm_call",
+                        ApprovalFps(fp = fp),
+                        "po",
+                        now.toString(),
+                    ),
+                )
+            approve("sha256:a")
+            approve("sha256:b")
+            strings("SELECT fp_text || ' ' || status FROM appr_fixture.approvals ORDER BY 1") shouldContainExactly
+                listOf("sha256:a superseded", "sha256:b approved")
+        }
+    }) {
+    private companion object {
+        /** What the database says to a write through the view. */
+        const val READ_ONLY = "the view approvals is read-only"
+    }
+}

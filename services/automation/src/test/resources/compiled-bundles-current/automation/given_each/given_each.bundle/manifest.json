@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.4",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "given_each",
+  "fingerprints": {
+    "text": "sha256:4854a59b33c05fb542ce8aff815c084149b1792ec89f74b52460f11e09d00ff3",
+    "values": "sha256:46a1b9ae5aea9a9a75c28e1db0d1c46dc30ce96cb7d434ed695fa8cc65854cdf",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:7df3c48fc37da83a24503eb12b576734c626f97bf6886c9bdf4ff962fe2fce66"
+    },
+    {
+      "kind": "operation",
+      "name": "read_missing_lines",
+      "fingerprint": "sha256:feacc4871a01d2cb079186ab53efd26cbda66cb918e53707ffd2be41141ad81e"
+    },
+    {
+      "kind": "recipe",
+      "name": "missing_given",
+      "fingerprint": "sha256:2c79ce1e80e4f0cc18972ef1e882a1bdc94f40d876584df974573d3ecde83d91"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/given_each.bpmn",
+      "sha256": "sha256:7dea02b35e8faca3361e3754d8daeea6b04250d0bcb5194309ce9b6a6902cadb"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/given_each.bpmn",
+      "sha256": "sha256:7dea02b35e8faca3361e3754d8daeea6b04250d0bcb5194309ce9b6a6902cadb",
+      "binding": 1,
+      "processKey": "wf_given_each_b66a7f88a76f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "per_block",
+        "path": "per_block",
+        "over": "blocks",
+        "item": "block",
+        "bodyProcessKey": "wf_given_each_b66a7f88a76f__per_block",
+        "steps": [
+          {
+            "kind": "call",
+            "name": "lines",
+            "path": "per_block/lines",
+            "operation": "read_missing_lines",
+            "write": false,
+            "retryable": true,
+            "in": {
+              "order_number": {
+                "ref": "block.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "block_id",
+                  "short_quantity"
+                ],
+                "properties": {
+                  "block_id": {
+                    "type": "integer"
+                  },
+                  "short_quantity": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "set": true
+            },
+            "approval": "none",
+            "taint": "none",
+            "mode": "sync"
+          },
+          {
+            "kind": "decide",
+            "name": "verdict",
+            "path": "per_block/verdict",
+            "recipe": {
+              "name": "missing_given",
+              "fingerprint": "sha256:2c79ce1e80e4f0cc18972ef1e882a1bdc94f40d876584df974573d3ecde83d91"
+            },
+            "key": {
+              "block_id": "block.block_id"
+            },
+            "given": {
+              "missing": "lines"
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "block_id"
+                ],
+                "properties": {
+                  "block_id": {
+                    "type": "integer"
+                  },
+                  "route": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "because": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "lines_missing": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "pieces_short": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "set": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "request.order"
+        }
+      }
+    ]
+  }
+}

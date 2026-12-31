@@ -420,18 +420,18 @@ class UsedPiecesSpec :
 
         "the finding says what to do, and names the two versions that may differ" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.3", "org.tatrman:ttrp:0.23.0")
+            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.4", "org.tatrman:ttrp:0.23.0")
             dir.change(operations, "erp.release_order_block", "erp.another")
             shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
                 .diagnostics
                 .last() shouldEndWith
-                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.3) " +
+                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.4) " +
                 "and approve it again"
         }
 
         "a finding for a used piece of the commit names its compiler too" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.3", "org.tatrman:ttrp:0.23.2")
+            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.4", "org.tatrman:ttrp:0.23.2")
             dir.manifest("format_release") { m ->
                 val own = m.getValue("fingerprints").jsonObject
                 m + ("fingerprints" to JsonObject(own + ("text" to other.second)))
@@ -440,7 +440,7 @@ class UsedPiecesSpec :
                 listOf(
                     notTheOne("release_blocked_order", "workflow format_release") +
                         "; compile the workflow format_release (compiled by org.tatrman:ttrp:0.23.2) and the " +
-                        "workflow again (compiled by org.tatrman:ttrp:0.23.3, read here with 0.23.3) " +
+                        "workflow again (compiled by org.tatrman:ttrp:0.23.4, read here with 0.23.4) " +
                         "and approve them again",
                 )
         }
@@ -564,7 +564,7 @@ class UsedPiecesSpec :
 
             /** What is said of a commit whose set has every one of them, and whose recipe declares each as a [type]. */
             fun refused(type: String): List<String> {
-                val dir = WorkflowBundles.compiledNow()
+                val dir = oneCaller()
                 val all = columns.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
                 dir.declare("decide_given", "steps.0.out.schema.properties", all)
                 val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
@@ -613,7 +613,7 @@ class UsedPiecesSpec :
             val last = Regex("""\{\s*"name": "short_quantity",\s*"type": "int"\s*}""")
 
             fun load(given: Map<String, String>): Bundle {
-                val dir = WorkflowBundles.compiledNow()
+                val dir = oneCaller()
                 val more = given.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.key}\": ${it.value}" }
                 dir.declare("decide_given", "steps.0.out.schema.properties", more)
                 val recipe = dir.resolve(WorkflowBundles.manifest("missing_given"))
@@ -659,3 +659,9 @@ class UsedPiecesSpec :
     })
 
 private const val TEXT = """{"type": "string"}"""
+
+/** `missing_given` with one caller, `decide_given`: a case that gives the recipe other columns changes that one with it. */
+private fun oneCaller(): Path =
+    WorkflowBundles.compiledNow().also {
+        it.resolve("automation/given_each").toFile().deleteRecursively() shouldBe true
+    }
