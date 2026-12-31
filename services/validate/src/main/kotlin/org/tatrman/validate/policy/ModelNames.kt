@@ -33,11 +33,28 @@ class ModelNames private constructor(
     private data class Relation(
         val name: QualifiedName,
         val pack: String,
-        /** The schema of the database that the model binds the relation's own to; empty when it says none. */
-        val dbSchema: String = "",
-    )
+        /**
+         * The schema of the database that the model binds the relation's own to: empty when it says none, null where it
+         * has no place to say it, as for a view.
+         */
+        val dbSchema: String? = null,
+    ) {
+        /** The schema of the database it is written in: a schema that is bound to none by its own name. */
+        fun written(): String = dbSchema?.takeIf { it.isNotBlank() } ?: name.namespace
+    }
 
     val all: Set<QualifiedName> = byName.values.flatten().mapTo(LinkedHashSet()) { it.name }
+
+    /** The relations of each schema of the model that stands for one in a database. */
+    private val bySchema: Map<String, List<Relation>> =
+        byName.values
+            .flatten()
+            .filter { it.name.schemaCode == SchemaCode.DB && !it.name.isPlaced() }
+            .groupBy { it.name.namespace.schemaKey() }
+
+    /** What such a schema is in the database: its own name, and each one that the model binds it to, in any package. */
+    private val databaseSchemas: Map<String, Set<String>> =
+        bySchema.mapValues { (schema, relations) -> relations.mapTo(hashSetOf(schema)) { it.written().schemaKey() } }
 
     /**
      * The model's own name of the one relation that [given] means, or null when it means none or several. Letter case
@@ -66,14 +83,42 @@ class ModelNames private constructor(
             it.schemaCode == relation.schemaCode && it != relation
         }
 
-    /** Whether the model binds [relation], one of its own, to the [schema] of a database; in one package is enough. */
-    fun boundTo(
-        relation: QualifiedName,
+    /** How a relation of another schema leads to a rule's: by its binding, or by the name of its own schema. */
+    data class Lead(
+        val dbSchema: String,
+        val byBinding: Boolean,
+    )
+
+    /**
+     * How [relation], one of the model's own, leads to the same schema of the database as the model's [schema], or null
+     * when it does not or is of that schema itself. Where two packages declare it, or two schemas whose names differ in
+     * letter case alone, one of them is enough: translate may write either.
+     */
+    fun leadInto(
         schema: String,
-    ): Boolean =
-        byName[relation.name.key()].orEmpty().any {
-            it.name == relation && it.dbSchema.isNotBlank() && it.dbSchema.equals(schema, ignoreCase = true)
-        }
+        relation: QualifiedName,
+    ): Lead? {
+        if (relation.schemaCode != SchemaCode.DB || relation.isPlaced()) return null
+        if (relation.namespace.equals(schema, ignoreCase = true)) return null
+        val meant = databaseSchemas[schema.schemaKey()] ?: setOf(schema.schemaKey())
+        return byName[relation.name.key()]
+            .orEmpty()
+            .firstOrNull {
+                it.name.schemaCode == SchemaCode.DB &&
+                    it.name.namespace.equals(relation.namespace, ignoreCase = true) &&
+                    it.written().schemaKey() in meant
+            }?.let { Lead(it.written(), byBinding = !it.dbSchema.isNullOrBlank()) }
+    }
+
+    /**
+     * Whether the model leaves open which schema of the database a table of its [schema] is in, while it says so for
+     * another one.
+     */
+    fun leavesOpen(schema: String): Boolean =
+        bySchema[schema.schemaKey()].orEmpty().any { it.dbSchema?.isBlank() == true } &&
+            bySchema.any { (other, relations) ->
+                other != schema.schemaKey() && relations.any { !it.dbSchema.isNullOrBlank() }
+            }
 
     /** Names that differ in letter case alone are told apart by the exact one. */
     private fun List<QualifiedName>.one(given: QualifiedName): QualifiedName? =
@@ -133,6 +178,9 @@ class ModelNames private constructor(
                 .build()
 
         private fun String.key() = lowercase(Locale.ROOT)
+
+        /** One key for all that `equals(ignoreCase = true)` holds for one schema; a blank at an end does not count. */
+        private fun String.schemaKey() = trim().map { it.uppercaseChar().lowercaseChar() }.joinToString("")
     }
 }
 
@@ -200,7 +248,7 @@ class RelationPlacer(
         val undecided =
             (PlanWalker.scannedTables(placed) + PlanWalker.writeTargets(placed)).mapNotNull { relation ->
                 rules.undecidedFor(relation, names, caller)?.let {
-                    error(RELATION_UNDECIDED, undecided(relation, it))
+                    error(RELATION_UNDECIDED, undecided(relation, it, names))
                 }
             }
         return if (undecided.isEmpty()) Placed(placed) else Refused(undecided)
@@ -248,11 +296,24 @@ class RelationPlacer(
             log.warn("Rule '{}' fits no relation of the model {}", rule.id, new.version)
         }
         for ((rule, relations) in rules.rulesWithNamesakes(new.names)) {
+            val (led, namesakes) = relations.partition { rule.leadOf(it, new.names) != null }
+            for ((what, those) in listOf("schema of the database" to led, "name" to namesakes)) {
+                if (those.isEmpty()) continue
+                log.warn(
+                    "Rule '{}' covers the {} of {}, but not that relation (model {}): it is refused to a caller " +
+                        "under it",
+                    rule.id,
+                    what,
+                    those.joinToString { "'${it.dotted()}'" },
+                    new.version,
+                )
+            }
+        }
+        for (rule in rules.rulesOnUnboundSchema(new.names)) {
             log.warn(
-                "Rule '{}' covers the {} of {}, but not that relation (model {}): it is refused to a caller under it",
+                "Rule '{}' is on a schema that the model {} binds to none of the database, though it binds others: a " +
+                    "table that another schema leads to the same one is seen only when that one has the rule's name",
                 rule.id,
-                if (rule.onlyByName()) "schema to which the model binds that" else "name",
-                relations.joinToString { "'${it.dotted()}'" },
                 new.version,
             )
         }
@@ -282,14 +343,20 @@ class RelationPlacer(
         private fun undecided(
             relation: QualifiedName,
             rule: Policy,
+            names: ModelNames,
         ): String {
+            val lead = rule.leadOf(relation, names)
             val why =
                 when {
-                    rule.onlyByName() && relation.isPlaced() ->
-                        "Rule '${rule.id}' covers a schema to which the model binds a '${relation.name}', and this " +
-                            "one has no schema in the model."
+                    lead?.byBinding == true ->
+                        "Rule '${rule.id}' covers a schema, and the model binds the schema of '${relation.name}' to " +
+                            "it: '${lead.dbSchema}' in the database."
+                    lead != null ->
+                        "Rule '${rule.id}' covers a schema that the model binds to '${lead.dbSchema}' in the " +
+                            "database, and '${relation.name}' is in a schema of that name."
                     rule.onlyByName() ->
-                        "Rule '${rule.id}' covers a schema, and the model binds the schema of '${relation.name}' to it."
+                        "Rule '${rule.id}' covers a schema to which another '${relation.name}' of the model leads, " +
+                            "and this one has no schema in the model."
                     relation.isPlaced() ->
                         "Rule '${rule.id}' names a schema, and '${relation.name}' has none in the model."
                     else -> "Rule '${rule.id}' covers the name '${relation.name}' in another schema."
@@ -299,6 +366,14 @@ class RelationPlacer(
         }
 
         private fun Policy.onlyByName() = (tableMatch as? TableMatcher.Namespace)?.onlyByName == true
+
+        private fun Policy.leadOf(
+            relation: QualifiedName,
+            names: ModelNames,
+        ): ModelNames.Lead? =
+            (tableMatch as? TableMatcher.Namespace)
+                ?.takeIf { it.schemaCode == SchemaCode.DB }
+                ?.let { names.leadInto(it.namespace, relation) }
 
         private fun unknown(name: QualifiedName) =
             "'${name.dotted()}' is not the name of exactly one relation of the model"

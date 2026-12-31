@@ -24,6 +24,9 @@ outside this repo could notice is in.
   Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
+- **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
+  gets `relation_undecided` for a relation of another schema that leads there. More in the
+  [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
@@ -31,6 +34,9 @@ outside this repo could notice is in.
   to know the new effect.
 - **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
+  was sent. The approval of a call does not cover it, so an update of the service or of the compiler can change it. More in the
+  [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each

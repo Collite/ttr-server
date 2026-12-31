@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.tatrman.automation.llm.LlmField
+import org.tatrman.automation.llm.LlmShape
 import org.tatrman.ttr.metadata.model.AutomationLlmCall
 import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.CallRetry
@@ -37,6 +38,9 @@ data class ManifestLlmCall(
             TEMPLATED -> schemaOf(of.name)?.let(LlmField.Template::of)
             else -> null
         }
+
+    /** What an answer has to be. Only for a call that is [readable]. */
+    fun shape(): LlmShape = LlmShape(fields.associate { it.name to checkNotNull(field(it)) }, out.rows, schema)
 
     private fun schemaOf(name: String): JsonObject? {
         val record = if (out.rows) schema["items"] as? JsonObject else schema
