@@ -245,7 +245,7 @@ class GoldenScoreSpec :
         "a free text is right with other blanks, and with no other letter" {
             for ((part, right) in listOf(
                 "come  in\nthe morning " to true,
-                "come in the morning" to true,
+                "come in\u00a0the morning" to true,
                 "Come in the morning" to false,
                 "come in the morning." to false,
                 "" to false,
