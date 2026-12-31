@@ -182,15 +182,17 @@ dependencies {
     "componentTestImplementation"(libs.ktor.server.core)
     "componentTestImplementation"(libs.typesafe.config)
     // One entity through the real translate and validate to PostgreSQL. Their classes only: their resources
-    // (application.conf) would merge into metadata's.
+    // (application.conf) would merge into metadata's. The path is apart, for the catalog takes a project that is written
+    // out for a dependency of the service.
     "componentTestImplementation"(libs.tatrman.ttr.translator)
     "componentTestImplementation"(project(":shared:libs:kotlin:translate-snapshot"))
     for (service in listOf("translate", "validate")) {
+        val path = ":services:$service"
         val classes =
             rootProject
-                .project(":services:$service")
+                .project(path)
                 .layout.buildDirectory
                 .dir("classes/kotlin/main")
-        "componentTestImplementation"(files(classes).builtBy(":services:$service:compileKotlin"))
+        "componentTestImplementation"(files(classes).builtBy("$path:compileKotlin"))
     }
 }
