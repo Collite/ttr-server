@@ -97,6 +97,15 @@ outside this repo could notice is in.
   [every place that keeps a key](docs/reference/units/automation.md#where-a-candidates-key-is-kept), for whoever has to delete one.
   The update builds four indexes on `automation.runs` and `automation.effects`; no run is written meanwhile.
   **Update with all replicas stopped (`Recreate`).**
+- **`automation`: a run's protocol is deleted when its time is over.** Until now the way to it closed `retention.protocolDays` (400) after the
+  run's end, and the rows stayed for good. Now they are deleted, and with them what each step gave back and what a target said. The run,
+  its result, its effects and its verdicts stay. **Look at the number before the update:** nothing brings a protocol back but a
+  backup. The first start deletes nothing for seven days, and neither does a new number, also no refused request and no run of a check;
+  the log says at each start how many protocols are due and from when they go. Where a law says after how many days one has to be gone, set the number at least seven days
+  lower. The gauge `automation_protocols_due` is new. The status of a run of an older version no longer says how many rows each route had,
+  once its protocol is gone. The update builds an index on `automation.runs`; no run is written meanwhile.
+  **Update with all replicas stopped (`Recreate`).** More in the
+  [reference](docs/reference/units/automation.md#when-a-protocol-is-deleted).
 - **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks

@@ -206,8 +206,8 @@ class WorkflowRuns(
     }
 
     /**
-     * Keeps in the protocol that [caller] asked for the cancel. [at] is a time read with the run's lock: the section's
-     * default is when this transaction began, before it waited for the lock.
+     * Keeps in the protocol that [caller] asked for the cancel, unless it was deleted already. [at] is a time read with
+     * the run's lock: the section's default is when this transaction began, before it waited for the lock.
      */
     private fun note(
         c: Connection,
@@ -220,7 +220,7 @@ class WorkflowRuns(
         c.exec(
             "INSERT INTO automation.run_protocol (run, section, seq, payload, at) SELECT id, ?, " +
                 "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), " +
-                "?::jsonb, $at FROM automation.runs WHERE id = ?",
+                "?::jsonb, $at FROM automation.runs WHERE id = ? AND protocol_deleted_at IS NULL",
             section,
             run,
             section,

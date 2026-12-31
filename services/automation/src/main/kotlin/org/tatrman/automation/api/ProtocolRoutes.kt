@@ -6,10 +6,23 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import org.tatrman.automation.protocol.ProtocolRecorder
+import java.time.Instant
+import java.time.ZoneOffset
 
 /** One answer to who may not read a protocol and for a run that does not exist, so that neither tells them apart. */
 internal fun protocolNotAvailable() =
     AutomationException(ErrorCode.IDENTITY, "the protocol is not available to this caller")
+
+/** The time of a run's protocol is over; [deletedAt], when it was deleted already and no setting brings it back. */
+internal fun protocolExpired(deletedAt: Instant? = null) =
+    AutomationException(
+        ErrorCode.PROTOCOL_EXPIRED,
+        if (deletedAt == null) {
+            "the protocol is outside the historical read window"
+        } else {
+            "the time of the protocol is over: it was deleted on ${deletedAt.atOffset(ZoneOffset.UTC).toLocalDate()}"
+        },
+    )
 
 /**
  * A run's protocol holds what was read under the deployment's identity, so it is for operators: a caller with one of
@@ -26,15 +39,10 @@ fun Route.protocolRoutes(
         val run = call.runId()
         // Before the run is looked up: the answer must not tell whether it exists.
         if (gate.holder(call, roles) == null) throw protocolNotAvailable()
-        val expired = protocol.isGetExpired(run)
+        val expired = protocol.expiry(run)
         when (call.request.queryParameters["render"]) {
             null, "raw" -> {
-                if (expired) {
-                    throw AutomationException(
-                        ErrorCode.PROTOCOL_EXPIRED,
-                        "the protocol is outside the historical read window",
-                    )
-                }
+                if (expired != null) throw expired
                 call.respond(protocol.read(run))
             }
             "pt" -> throw AutomationException(

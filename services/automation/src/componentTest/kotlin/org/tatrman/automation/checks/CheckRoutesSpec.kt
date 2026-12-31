@@ -28,6 +28,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.LedgerTestDb
+import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.ON_BEHALF_OF
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
@@ -44,6 +46,7 @@ import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.protocol.ProtocolRetention
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.automation.workflow.Changes
@@ -52,6 +55,7 @@ import org.tatrman.automation.workflow.text
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -434,7 +438,7 @@ class CheckRoutesSpec :
                 val fresh = rig.done(id)
                 (fresh.case("a line").getValue("diff") as JsonObject).keys shouldNotBe emptySet<String>()
                 val runs = rig.runs()
-                rig.checks.forget(Instant.now().plusSeconds(1))
+                rig.forget()
                 rig.runs().shouldBeEmpty()
                 for (table in listOf("effects", "run_protocol", "run_outputs")) {
                     val column = if (table == "effects") "run_id" else "run"
@@ -457,12 +461,73 @@ class CheckRoutesSpec :
             }
         }
 
+        "the runs go by the ledger's number, as the protocols do, and by none that does not stand" {
+            rig { rig ->
+                val id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null)
+                val fresh = rig.done(id)
+                val runs = rig.runs()
+                val ended = Instant.now()
+                val clock = MutableClock(ended)
+
+                fun replica(days: Long) = ProtocolRetention(rig.replica.rig.db, clock, days).also { it.begin() }
+
+                fun ran(days: Long) {
+                    clock.now = ended.plus(Duration.ofDays(days))
+                    LedgerTestDb.ranUntil(clock.now)
+                }
+                replica(10)
+                ran(8)
+                val wrong = replica(4)
+                withClue("a number typed wrong, from its first moment") {
+                    rig.checks.forget(wrong::whenItStands) shouldBe 0
+                }
+                val right = replica(10)
+                ran(14)
+                withClue("a replica with the wrong one that stayed") {
+                    rig.checks.forget(wrong::whenItStands) shouldBe 0
+                }
+                withClue("the right one stands for a week again") {
+                    rig.checks.forget(right::whenItStands) shouldBe 0
+                }
+                rig.runs() shouldBe runs
+                rig.read(id) shouldBe fresh
+                ran(16)
+                rig.checks.forget(right::whenItStands) shouldBe runs.size
+                rig.runs().shouldBeEmpty()
+                rig.read(id).passed() shouldBe fresh.passed()
+            }
+        }
+
+        "whether its protocols go first or its runs do, the check stays as it is" {
+            for (protocolsFirst in listOf(true, false)) {
+                rig { rig ->
+                    val id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null)
+                    val fresh = rig.done(id)
+                    val runs = rig.runs()
+                    val clock = MutableClock(Instant.now())
+                    val retention = ProtocolRetention(rig.replica.rig.db, clock, 1).also { it.begin() }
+                    clock.now = clock.now.plus(Duration.ofDays(8))
+                    LedgerTestDb.ranUntil(clock.now)
+                    withClue("the protocols first: $protocolsFirst") {
+                        if (protocolsFirst) {
+                            retention.pass() shouldBe runs.size
+                            rig.read(id) shouldBe fresh
+                        }
+                        rig.checks.forget(retention::whenItStands) shouldBe runs.size
+                        retention.pass() shouldBe 0
+                        rig.runs().shouldBeEmpty()
+                        rig.read(id).passed() shouldBe fresh.passed()
+                    }
+                }
+            }
+        }
+
         "a live run of the same time stays where it is" {
             rig { rig ->
                 val case = rig.recorded("live", "decide_twice", """{"block": 7}""", blocks())
                 case.text("name") shouldBe "live"
                 rig.checked(slot = CheckRig.SLOT)
-                rig.checks.forget(Instant.now().plusSeconds(1))
+                rig.forget()
                 rig.replica.rig.rows("SELECT kind FROM automation.runs") { it.getString(1) } shouldBe listOf("workflow")
             }
         }
