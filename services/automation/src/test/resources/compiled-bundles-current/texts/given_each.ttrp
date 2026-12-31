@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+// A decision in every round, over the set that a step of the same round has read.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow given_each {
+    request: order_asked
+    result:  order_seen
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    per_block := for each block in blocks {
+        lines   := call read_missing_lines(order_number: block.block_id)
+        verdict := decide missing_given(block_id: block.block_id, missing: lines)
+    }
+    return { order: request.order }
+}

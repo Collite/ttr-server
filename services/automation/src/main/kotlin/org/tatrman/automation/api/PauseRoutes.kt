@@ -22,7 +22,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.identity.Caller
-import org.tatrman.automation.identity.caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.Pause
 import org.tatrman.automation.journal.PauseState
@@ -33,19 +32,20 @@ private const val MAX_REASON = 500
 /** Seconds after which a refused caller may ask again: a pause is ended by a person. */
 private const val ASK_AGAIN = "30"
 
-/** Who has paused the service, and the switch itself; for the roles of `ops.pauseRoles` only. */
+/** Who has paused the service, and the switch itself; for the roles of `ops.pauseRoles` only, as [gate] asks them. */
 fun Route.pauseRoutes(
     pause: Pause,
     roles: Set<String>,
+    gate: RoleGate,
 ) {
     get(PAUSE_PATH) {
-        call.requirePauser(roles)
+        gate.requirePauser(call, roles)
         call.respond(json(withContext(Dispatchers.IO) { pause.state() }))
     }
     put(PAUSE_PATH) {
-        val caller = call.requirePauser(roles)
+        val pauser = gate.requirePauser(call, roles)
         val (paused, reason) = change(call.receiveText())
-        call.respond(json(withContext(Dispatchers.IO) { pause.set(paused, reason, caller.principal) }))
+        call.respond(json(withContext(Dispatchers.IO) { pause.set(paused, reason, pauser.principal) }))
     }
 }
 
@@ -65,12 +65,12 @@ fun Route.refusedWhilePaused(paused: () -> Boolean) =
         },
     )
 
-private fun ApplicationCall.requirePauser(roles: Set<String>): Caller =
-    caller().also {
-        if (it.roles.none(roles::contains)) {
-            throw AutomationException(ErrorCode.IDENTITY, "the pause is not available to this caller")
-        }
-    }
+private suspend fun RoleGate.requirePauser(
+    call: ApplicationCall,
+    roles: Set<String>,
+): Caller =
+    holder(call, roles)
+        ?: throw AutomationException(ErrorCode.IDENTITY, "the pause is not available to this caller")
 
 private fun change(text: String): Pair<Boolean, String?> {
     val body =
