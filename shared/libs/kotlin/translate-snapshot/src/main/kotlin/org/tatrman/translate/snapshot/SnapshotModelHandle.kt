@@ -312,8 +312,7 @@ class SnapshotModelHandle(
                                 .filterNot { (attrQn, _) ->
                                     val name = attrQn.withoutPackage()
                                     name in columnOf && columnOf[name] == null
-                                }
-                                .map { it.second },
+                                }.map { it.second },
                     )
                 }
             val placedTables = LinkedHashMap<String, ModelTable>()

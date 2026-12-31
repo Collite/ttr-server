@@ -538,13 +538,12 @@ class MetadataServiceImpl(
      */
     private fun buildModelSnapshot(
         snap: org.tatrman.ttr.metadata.registry.RegistrySnapshot,
-    ): org.tatrman.meta.v1.ModelSnapshot {
-        return org.tatrman.meta.v1.ModelSnapshot
+    ): org.tatrman.meta.v1.ModelSnapshot =
+        org.tatrman.meta.v1.ModelSnapshot
             .newBuilder()
             .setModel(snap.toProtoDescriptor())
             .addAllObjects(snapshotObjects(snap.model, packagesOf(snap)) { liveParseStatus(it, snap) })
             .build()
-    }
 
     /** The package that each file of [snap] is in. */
     private fun packagesOf(snap: org.tatrman.ttr.metadata.registry.RegistrySnapshot): (String) -> String? =

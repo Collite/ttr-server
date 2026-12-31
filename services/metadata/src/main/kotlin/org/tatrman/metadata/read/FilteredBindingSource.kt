@@ -96,7 +96,12 @@ internal fun synthesizeFilteredBindings(snapshot: SourceSnapshot): SourceSnapsho
                     ?.let { sharedBy(physical, it, declaring, packageOf) }
                     ?.let { warnings += at("$BINDING_AMBIGUOUS: $label: $it") }
 
-                val sql = (filter as WhereFilter.Sql).sql.trim().trimEnd(';').trimEnd()
+                val sql =
+                    (filter as WhereFilter.Sql)
+                        .sql
+                        .trim()
+                        .trimEnd(';')
+                        .trimEnd()
                 val name =
                     QualifiedName(
                         schemaCode = SchemaCode.DB,

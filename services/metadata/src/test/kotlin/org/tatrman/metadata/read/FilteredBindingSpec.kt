@@ -137,7 +137,12 @@ class FilteredBindingSpec :
                 )
                 val f = Fixture(root)
                 f.refresh()
-                val issue = f.status()["issues"]!!.jsonArray.map { it.jsonPrimitive.content }.single { "C_map" in it }
+                val issue =
+                    f
+                        .status()["issues"]!!
+                        .jsonArray
+                        .map { it.jsonPrimitive.content }
+                        .single { "C_map" in it }
                 for (part in listOf("er.entity.C", "C_again", "db.dbo.T", "db.dbo.U")) issue shouldContain part
             }
         }
