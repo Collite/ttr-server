@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
+  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, and `GET
+  /automation/checks/{checkId}` says which passed and how the others differ. Every read, write and question to an LLM is answered from
+  the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
+  is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and
+  `checks.maxFileBytes`. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would take a check's run for one
+  that nobody ends. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422

@@ -196,8 +196,17 @@ llm:
 
 # `pauseRoles`: the realm roles that may read and set the pause with /automation/pause; empty = nobody. It needs
 # `auth.audience`: without one the service does not start.
+# `checkRoles`: the realm roles that may start a check of golden cases with /automation/checks and read every one, as a
+# model repository's CI does; empty = nobody. It needs `auth.audience` too.
 ops:
   pauseRoles: []
+  checkRoles: []
+
+# The checks of golden cases, for `ops.checkRoles`. `parallel`: how many cases run at once, in all replicas together.
+# `caseTimeout`: the longest one may take.
+checks:
+  parallel: 2
+  caseTimeout: 2m
 
 # The `automation.ops` policies fragment (D-95, S4.2): rendered as the ConfigMap `<fullname>-policies`
 # (`automation-policies` by default), which the cluster's validate values include. The automation

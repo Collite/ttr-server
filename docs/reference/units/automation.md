@@ -45,8 +45,8 @@ other token is a person's, by the whole user name. Refused with `401 unauthentic
 a user name of the service account's form without the matching client id, a token without a user name, and one with two client ids
 that differ. So the token of each client must carry its `client_id` and its user name, that of a named identity too.
 
-**Whose role is asked.** A route that is not for everybody asks one role: those of `ops.roles`, `ops.pauseRoles`, `auth.refreshRoles`
-or `previews.refreshRoles`. When a client asks for a person, with that person's own token in `X-Ttr-On-Behalf-Of`, **the
+**Whose role is asked.** A route that is not for everybody asks one role: those of `ops.roles`, `ops.pauseRoles`, `ops.checkRoles`,
+`auth.refreshRoles` or `previews.refreshRoles`. When a client asks for a person, with that person's own token in `X-Ttr-On-Behalf-Of`, **the
 person's roles count and the client's own do not**; what they do has the person's name. Without the header the roles are those of the
 token that the call came with, a client's or a person's. The header is refused as it is for a request, before any role is looked at:
 `403 impersonation_not_allowed` when the client's `may_impersonate` is not `true`, `403 client_unknown` when no world declares the
@@ -209,6 +209,15 @@ model gives it no schema.
 | PUT | `/automation/pause` | `{"paused": true, "reason": "…"}` pauses every replica, `{"paused": false}` ends it. The same answer. `reason` may be missing and has at most 500 characters. |
 
 Both need [a role](#identity) in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
+
+**Checks of golden cases**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/automation/checks` | `{"slot": "main", "pieces": ["recipe:still_blocked"]}` starts a check: `202 {"checkId"}`. For a caller with a role in `ops.checkRoles`, else `403 identity`; it is empty by default, and then nobody may. |
+| GET | `/automation/checks/{checkId}` | What the check has come to. For a role in `ops.checkRoles`, and for the person of a preview the checks of that preview; for everybody else `404 check_unknown`. |
+
+See [A check of golden cases](#a-check-of-golden-cases).
 
 **Development only** (mounted when `AUTOMATION_DEV_ROUTES=true`, otherwise 404; each needs the world's ops role)
 
@@ -1443,13 +1452,67 @@ check the same piece again without a database:
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
 | `503 connector-unavailable` | the staging store cannot be reached; with `Retry-After` |
 
+### A check of golden cases
+
+A golden case is [what a dry run was answered](#a-run-as-a-golden-case), with the outcomes of its writes and the result that is
+expected. It travels with the piece, in the `tests/` of its bundle. A check runs the cases again and says which of them still come out:
+
+```json
+{"slot": "model/pricing/12", "pieces": ["recipe:still_blocked", "workflow:try_block"]}
+```
+
+- **`slot`** is `main` or the branch of a preview. The check is of the bundle that the slot has at this moment; a refresh changes nothing for it.
+- **`pieces`** names recipes, workflows and LLM calls with their kind. Without it the service takes every piece that `main` does not
+  have so: with another text or other values, new, or using such a piece, to any depth.
+- **One check at a time for a slot.** The same question while it runs answers the id of the running one. With other pieces, or after
+  the slot got another bundle, it is `409 check_running` with that id in `detail.checkId`.
+
+The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
+
+```json
+{
+  "state": "done", "bundleId": "…",
+  "cases": [
+    {"piece": "recipe:still_blocked", "fingerprint": "sha256:…", "case": "an active block", "passed": true, "diff": {}},
+    {"piece": "recipe:still_blocked", "fingerprint": "sha256:…", "case": "a removed block", "passed": false,
+     "diff": {"decisions": [{"step": "decide", "key": {"block_id": 8}, "field": "route", "expected": "removed", "came": "active"}]}}
+  ],
+  "withoutCases": ["workflow:try_block"],
+  "scores": []
+}
+```
+
+- **Nothing leaves the service.** A case is carried out by the same engine and the same steps as any run, but every read, every write and
+  every question to an LLM is answered from the case. No client is told, and no route shows the run, not to an operator either.
+- **`passed`** is `true` when the result is the expected one, and `false` when it differs or the case has no answer for a step that the
+  run came to; then `reason` says which. It is `null`, with a `reason`, when something else than the piece ended the run: its deadline, the
+  pause, a lack of memory, or the staging store. Such a case has not passed.
+- **`diff`** has the differences by the parts of the result. Of a text it says only that it differs, for a text can be a row's. The
+  order of decisions, refusals, effects and rounds does not count, and one more than expected is a difference. A sentence that is
+  the service's own is not compared.
+- **`withoutCases`** names the pieces that the check was to look at and that have no case. They are not passed.
+- **`readsByColumns`** is there when a changed statement gave a read another name. The case's read with exactly the same
+  columns was taken then, `{"step", "read", "from"}`: such a case says what the rules do with those rows, and nothing about the changed statement.
+- **A case runs the piece that the top of its file names.** One whose request names another piece fails, and so does a file that this version cannot read.
+- **`scores`** is empty in this version, and an LLM call stands under `withoutCases`.
+- **How long it takes.** `checks.parallel` cases run at once, in all replicas together, beside the live runs. When a replica ends, the others go on.
+- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end. What passed stays.
+
+| Status, code | When |
+|---|---|
+| `403 identity` | the caller has no role in `ops.checkRoles` |
+| `400 bad-request` | the body has another field, no `slot`, an empty `pieces`, or a name without its kind |
+| `404 slot_unknown`, `404 piece_unknown` | there is no such preview, or the slot does not have this piece |
+| `409 check_running` | another check of the slot runs |
+| `404 check_unknown` | there is no such check, or it is not for this caller |
+
 ### How long staged rows are kept
 
 The rows that a `call` read, and those that a decision without a key was made from, are in the staging store. They are released:
 
 | Run | When |
 |---|---|
-| a dry run, a trial included | `retention.stagingHours` after its start, however it ended, and not before `retention.graceHours` after its end |
+| a dry run, a trial and the case of a check included | `retention.stagingHours` after its start, however it ended, and not before `retention.graceHours` after its end |
 | any other that ended well | `retention.graceHours` after its end, or `retention.stagingHours` after its start if that is earlier |
 | any other that failed | `retention.stagingHours` after its start |
 | one that has not ended | `retention.stagingHours` after its deadline |
@@ -1735,6 +1798,10 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
 | `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |
 | `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
+| `AUTOMATION_OPS_CHECK_ROLES` (`ops.checkRoles`) | empty | Realm roles that may start [a check of golden cases](#a-check-of-golden-cases) and read every one, comma-separated; empty: nobody. It needs `AUTOMATION_AUTH_AUDIENCE` too. |
+| `AUTOMATION_CHECKS_PARALLEL` / `_CASE_TIMEOUT` (`checks.parallel` / `caseTimeout`) | `2` / `2 minutes` | How many cases run at once, in all replicas together, and the longest that one may take. A shorter deadline of the piece's deployment holds. |
+| `AUTOMATION_CHECKS_MAX_CASE_BYTES` / `_MAX_FILE_BYTES` (`checks.maxCaseBytes` / `maxFileBytes`) | `1048576` / `8388608` | The largest case and the largest file of cases. A larger one is not run and has not passed. |
+| `AUTOMATION_CHECKS_MAX_SCORE_CASES` (`checks.maxScoreCases`) | `500` | Loaded, not used by the current code. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` | empty | Realm roles whose callers read the protocols of runs, also of runs that others opened, and the ops artefacts. Empty: nobody reads a protocol by the route. Names are compared exactly, upper and lower case too: a misspelt one opens nothing, and nothing says so. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.ops.roles = ["<operator role>"]`, with the name its own realm gives that role. It needs `AUTOMATION_AUTH_AUDIENCE`, or the service does not start. |
