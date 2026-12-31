@@ -35,7 +35,7 @@ sealed interface LlmField {
 
     /** An item of a closed list. One that is not in it is unknown, and so is none. */
     class ClosedItem(
-        private val items: Set<String>,
+        val items: Set<String>,
     ) : LlmField {
         override fun read(
             name: String,
@@ -53,7 +53,7 @@ sealed interface LlmField {
      */
     class Template(
         /** Of each template its parameters, in the order of the model, with the compiler's schema of each. */
-        private val templates: Map<String, Map<String, JsonObject>>,
+        val templates: Map<String, Map<String, JsonObject>>,
     ) : LlmField {
         /**
          * As a provider takes it that holds an answer to its schema: it knows neither `oneOf` nor `const`, and not each
@@ -139,8 +139,8 @@ sealed interface LlmField {
         }
 
         companion object {
-            private const val TEMPLATE = "template"
-            private const val PARAMS = "params"
+            const val TEMPLATE = "template"
+            const val PARAMS = "params"
 
             /** The templates that the compiler's [schema] of a field lists; null when it is not of that form. */
             fun of(schema: JsonObject): Template? {

@@ -392,6 +392,25 @@ class AutomationConfigSpec :
             e.message shouldContain "'lonely'"
         }
 
+        "a golden set is measured within bounds of its own, each with a default and above zero" {
+            val c = load(required).checks
+            c.maxScoreCases shouldBe 500
+            c.scoreTimeout shouldBe Duration.ofMinutes(25)
+            c.scorePerMinute shouldBe 120
+            val given = "\nautomation.checks { maxScoreCases = 10, scoreTimeout = 90s, scorePerMinute = 30 }"
+            load(required + given).checks.let {
+                it.maxScoreCases shouldBe 10
+                it.scoreTimeout shouldBe Duration.ofSeconds(90)
+                it.scorePerMinute shouldBe 30
+            }
+            for (key in listOf("maxScoreCases", "scoreTimeout", "scorePerMinute")) {
+                withClue(key) {
+                    shouldThrow<IllegalArgumentException> { load("$required\nautomation.checks.$key = 0") }
+                        .message shouldContain key
+                }
+            }
+        }
+
         "who may pause: names separated by commas, nobody unless they are given; it needs an audience" {
             load(required).ops.pauseRoles shouldBe emptySet()
             val roles = "\nautomation.ops.pauseRoles = \"operators, on-call\""

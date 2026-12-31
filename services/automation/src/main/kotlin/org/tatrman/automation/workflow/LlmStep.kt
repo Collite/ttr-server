@@ -136,7 +136,7 @@ internal class LlmStep(
 /** What a step's operation puts to an LLM, by the model of the bundle: the manifest names the call and has no more of it. */
 internal class StepLlmCall private constructor(
     val call: ManifestLlmCall,
-    private val text: LlmCallText,
+    val text: LlmCallText,
 ) {
     /** The one question, with [given] for its parameters; one that is not given is a missing value. */
     fun about(given: Map<String, BoundValue>): TypingAsk {
@@ -159,11 +159,21 @@ internal class StepLlmCall private constructor(
                     .filterIsInstance<AutomationSchema>()
                     .flatMap { model -> model.llmCalls.filter { it.qname.name == name }.map { model to it } }
                     .singleOrNull() ?: throw own("the model has not one LLM call $name")
+            val declared = of(model, asked, checkNotNull(step.name))
+            // Both may say how often and how long; the smaller number holds, and the step's time is the caller's to keep.
+            val sends = listOfNotNull(step.sends, declared.text.sends).minOrNull()
+            return StepLlmCall(declared.call, declared.text.copy(sends = sends))
+        }
+
+        /** The LLM call [asked] of [model] by itself, as a [step] of that name asks it. */
+        fun of(
+            model: AutomationSchema,
+            asked: AutomationLlmCall,
+            step: String,
+        ): StepLlmCall {
             val problems = mutableListOf<String>()
             val text = Typings.text(asked, problems) ?: throw own(problems.joinToString("; "))
-            // Both may say how often and how long; the smaller number holds, and the step's time is the caller's to keep.
-            val sends = listOfNotNull(step.sends, text.sends).minOrNull()
-            return StepLlmCall(declared(model, asked, checkNotNull(step.name)), text.copy(sends = sends))
+            return StepLlmCall(declared(model, asked, step), text)
         }
 
         private fun declared(
