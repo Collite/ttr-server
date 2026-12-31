@@ -53,7 +53,7 @@ class WhyNot(
         key: String,
     ): JsonObject? {
         val asked = parsed(key)
-        return db.whileProtocolIsThere(run) { rows.alone { room -> answer(run, path, asked, room) } }
+        return rows.alone { room -> db.whileProtocolIsThere(run) { answer(run, path, asked, room) } }
     }
 
     private fun answer(

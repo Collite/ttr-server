@@ -55,7 +55,7 @@ class RunCases(
     ) = db.isTrialOf(run, client, person)
 
     /** The case as JSON, null when there is no such run of the engine. Whether the caller may read it is asked before this. */
-    fun of(run: UUID): String? = db.whileProtocolIsThere(run) { rows.alone { room -> case(run, room) } }
+    fun of(run: UUID): String? = rows.alone { room -> db.whileProtocolIsThere(run) { case(run, room) } }
 
     private fun case(
         run: UUID,
