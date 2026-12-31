@@ -66,6 +66,29 @@ class FollowSpec :
             prepared shouldBe 1
         }
 
+        "who works without a request asks for the clients that are served now, and gets none of an earlier bundle" {
+            val book = MemoryBook()
+            val repository = Repository()
+            val a = replica(book, repository)
+            var broken = false
+            val b = replica(book, repository, deploy = { check(!broken) { "the engine's database is gone" } })
+            b.clients() shouldBe null
+            val first = a.refresh().bundle
+            b.clients() shouldBe first.worlds.values.flatMap { it.clients }
+            b.served?.id shouldBe first.id
+            // Only git is away: what is served has not changed.
+            val gone = replica(book, { throw CheckoutFailedException("git is away") })
+            gone.follow()
+            shouldThrow<AutomationException> { gone.refresh() }
+            gone.refreshFailed shouldBe true
+            gone.clients().shouldNotBeNull()
+            broken = true
+            repository.commit = "b".repeat(40)
+            a.refresh()
+            b.clients() shouldBe null
+            b.served?.id shouldBe first.id
+        }
+
         "a refresh to what another replica already serves changes nothing" {
             val book = MemoryBook()
             val repository = Repository()

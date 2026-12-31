@@ -21,6 +21,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.pause
 import org.tatrman.automation.rest
+import org.tatrman.ttr.metadata.model.WorldClient
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -210,6 +211,18 @@ class Bundles(
         }
     }
 
+    /**
+     * The clients of the bundle that the replicas serve now, for work that no request begins: this replica takes a new one
+     * first. Null when nothing is served, and while the new one does not load here: the earlier one no longer holds then.
+     */
+    fun clients(): List<WorldClient>? {
+        if (servedSlot() != null) {
+            follow()
+            if (servedSlot() != null) return null
+        }
+        return served?.worlds?.values?.flatMap { it.clients }
+    }
+
     /** The shared slot when it is ahead of this replica. The slot of another branch is not this configuration's. */
     private fun servedSlot(): BundleSlot? =
         book.served()?.takeIf { it.branch == servedBranch && it.bundleId != served?.id }
@@ -222,6 +235,14 @@ class Bundles(
         served?.takeIf { it.id == id }?.let { return it }
         return synchronized(earlier) { earlier[id] ?: fromFiles(id)?.also { earlier[id] = it } }
     }
+
+    /** As [bundle], for an answer: stored files that this version does not take are refused as by a refresh. */
+    fun readable(id: String): Bundle? =
+        try {
+            bundle(id)
+        } catch (e: BundleInvalidException) {
+            throw e.refusal(book.stored(id)?.commit.orEmpty())
+        }
 
     private fun fromFiles(id: String): Bundle? {
         val stored = book.stored(id) ?: return null
@@ -342,6 +363,16 @@ class Bundles(
         }
     }
 
+    /**
+     * The preview of [branch] as it is now, whosever it is; null when there is none. It is for a caller whose role
+     * allows every slot: nobody is looked up, and it is kept no longer for having been read.
+     */
+    fun previewOf(branch: String): Bundle? =
+        book
+            .previews()
+            .firstOrNull { it.branch == branch && allowed(branch) && !expired(it.lastUsedAt, clock.instant()) }
+            ?.let { readable(it.bundleId) }
+
     private fun candidate(
         id: String,
         caller: Caller,
@@ -402,7 +433,12 @@ class Bundles(
     private fun expired(
         preview: Preview,
         now: Instant,
-    ): Boolean = Duration.between(preview.lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
+    ): Boolean = expired(preview.lastUsedAt, now)
+
+    private fun expired(
+        lastUsedAt: Instant,
+        now: Instant,
+    ): Boolean = Duration.between(lastUsedAt, now).toHours() >= previewsConfig.idleEvictHours
 
     /** Release only registry references. Recheck under the same per-branch lock as authorized touches. */
     internal fun evictIdlePreviews() {

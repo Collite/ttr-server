@@ -66,6 +66,7 @@ class Ddl(
                         // §3: `approvals` is a view onto the ledger's table, in the shape of automation-stdlib's
                         // `approvals` entity (S2.3). Readers see it through the door; only the Server writes approvals.
                         sql.execute("CREATE OR REPLACE VIEW ${quote(schema)}.${quote(APPROVALS)} AS $APPROVALS_VIEW")
+                        readOnly(connection, schema)
                         doorRole?.takeIf { it.isNotBlank() }?.let { role ->
                             sql.execute("GRANT SELECT ON ${quote(schema)}.${quote(APPROVALS)} TO ${quote(role)}")
                         }
@@ -83,6 +84,42 @@ class Ddl(
         }
     }
 
+    /**
+     * The view is read-only, whichever user reads it. Every refresh makes the function anew, so that a change of it
+     * reaches a view that has the trigger already.
+     */
+    private fun readOnly(
+        connection: java.sql.Connection,
+        schema: String,
+    ) {
+        val view = "${quote(schema)}.${quote(APPROVALS)}"
+        val function = "${quote(schema)}.${quote(APPROVALS_READ_ONLY)}()"
+        connection.createStatement().use { sql ->
+            sql.execute(
+                "CREATE OR REPLACE FUNCTION $function RETURNS trigger LANGUAGE plpgsql AS " +
+                    "'BEGIN RAISE EXCEPTION ''the view approvals is read-only: the automation service alone writes " +
+                    "approvals, through its own route''; END'",
+            )
+            if (!hasTrigger(connection, view, APPROVALS_READ_ONLY)) {
+                sql.execute(
+                    "CREATE TRIGGER ${quote(APPROVALS_READ_ONLY)} INSTEAD OF INSERT OR UPDATE OR DELETE ON $view " +
+                        "FOR EACH ROW EXECUTE FUNCTION $function",
+                )
+            }
+        }
+    }
+
+    private fun hasTrigger(
+        connection: java.sql.Connection,
+        relation: String,
+        name: String,
+    ): Boolean =
+        connection.prepareStatement("SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname=?").use { s ->
+            s.setString(1, relation)
+            s.setString(2, name)
+            s.executeQuery().use { it.next() }
+        }
+
     /** One table per recipe whose build has a place in it for each step's rows; an older build's is written by nobody. */
     private fun ofPieces(bundle: Bundle): List<String> =
         bundle.pieces.values.mapNotNull { piece ->
@@ -96,6 +133,7 @@ class Ddl(
 
     companion object {
         const val APPROVALS = "approvals"
+        private const val APPROVALS_READ_ONLY = "approvals_read_only"
 
         /**
          * automation-stdlib's `approvals`: `object` is `object_name`, a program/deployment row's `fp` is its `fp_text`,
@@ -196,15 +234,7 @@ class Ddl(
                         "RETURNS trigger LANGUAGE plpgsql AS " +
                         "'BEGIN RAISE EXCEPTION ''verdict rows are immutable''; END'",
                 )
-                val exists =
-                    connection
-                        .prepareStatement(
-                            "SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname='automation_verdict_immutable'",
-                        ).use { s ->
-                            s.setString(1, qualified)
-                            s.executeQuery().use { it.next() }
-                        }
-                if (!exists) {
+                if (!hasTrigger(connection, qualified, "automation_verdict_immutable")) {
                     sql.execute(
                         "CREATE TRIGGER automation_verdict_immutable BEFORE UPDATE ON $qualified " +
                             "FOR EACH ROW EXECUTE FUNCTION ${quote(schema)}.automation_verdict_immutable()",

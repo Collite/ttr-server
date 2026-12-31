@@ -45,6 +45,16 @@ other token is a person's, by the whole user name. Refused with `401 unauthentic
 a user name of the service account's form without the matching client id, a token without a user name, and one with two client ids
 that differ. So the token of each client must carry its `client_id` and its user name, that of a named identity too.
 
+**Whose role is asked.** A route that is not for everybody asks one role: those of `ops.roles`, `ops.pauseRoles`, `auth.refreshRoles`
+or `previews.refreshRoles`. When a client asks for a person, with that person's own token in `X-Ttr-On-Behalf-Of`, **the
+person's roles count and the client's own do not**; what they do has the person's name. Without the header the roles are those of the
+token that the call came with, a client's or a person's. The header is refused as it is for a request, before any role is looked at:
+`403 impersonation_not_allowed` when the client's `may_impersonate` is not `true`, `403 client_unknown` when no world declares the
+client, `403 user_not_allowed` when the token is a service's, `401 unauthenticated` when it does not verify, and
+`503 bundle_not_loaded` while nothing is served. The client's `user_roles` are not asked here. A service that
+`ops.readerSubjects` names reads the ops artefacts as itself, with the header too. An approval that a client seeds on a development
+service (`POST /automation/dev/approvals`) for a person is the person's, and needs the role of that person.
+
 A deployment runs **as caller** (the door sees the caller's own token), **as author** (the deployer, mapped from the
 bundle's commit author through `AUTOMATION_AUTHOR_MAP`) or **as a named identity** (`def identity` in the world,
 running on its client credentials `TTR_CONN_<NAME>` = `<client id>:<client secret>`). Running as someone else needs a
@@ -91,6 +101,14 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for this client's run with that id, when you may cancel it. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`, and for the person of [a trial](#a-trial-on-a-preview) with their token in `X-Ttr-On-Behalf-Of`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
+
+**What the Studio draws** (read only)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/automation/workflows/{name}/graph?slot=<slot>` | The steps of a workflow and what leads from one to another. `runId=<id>` in the place of `slot` takes the bundle of that run. See [A workflow's graph](#a-workflows-graph). |
+| GET | `/automation/instances` | The runs, the newest first, each with the step it is in. See [The instances](#the-instances). |
+| GET | `/automation/instances/{runId}` | One of them with all its steps. |
 
 **Direct calls**
 
@@ -158,7 +176,7 @@ exception details and inherited diagnostic context.
 | GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
 | GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
-Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+Both need [a role](#identity) in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
 
 The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
 has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
@@ -178,9 +196,10 @@ in one of two ways: it binds the entities in its model, or it sets `ops.onlyByNa
 - **Either way opens the view `approvals` too,** to every caller without a rule against it.
 
 In the schema that `AUTOMATION_PG_SCHEMAS` names for a world, the service makes a view `approvals` onto its own table. It
-shows who approved what, and their notes. The ops policies do not cover the view, because the workflows read it under
-their own identity. An estate that wants it closed to others names it in a rule of its own, with that identity and the ops
-roles exempt: `exact` with `db..approvals`, for the model gives it no schema.
+shows who approved what, and their notes. The view is read-only in the database, whichever user reads it. The ops
+policies do not cover the view, because the workflows read it under their own identity. An estate that wants it closed to
+others names it in a rule of its own, with that identity and the ops roles exempt: `exact` with `db..approvals`, for the
+model gives it no schema.
 
 **The pause**
 
@@ -189,7 +208,7 @@ roles exempt: `exact` with `db..approvals`, for the model gives it no schema.
 | GET | `/automation/pause` | Whether the service is paused: `{"paused", "reason", "by", "since", "static"}`. |
 | PUT | `/automation/pause` | `{"paused": true, "reason": "…"}` pauses every replica, `{"paused": false}` ends it. The same answer. `reason` may be missing and has at most 500 characters. |
 
-Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
+Both need [a role](#identity) in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
 
 **Development only** (mounted when `AUTOMATION_DEV_ROUTES=true`, otherwise 404; each needs the world's ops role)
 
@@ -245,7 +264,7 @@ harmless:
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
   try is a new request with a new id.
 
-`callback` is recorded and not called yet.
+With a `callback` the client is [sent the result](#the-callback) when the run has ended.
 
 ### Who may ask for a run
 
@@ -272,7 +291,8 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
 | `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed, except of an LLM call that [asks another model](#a-trial-on-a-preview) |
 | `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
-| `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
+| `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port); or it has a query, and `detail.reason` is `query`; or the client's `delivery` is `poll`, which `detail.delivery` says |
+| `400 bad-request` | the callback of a client with `callback_format: camunda7_message` has no `correlation`; without it the message would reach any process that waits for one of its name |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
 | `422 bundle-invalid` | a trial, and the engine refuses a workflow file of the preview; `detail.diagnostics` names it, as the answer of a refresh does |
 
@@ -528,6 +548,8 @@ The client that asked for a run can cancel it, by its run id or by its own reque
 that run starts**, on any replica. The answer comes at once and the run ends a little later:
 
 - A write that was already sent is not recalled. Its step runs to its end, and `effects` says what became of the write.
+- The verdicts of a `decide` that is under way when the cancel comes can still be written to
+  [the verdict table](#the-verdict-table), once: they belong to that step and not to a write of the workflow. They are not sent again.
 - No later step is entered. The run ends `failed` with the kind `cancelled`, also when no step was left to run: a cancelled run
   never ends `done`. So a failed run can have a write that is `done_confirmed`.
 - Until then both reads answer as the cancel did, with `"cancelled": true`.
@@ -547,6 +569,53 @@ send it again.
 says who was let in: the principals and roles of the caller and of the user who takes part, the mode, the first
 grant in the model's order that matched (`"workflow": "*"` for a grant on every workflow), the deployment as the model declares it,
 and the run's deadline and whether it is dry. Neither has a token. [Who reads them](#the-protocol-of-a-workflow-run).
+
+### The callback
+
+A client whose `delivery` is `callback` can name an address in its request: `"callback": {"address": "…", "correlation": "…"}`. When the
+run has ended, however it ended, its result is sent there. A cancelled, a failed and a dry run are sent too; a client reads `status` and
+`dryRun`, and `effects` as well: a run that is `done` can have ended at a write that waits for approval (`needs_approval`). A trial and
+a direct call take no callback.
+
+**The result comes at least once.** It is stored for sending in the transaction that ends the run, so neither a stop nor a crash of a
+replica loses it. After a crash it can come twice, **with the same `X-Ttr-Delivery`: drop what you have had already.** The result stays
+readable at `/automation/requests/{runId}` in any case.
+
+| `callback_format` | What is sent |
+|---|---|
+| `webhook` | `POST <address>` with the whole result as JSON, and `correlation` in it when the request had one. The headers `X-Ttr-Run-Id` and `X-Ttr-Delivery` name the run and the delivery. Any `2xx` is taken for delivered |
+| `camunda7_message` | `POST <address>/message`, the message `callback_message` of the REST API of Camunda 7: the `address` is that API's root, as `https://…/engine-rest`. `correlation` is the `processInstanceId`, or the `businessKey` with `correlate_by: business_key`. It sets the process variables `ttr_run_id`, `ttr_status` and `ttr_result`, the whole result as type `Json`, for which the receiving engine needs its Spin plugin |
+
+- **When it is tried again.** After every other answer, a `400` too, because a process may not have reached its waiting step yet; after a
+  redirect, which is never followed; and when no answer has begun within 10 s. The first pause is 5 s, and each further one twice as long,
+  up to 15 minutes. `callbacks.windowHours` after the run's end it is given up, but not before it was tried once, however long no replica
+  ran; an attempt during which the replica itself ended does not count for that, one that sent nothing for want of its credential does. A
+  replica makes at most four calls at once, and two to one client.
+- **When it is given up at once.** The client is read from the served bundle at each attempt, and a replica on which the one that is served
+  now does not load sends nothing. It is not sent any more when the model no longer has the client, no longer gives it callbacks or no
+  longer allows the address, and when the client's credential may not be sent.
+- **When its replica does not survive it.** A replica whose memory runs out while it sends a result ends itself and is started again. The
+  result is tried again after the usual pause, and from then on alone: while it is out its replica sends nothing else. So is every result
+  that was out when a replica ended. After the fifth time in a row that its replica ended while it was sent alone it is given up, also
+  before the window is over. The client still finds it at `/automation/requests/{runId}`.
+- **The credential.** `callback_credential` names a `TTR_CONN_<NAME>` of the service: `<user>:<password>` is sent as basic, a value that
+  begins with `Bearer ` as it stands, any other without a colon as a bearer token. **Only a credential that is named in
+  `callbacks.credentials` is ever sent**, because the model names both the address and the credential; one that is named there may go to
+  every address the model allows. A client with another one is not called back, not without the credential either, and the warnings of the
+  refresh name it. A client without a `callback_credential` is sent its results without an `Authorization`. While an allowed one is not set,
+  the result waits and is tried again. The value is in no log and in no protocol.
+- **The address** has no query, for it is stored and shown to operators. The certificate of an `https` address is always checked: one of
+  a private authority must be in the trust store of the service's Java. **To an `http` address, which the model may allow, the result and the
+  credential travel readable:** use one only inside a network you trust. Where a network policy limits what leaves the pod, let these
+  addresses through.
+- **What an operator sees.** Each attempt is an entry `callback` in the section `addendum` of the run's protocol, with the status or
+  the reason, never with the receiver's own words. The table `automation.outbox` has one row for each such run with its `state`
+  (`pending`, `delivered`, `undelivered`), its `attempts` and its `last_error`. The gauges `automation_callbacks_pending` and
+  `automation_callbacks_undelivered` count the rows of the whole ledger, and every replica reports the same numbers.
+- **[The pause](#the-pause) does not hold a callback.** A replica that is stopping takes no new one and lets its calls end.
+- **Runs of an older version** are not sent: neither those that ended before the update nor one that an old replica ends during it. Fetch
+  their results. One that began before it and ends after it is sent, but not to an address with a query, nor to a Camunda 7 process
+  without a `correlation`: it is `undelivered` at once.
 
 ### The pause
 
@@ -1212,6 +1281,82 @@ The runs and their protocols stay, but no client finds them again, also after a 
 the next one. If step 3 was forgotten, it can be run while the older version is up; until then the trials are visible to every
 caller of their client.
 
+### A workflow's graph
+
+`GET /automation/workflows/{name}/graph` answers what a drawing needs, from the compiled workflow alone. Cut short:
+
+```json
+{
+  "bundleId": "…", "workflow": "release_order", "fingerprint": "sha256:…",
+  "steps": [{"path": "blocks", "kind": "call", "name": "blocks", "operation": "read_blocks", "write": false},
+            {"path": "per_block", "kind": "for_each", "name": "per_block", "item": "block"},
+            {"path": "per_block/verdict", "kind": "decide", "name": "verdict", "loop": "per_block", "recipe": "still_blocked"},
+            {"path": "ttr_return_1", "kind": "return"}],
+  "edges": [{"from": "blocks", "to": "per_block", "kind": "next"},
+            {"from": "per_block", "to": "per_block/verdict", "kind": "round"},
+            {"from": "per_block", "to": "ttr_return_1", "kind": "next"},
+            {"from": "blocks", "to": "per_block/verdict", "kind": "uses", "ref": "block.block_id"}]
+}
+```
+
+- **A step** has its `path`, `kind` and `name`, and what it has of these: the `operation` and `write` of a call, `approval` when a
+  person has to approve it, the `recipe` of a decision, the `workflow` of a `do`, the `item` of a loop, and the `loop` it stands in. A
+  `do` names its workflow and has none of that one's steps: ask for the graph of that workflow.
+- **An edge** is of one of four kinds. `next` leads to the step that follows. `branch` leads from an `if` or a `switch` into a branch, or
+  past one that is empty, with its name in `branch` and in `value` the value that takes it. `round` leads from a loop into the first step of
+  its round. `uses` leads from the step that answered a value to the one that reads it, with the reference in `ref`; what is read of the
+  request has no edge. A `return` and a `fail` lead nowhere.
+- **A path is the journal's**, but for the number of a round: `per_block/verdict` here is `per_block[2]/verdict` in a run. So the
+  steps of a run can be laid over the drawing.
+- No statement, no prompt and no expression is in it.
+
+**Which bundle.** Without a query, or with `slot=main`, it is what is served; with the branch of a preview that preview; with `runId`
+the bundle the run was pinned to, also when another one is served by now. A `slot` and a `runId` together are `400 bad-request`,
+and so is any other name in the query.
+
+| Who | sees |
+|---|---|
+| a role in `ops.roles` | every slot, and the bundle of every run |
+| the person a preview is of, by their own token or through a client that may ask for them | that preview. Any other slot is `404 slot_unknown` for them, whether there is one or not |
+| the person of [a trial](#a-trial-on-a-preview), through the client that asked for it | the bundle of that run. Any other run is `404 request_unknown` for them |
+| everybody else | nothing: `403 identity` for what is served |
+
+`404 workflow_unknown`: the bundle has no workflow of this name. `404 bundle_unknown`: the run's bundle is no longer kept; its files go some
+time after nothing has used them. `422 bundle-invalid`: its files are there, and this version of the service does not take them; `diagnostics`
+says why. An operator who looks at a preview does not keep it longer.
+
+### The instances
+
+For a role in `ops.roles`; everybody else gets `403 identity`. Both routes read the ledger and the journal, so every replica answers
+the same. `GET /automation/instances` answers `{"instances": […], "next": "…"}`, the runs of workflows, of single recipes and of
+direct calls:
+
+```json
+{"runId": "…", "workflow": "release_all", "state": "running", "client": "chat", "requestId": "…", "key": {"order": 3},
+ "origin": "…", "dryRun": false, "startedAt": "…", "deadline": "…",
+ "step": {"path": "per_block[2]/lines/seen", "kind": "call", "since": "…", "replica": "automation-0"}}
+```
+
+- **`step`** is where a running run is, and since when. In a loop or a `do` several steps are begun, one in the other; this is the innermost.
+  A run between two steps has none. `replica` began that step.
+- **`state`** is `running`, or the end: `done`, `partial` or `failed`. A run that has ended has `sealedAt`, and one that failed the
+  `failure` of its result. `cancelled` is there when somebody asked for its end.
+- **Filters:** `state`, `workflow` (also the name of a recipe or of a direct call's operation), `origin`, `dryRun`, and `from` and `to` for the
+  start, each a time with its offset; `to` itself is not in it. [Trials](#a-trial-on-a-preview) are listed only with their `slot`.
+  A name that is none of these is `400 bad-request`, for otherwise a slip would list everything.
+- **Pages:** `limit` runs, 50 without it and at most 200. `next` is there when there may be more: give it as `cursor` with the same filters.
+  One page looks at 5 000 runs, those of its time and for `state=running` only the running ones, and asks the other filters of these. So with
+  a filter that few runs meet **a page can be short or empty and still have a `next`**: go on until there is none, or name the time with `from`.
+  A run that begins meanwhile is newer than the page and moves nothing; ask without a cursor to see it.
+
+`GET /automation/instances/{runId}` answers the same for one run, with `steps` in the order they began: `path`, `kind`, `operation`,
+`write`, `state`, `effect`, `heldBy`, `attempt`, `startedAt`, `finishedAt`, `replica`, and of one that failed the `failure`, with the
+service's own sentence. Of a run with more than 5 000 steps the first 5 000 are there, and `"more": true`. **No row, no output and nothing of the request but its key is in it**; those are in
+[the protocol](#the-protocol-of-a-workflow-run). `404 request_unknown`: there is no such run.
+
+The migration that comes with this builds two indexes on the ledger's table of runs. Nothing can write to it
+meanwhile, so a service with very many runs is updated when little is asked of it.
+
 ### Why not
 
 `GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as are a `/`, a `[` and a `]` in the path) answers for a candidate that a `decide` decided about,
@@ -1233,7 +1378,7 @@ decision that was made, and not one on the data of today.
 
 | Status, code | When |
 |---|---|
-| `403 identity` | the caller has no role in `ops.roles` and sends no token of a person, whatever the run |
+| `403 identity` | the caller has no role in `ops.roles` and sends no token of a person, whatever the run. With such a token [the person's role](#identity) is the one that counts |
 | `404 request_unknown` | a person's token was sent, and the run is no [trial](#a-trial-on-a-preview) of theirs by this client, or there is none |
 | `400 bad-request` | `key` is missing or is no JSON object |
 | `404 step_unknown` | the run has no decision at this path |
@@ -1329,12 +1474,12 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 | `pins` | what the run is performed from |
 | `step` | each step's end, and that of each round of a loop with its item; for a `let`, an `if`, a `switch`, a `do`, a loop, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
-| `addendum` | what came after the end: a `late_answer`, a cancel |
+| `addendum` | what came after the end: a `late_answer`, a cancel, each attempt of a [`callback`](#the-callback) |
 
 - **Who reads it.** A caller with a role in `ops.roles`, whoever started the run. Everybody else gets the same `403 identity` as for
   a run that does not exist, also the client that asked for the run. **The entries are answered as they are stored: texts of
-  databases and services can name a host or a schema.** The address of a callback is kept and shown whole in `request`, its query
-  string included.
+  databases and services can name a host or a schema.** The address of a callback is kept and shown whole in `request`; one
+  that an older version took can have a query.
 - **The link in the result.** `protocol` in every result is the path of this document. It is for an operator: a client without
   the role that follows it gets the `403`.
 - **The times.** `at` is when the entry was written, with the run locked, so the times tell what came first across the sections, and
@@ -1504,7 +1649,7 @@ the database is cut off by the new value too.
 | Refresh | Role | Whose it is |
 |---|---|---|
 | the served bundle: no `?branch=`, or the served branch by its name | `auth.refreshRoles` | everybody's |
-| a preview, with a person's token | `previews.refreshRoles` | that person's; only a change of their own is authorized |
+| a preview, with a person's token, or through a client that asks for a person | `previews.refreshRoles` | that person's; only a change of their own is authorized |
 | a preview, with a service's token | `previews.refreshRoles` | the person's who made the change, as if they had refreshed it. The service that asked cannot read it |
 
 For a service's token the preview authority is asked without a `person`, and its answer names the person as
@@ -1540,7 +1685,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
-| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
+| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. An estate in which anything is `writable` gives the door a database user of its own and names it here. |
 | `AUTOMATION_AUTH_JWKS_URL` (`auth.jwksUrl`) | required | The realm's JWKS URL. |
 | `AUTOMATION_AUTH_ISSUER` (`auth.issuer`) | required | Required `iss`. |
 | `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |
@@ -1573,6 +1718,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | The most rounds that a [loop](#a-loop-over-a-set) may bring its run to when it begins (1 to 10,000). One that would bring it to more fails before its first round. With a loop inside a loop a run can have more. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_CALLBACKS_WINDOW_HOURS` (`callbacks.windowHours`) | `24` | How long after a run's end [its result is still tried](#the-callback), from 1 to 720 hours. |
+| `AUTOMATION_CALLBACKS_CREDENTIALS` (`callbacks.credentials`) | empty | The names `TTR_CONN_<NAME>`, comma-separated and with or without the prefix, that may be sent with [a callback](#the-callback). A client that names another is not called back. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
 | `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide`, or the sets that one expression reads, may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |

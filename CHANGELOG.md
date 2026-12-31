@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
+  when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
+  `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
+  callback_address_not_allowed` with `detail.reason` `query`, and a `callback_addresses` entry with one allows nothing. So is a
+  request without a `correlation` from a client with `camunda7_message`: `400 bad-request`. **Before the update** set the value of each
+  client's `callback_credential` in `credentials` and name it in the new setting `callbacks.credentials`: a client whose credential is
+  not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
+  Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
+  the [reference](docs/reference/units/automation.md#the-callback).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
@@ -34,11 +43,21 @@ outside this repo could notice is in.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
+- **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
   with the operation and the values. Both were refused with `501 workflow_not_supported` before. A client that reads `effects` has
   to know the new effect.
+- **`automation`: a workflow's graph and the running instances can be read.** `GET /automation/workflows/{name}/graph` answers the steps and
+  what leads from one to another, for what is served, for a preview, or for the bundle of a run. `GET /automation/instances` lists the runs with
+  the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
+  also sees the graph of their own preview. A migration builds two indexes on the table of runs.
+- **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
+  `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
+  sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing
+  changes. **Before the update:** a client that sends the header on these routes and relies on its own role needs
+  the role for the person, or leaves the header out.
 - **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
 - **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that

@@ -65,6 +65,8 @@ open class BundleLoader(
     longestStep: Duration,
     /** Every place that keeps process files. A file under a key that one of them holds with other content is refused. */
     held: List<HeldFiles>,
+    /** `callbacks.credentials`: a client whose credential is not among them is loaded, and not called back. */
+    private val callbackCredentials: Set<String> = emptySet(),
 ) {
     private val reader = PieceReader(longestStep, held)
 
@@ -250,6 +252,12 @@ open class BundleLoader(
             if (pieces[piece]?.manifest?.kind != kind) {
                 warnings += "deployment $name: the $kind $piece is not loaded; it cannot be asked for"
             }
+        }
+        for (client in worlds.flatMap { it.clients }.filter { it.delivery == "callback" }) {
+            val credential = client.callbackCredential ?: continue
+            if (credential in callbackCredentials) continue
+            warnings += "client ${client.qname.name}: its credential $credential is not in callbacks.credentials; " +
+                "its callbacks are not sent"
         }
         // A token names its client by this id alone, so the id must lead to one client.
         findings +=
