@@ -338,7 +338,7 @@ internal class CheckRuns(
                 "WHERE u.state = 'running' AND w.sealed_at IS NULL"
 
         /** How often the service may fail with a case before it gives it up. */
-        const val TRIES = 5
+        const val TRIES = 3
         val BUSY: Duration = Duration.ofMillis(250)
         val IDLE: Duration = Duration.ofSeconds(2)
         val AFTER_FAILURE: Duration = Duration.ofSeconds(1)

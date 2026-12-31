@@ -18,18 +18,17 @@ import org.tatrman.automation.runner.DoorQuery
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.runner.Table
 import org.tatrman.automation.staging.BoundedStagingStore
-import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.automation.workflow.TypingStepsSpec
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.text
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Golden cases of a recipe and a workflow run by the service: the same steps as in any run, answered from the case. */
 class CheckRunsSpec :
@@ -39,7 +38,10 @@ class CheckRunsSpec :
             WorkflowRig.reset()
             dir = WorkflowBundles.compiledNow()
         }
-        afterEach { dir.toFile().deleteRecursively() }
+        afterEach {
+            dir.toFile().deleteRecursively()
+            OwnStores.clear()
+        }
 
         /** What a database holds that a dry run is asked of. */
         fun parts() =
@@ -63,7 +65,7 @@ class CheckRunsSpec :
             name: String,
             vararg cases: JsonObject,
             config: ChecksConfig = ChecksConfig(),
-            staging: StagingStore = LocalStagingStore(Files.createTempDirectory("checks")),
+            staging: StagingStore = OwnStores.next(),
             also: (CheckRig, JsonObject) -> Unit = { _, _ -> },
         ): JsonObject {
             dir.withCases(kind, name, *cases)
@@ -350,6 +352,13 @@ class CheckRunsSpec :
                 effect = null,
                 ends = "failed",
             ),
+            // The word that the service has for its own staging store. Here it is the case's.
+            Outcome(
+                "NotSent, with the code of a store that keeps nothing",
+                """{"outcome": "NotSent", "reason": "full", "again": false, "code": "staging-failed"}""",
+                effect = null,
+                ends = "failed",
+            ),
             Outcome(
                 "NotSent, each time it is tried",
                 """{"outcome": "NotSent", "reason": "nobody is ready", "again": true}""",
@@ -606,7 +615,7 @@ class CheckRunsSpec :
 
         "a case that its time ended has neither passed nor failed, and says why" {
             val slow =
-                object : StagingStore by LocalStagingStore(Files.createTempDirectory("checks-slow")) {
+                object : StagingStore by OwnStores.next() {
                     override fun get(path: String): ByteArray = error("the store is away")
                 }
             val case =
@@ -665,6 +674,47 @@ class CheckRunsSpec :
             withClue("$answer") {
                 answer.case("it").getValue("passed") shouldBe JsonNull
                 answer.case("it").text("reason") shouldContain "staging store"
+            }
+        }
+
+        "a store that does not answer once is asked again, and the case is decided" {
+            val away = AtomicBoolean(true)
+            val own = OwnStores.next()
+            val store =
+                object : StagingStore by own {
+                    override fun get(path: String): ByteArray =
+                        if (away.getAndSet(false)) error("the store is away") else own.get(path)
+                }
+            val case =
+                goldenCase(
+                    "it",
+                    """{"workflow": "release_each", "key": {"order": 3}}""",
+                    """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}""",
+                    """{"status": "partial"}""",
+                )
+            val answer = answer("workflow", "release_each", case, staging = store)
+            away.get() shouldBe false
+            answer.shouldPass()
+        }
+
+        "a case that the service cannot start ends without a verdict, and the slot is free for the next check" {
+            dir.withCases(
+                "workflow",
+                "write_release",
+                goldenCase("it", WRITE, """{"release": $DONE}""", """{"status": "done"}"""),
+            )
+            CheckRig(dir, start = false).use { rig ->
+                val id = rig.checks.ask(WorkflowRig.CALLER, "main", listOf("workflow:write_release"))
+                rig.replica.rig.execute("DELETE FROM automation.bundle_files WHERE path LIKE '%/tests/%'")
+                rig.replica.rig.engine.start()
+                rig.checks.start()
+                val case = rig.done(id).case("it")
+                withClue("$case") {
+                    case.getValue("passed") shouldBe JsonNull
+                    case.text("reason") shouldContain "could not be started"
+                }
+                rig.runs().shouldBeEmpty()
+                rig.checked("workflow:decide_line").text("state") shouldBe "done"
             }
         }
 
@@ -740,7 +790,7 @@ private fun line(quantity: Long) =
 
 /** A store as the service has it, whose disk takes nothing at the paths that [refused] says. */
 private fun full(refused: (String) -> Boolean): StagingStore {
-    val own = LocalStagingStore(Files.createTempDirectory("checks-full"))
+    val own = OwnStores.next()
     val disk =
         object : StagingStore by own {
             override fun putIfAbsent(

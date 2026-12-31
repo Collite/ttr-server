@@ -37,7 +37,10 @@ class CheckPiecesSpec :
             main = WorkflowBundles.compiledNow()
             changed = WorkflowBundles.compiledNow()
         }
-        afterEach { listOf(main, changed).forEach { it.toFile().deleteRecursively() } }
+        afterEach {
+            listOf(main, changed).forEach { it.toFile().deleteRecursively() }
+            OwnStores.clear()
+        }
 
         /** The pieces that a check of the preview was of, with a case or without. */
         fun JsonObject.pieces(): List<String> =
@@ -209,6 +212,20 @@ class CheckPiecesSpec :
                     case.text("piece") shouldBe "workflow:write_release"
                     case.text("reason") shouldContain "tests/cases.yaml"
                     case.text("reason") shouldContain "line 4"
+                }
+            }
+        }
+
+        "a file for a piece that the bundle does not have fails the piece whose folder holds it" {
+            changed.withCases("workflow", "write_nothing", released(), of = "write_release")
+            preview { rig ->
+                val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                val case = answer.getValue("cases").jsonArray.single().jsonObject
+                withClue("$answer") {
+                    case.getValue("passed") shouldBe JsonPrimitive(false)
+                    case.text("piece") shouldBe "workflow:write_release"
+                    case.text("case") shouldBe "tests/cases.yaml"
+                    case.text("reason") shouldContain "write_nothing"
                 }
             }
         }

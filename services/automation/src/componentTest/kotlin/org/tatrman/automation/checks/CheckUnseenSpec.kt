@@ -45,7 +45,6 @@ import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.runner.PartsDoor
-import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.automation.workflow.Instances
 import org.tatrman.automation.workflow.KeptRows
@@ -56,7 +55,6 @@ import org.tatrman.automation.workflow.asCaller
 import org.tatrman.automation.workflow.text
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
-import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.SQLException
 import java.time.Clock
@@ -91,11 +89,15 @@ class CheckUnseenSpec :
                 ),
             )
         }
-        afterEach { dir.toFile().deleteRecursively() }
+        afterEach {
+            dir.toFile().deleteRecursively()
+            OwnStores.clear()
+        }
 
         /** Holds the check in its first step, until [go]. */
-        class Held : StagingStore by LocalStagingStore(Files.createTempDirectory("checks-unseen")) {
-            private val own = LocalStagingStore(Files.createTempDirectory("checks-unseen-own"))
+        class Held(
+            private val own: StagingStore = OwnStores.next(),
+        ) : StagingStore by own {
             val at = CountDownLatch(1)
             val go = CountDownLatch(1)
 
@@ -107,8 +109,6 @@ class CheckUnseenSpec :
                 go.await(60, TimeUnit.SECONDS)
                 return own.putIfAbsent(path, bytes)
             }
-
-            override fun get(path: String): ByteArray = own.get(path)
         }
 
         /** [block] with a check that is under way, and then with the same one after its end. */

@@ -83,12 +83,24 @@ class Outside(
     override suspend fun call(call: DoorCall) = door("the call ${call.correlationId}").call(call)
 }
 
+/** Staging stores of specs, each in a folder of its own. A spec clears them after each case. */
+object OwnStores {
+    private val folders = CopyOnWriteArrayList<Path>()
+
+    fun next(): LocalStagingStore = LocalStagingStore(Files.createTempDirectory("checks").also(folders::add))
+
+    fun clear() {
+        folders.forEach { it.toFile().deleteRecursively() }
+        folders.clear()
+    }
+}
+
 /** A replica with a service's performers and the checks. [outside] and [gateway] are what a check may not reach. */
 class CheckRig(
     dir: Path,
     /** The model with a Change of maya's, for [Changes]; null when there is no preview. */
     changed: Path? = null,
-    val staging: StagingStore = LocalStagingStore(Files.createTempDirectory("checks")),
+    val staging: StagingStore = OwnStores.next(),
     config: ChecksConfig = ChecksConfig(roles = setOf(CHECKER)),
     callers: CallerVerifier = NO_REALM,
     name: String = "r0",

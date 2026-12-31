@@ -41,14 +41,12 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.runner.PartsDoor
-import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingStore
 import org.tatrman.automation.workflow.Changes
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.text
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -83,7 +81,10 @@ class CheckRoutesSpec :
             changed.changed("recipe", "line_fits")
             changed.withCases("recipe", "line_fits", fits("as it was"))
         }
-        afterEach { listOf(main, changed).forEach { it.toFile().deleteRecursively() } }
+        afterEach {
+            listOf(main, changed).forEach { it.toFile().deleteRecursively() }
+            OwnStores.clear()
+        }
 
         class Answer(
             val status: Int,
@@ -137,7 +138,7 @@ class CheckRoutesSpec :
 
         fun rig(
             config: ChecksConfig = ChecksConfig(roles = setOf(CheckRig.CHECKER)),
-            staging: StagingStore = LocalStagingStore(Files.createTempDirectory("check-routes")),
+            staging: StagingStore = OwnStores.next(),
             block: (CheckRig) -> Unit,
         ) = CheckRig(main, changed, staging, config, verifier).use {
             it.preview(checkNotNull(Caller.of(maya)))
@@ -238,7 +239,7 @@ class CheckRoutesSpec :
         class Held {
             val at = CountDownLatch(1)
             val go = CountDownLatch(1)
-            private val own = LocalStagingStore(Files.createTempDirectory("check-routes-held"))
+            private val own = OwnStores.next()
             val store =
                 object : StagingStore by own {
                     override fun putIfAbsent(
