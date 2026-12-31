@@ -157,8 +157,7 @@ class DslQuestionSpec :
                                     .messagesList
                                     .single()
                                     .humanMessage
-                            text shouldContain "obj.query.all_pay"
-                            text shouldContain "in SQL"
+                            text shouldContain "obj.query.all_pay. Write the one that reads it in SQL"
                         }
                     }
                 }

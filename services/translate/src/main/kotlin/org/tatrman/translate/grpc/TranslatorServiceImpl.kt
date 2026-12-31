@@ -206,7 +206,8 @@ class TranslatorServiceImpl(
                         "er: ${entities.map { it.dotted() }.sorted().joinToString()}. State source_schema er"
                 } else {
                     "The question reads a stored query in TransDSL or in the DataFrame DSL that reads what is no " +
-                        "table: ${unread.map { it.dotted() }.sorted().joinToString()}. Write that stored query in SQL"
+                        "table: ${unread.map { it.dotted() }.sorted().joinToString()}. " +
+                        "Write the one that reads it in SQL"
                 }
             return asNamed.copy(result = ParseResult.Failure(code = "schema_mixed", message = refusal))
         }
