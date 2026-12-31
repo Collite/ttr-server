@@ -150,6 +150,7 @@ class AutomationConfigSpec :
             load(required + "\nautomation.engine.maxRounds = \"7\"").workflow.maxRounds shouldBe 7
             load(required + "\nautomation.decide.smallBytes = 0").workflow.smallBytes shouldBe 0
             load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldBytes(1_000) shouldBe 500
+            load(required + "\nautomation.retention.protocolDays = 3").workflow.protocolKept shouldBe Duration.ofDays(3)
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",

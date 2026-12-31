@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
@@ -79,7 +80,8 @@ class ReviewedRunsSpec :
                     1_000,
                     Long.MAX_VALUE,
                 )
-            return BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers) { bundles ->
+            val kept = { shipped: WorkflowConfig -> shipped.copy(protocolKept = Duration.ofDays(3)) }
+            return BundleReplica("r0", { WorkflowBundles.checkout(dir) }, performers, configured = kept) { bundles ->
                 ServedAdmission(
                     { bundles.served },
                     performers,
@@ -181,6 +183,12 @@ class ReviewedRunsSpec :
                 val run = r.ask(""""recipe": "still_blocked"""", """{"block_id": 1}""")
                 r.rig.sealed(run).text("status") shouldBe "done"
                 r.items(run) shouldContainExactly listOf("decide active 1.0000")
+                withClue("days, as the service keeps the run's protocol") {
+                    r.rig.rows(
+                        "SELECT extract(epoch FROM i.kept_until - r.sealed_at)::bigint / 86400 " +
+                            "FROM automation.review_items i JOIN automation.runs r ON r.id = i.run_id",
+                    ) { it.getInt(1) } shouldBe listOf(3)
+                }
             }
         }
 
