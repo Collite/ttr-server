@@ -334,7 +334,7 @@ class CheckRoutesSpec :
                     dir: Path = changed,
                     piece: String = "line_fits",
                     kind: String = "recipe",
-                ) = rig.checks.verdict(kind, piece, fingerprint(dir, piece).text("text"))
+                ) = rig.checks.last(kind, piece, fingerprint(dir, piece).text("text")).verdict
                 verdict() shouldBe CheckVerdict.MISSING
                 // Of the recipe alone: the case of the workflow that uses it was not run.
                 rig.checked("recipe:line_fits", slot = CheckRig.SLOT)
@@ -354,14 +354,18 @@ class CheckRoutesSpec :
             rig { rig ->
                 val text = json(changed.resolve(WorkflowBundles.manifest("line_fits")).readText())
                 val fingerprint = (text.getValue("fingerprints") as JsonObject).text("text")
-                rig.checked(slot = CheckRig.SLOT).passed() shouldBe
+
+                fun last() = rig.checks.last("recipe", "line_fits", fingerprint)
+                val first = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null)
+                rig.done(first).passed() shouldBe
                     mapOf("as it was" to JsonPrimitive(true), "a line" to JsonPrimitive(false))
-                rig.checks.verdict("recipe", "line_fits", fingerprint) shouldBe CheckVerdict.FAILED
+                last() shouldBe LastCheck(CheckVerdict.FAILED, first, CheckRig.SLOT)
                 // The case was wrong, not the rule; no fingerprint moves by it.
                 changed.withCases("workflow", "decide_line", line("short"))
                 rig.preview(checkNotNull(Caller.of(maya)))
-                rig.checked(slot = CheckRig.SLOT)
-                rig.checks.verdict("recipe", "line_fits", fingerprint) shouldBe CheckVerdict.PASSED
+                val second = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null)
+                rig.done(second)
+                last() shouldBe LastCheck(CheckVerdict.PASSED, second, CheckRig.SLOT)
             }
         }
 
@@ -372,7 +376,7 @@ class CheckRoutesSpec :
                 rig.checked("workflow:write_release", slot = CheckRig.SLOT)
                 val manifest = json(changed.resolve(WorkflowBundles.manifest("write_release")).readText())
                 val fingerprint = (manifest.getValue("fingerprints") as JsonObject).text("text")
-                rig.checks.verdict("workflow", "write_release", fingerprint) shouldBe CheckVerdict.MISSING
+                rig.checks.last("workflow", "write_release", fingerprint) shouldBe LastCheck(CheckVerdict.MISSING)
             }
         }
 
@@ -400,6 +404,11 @@ class CheckRoutesSpec :
                 later.getValue("withoutCases").jsonArray shouldBe fresh.getValue("withoutCases").jsonArray
                 later.case("a line").text("fingerprint") shouldBe fresh.case("a line").text("fingerprint")
                 later.case("a line").getValue("diff") shouldBe json("{}")
+                withClue("a case that failed says why, and one that passed has nothing to say") {
+                    fresh.case("a line")["reason"] shouldBe null
+                    later.case("a line").text("reason") shouldContain "retention.protocolDays"
+                    later.case("as it was")["reason"] shouldBe null
+                }
             }
         }
 

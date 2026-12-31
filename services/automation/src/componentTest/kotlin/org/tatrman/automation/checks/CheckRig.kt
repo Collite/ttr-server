@@ -108,6 +108,8 @@ class CheckRig(
     start: Boolean = true,
     /** False where a fingerprint was changed that the model has too: the load would hold one against the other. */
     compared: Boolean = true,
+    /** False for a replica that has not been able to load `main`. */
+    served: Boolean = true,
     admissionOf: ((ServicePerformers) -> (Bundles) -> Admission)? = null,
 ) : AutoCloseable {
     val outside = Outside()
@@ -149,7 +151,7 @@ class CheckRig(
         )
 
     init {
-        replica.refresh()
+        if (served) replica.refresh()
         if (start) {
             replica.rig.engine.start()
             checks.start()

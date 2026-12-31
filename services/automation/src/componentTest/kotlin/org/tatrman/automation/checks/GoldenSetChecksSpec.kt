@@ -116,7 +116,8 @@ class GoldenSetChecksSpec :
                     without shouldContainExactlyInAnyOrder listOf("recipe:wish_block", "workflow:decide_wish")
                 }
                 rig.gateway.asked.shouldBeEmpty()
-                rig.checks.verdict(CALL, WISH, changed.fingerprint(WISH, "wish_block")) shouldBe CheckVerdict.MISSING
+                val fingerprint = changed.fingerprint(WISH, "wish_block")
+                rig.checks.last(CALL, WISH, fingerprint).verdict shouldBe CheckVerdict.MISSING
                 // Whoever names the call lets its texts go there.
                 rig.gateway.answering = { """{"rows": [{"wish": null, "remark_type": null}]}""" }
                 rig.measured("$CALL:$WISH").single().right() shouldBe 1
@@ -126,7 +127,7 @@ class GoldenSetChecksSpec :
         "a finished measurement is enough for the call, whatever its score, and none is not" {
             changed.withCases(CALL, REMARK_TYPE, thanks("one"), of = RECIPE)
             rig { rig ->
-                fun verdict() = rig.checks.verdict(CALL, REMARK_TYPE, changed.fingerprint(REMARK_TYPE))
+                fun verdict() = rig.checks.last(CALL, REMARK_TYPE, changed.fingerprint(REMARK_TYPE)).verdict
                 verdict() shouldBe CheckVerdict.MISSING
                 rig.gateway.answers(404, "")
                 rig.measured("$CALL:$REMARK_TYPE").single().getValue("score") shouldBe JsonNull

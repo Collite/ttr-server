@@ -406,6 +406,84 @@ class CheckRunsSpec :
             }
         }
 
+        "what a write gave back has the types of its operation: what does not fit or has no such name fails the case" {
+            val outs =
+                mapOf(
+                    "balance" to "1199.90",
+                    "due" to "\"2026-12-31\"",
+                    "booked_at" to "\"2026-12-24T09:30:00+01:00\"",
+                    "share" to "0.25",
+                    "closed" to "true",
+                    "entries" to "3",
+                    "said" to "\"thanks\"",
+                )
+
+            fun case(
+                name: String,
+                outs: Map<String, String>,
+                code: Int = 0,
+                // It names no output: what the case has wrong has to be found without it.
+                result: String = """{"status": "done"}""",
+            ) = goldenCase(
+                name,
+                """{"workflow": "write_settle", "key": $INVOICE}""",
+                """{"paid": {"outcome": "Returned", "code": $code,
+                    "outs": {${outs.entries.joinToString { "\"${it.key}\": ${it.value}" }}}}}""",
+                result,
+            )
+            val good =
+                listOf(
+                    case(
+                        "each of its type",
+                        outs,
+                        result =
+                            """{"status": "done", "returned": {"effect": "done_confirmed", "code": 0, "balance": 1199.90,
+                                "due": "2026-12-31", "booked_at": "2026-12-24T08:30:00Z"}}""",
+                    ),
+                    case(
+                        "none of them",
+                        outs.mapValues { "null" },
+                        result =
+                            """{"status": "done", "returned": {"effect": "done_confirmed", "code": 0, "balance": null,
+                                "due": null, "booked_at": null}}""",
+                    ),
+                    case("a refusal that gives nothing back", emptyMap(), code = 1),
+                )
+            val wrong =
+                listOf(
+                    Triple("balance", "\"12,50\"", 0),
+                    // More digits than the column has: the procedure's own answer would be no value either.
+                    Triple("balance", "1199.905", 0),
+                    Triple("due", "\"31.1.2026\"", 0),
+                    Triple("booked_at", "\"tomorrow\"", 0),
+                    Triple("share", "\"a quarter\"", 0),
+                    Triple("closed", "\"yes\"", 0),
+                    Triple("entries", "3.5", 0),
+                    Triple("said", "[\"thank you\"]", 0),
+                    Triple("balanse", "7.25", 0),
+                    Triple("balanse", "7.25", 1),
+                    // The code has a place of its own.
+                    Triple("result_code", "4711", 0),
+                    Triple("due", "\"31.1.2026\"", 1),
+                ).associateBy { (name, value, code) -> "$name $value by the code $code" }
+            val cases = good + wrong.map { (what, row) -> case(what, outs + (row.first to row.second), row.third) }
+            val answer = answer("workflow", "write_settle", *cases.toTypedArray())
+            withClue("$answer") {
+                answer.passed() shouldBe
+                    good.associate { it.text("name") to JsonPrimitive(true) } +
+                    wrong.mapValues { JsonPrimitive(false) }
+                for ((what, row) in wrong) {
+                    val (name, value) = row
+                    withClue(what) {
+                        val reason = answer.case(what).text("reason")
+                        reason shouldContain "`$name`"
+                        reason shouldContain "line "
+                        reason shouldNotContain value.trim('"', '[', ']')
+                    }
+                }
+            }
+        }
+
         // A round that fails.
 
         "a round that fails by the text is expected as a failed one, and the others go on" {
