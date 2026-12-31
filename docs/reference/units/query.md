@@ -75,7 +75,8 @@ most fail, and mostly together: in eight tries seven of the eight were answered 
 a failure send fewer at a time. Of writes of 14 MB one is taken at a time, and the others are refused until it is done. Measured in two
 runs on a laptop, with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each, and 33 percent
 of it for the heap of `dispatch`. A read had 9,999 rows and 33 MB, a write 9,999 rows, about 14 MB sent and 10 MB answered. A refused
-write was sent again for up to 120 seconds, after 0.2 seconds and then after twice as long each time, as `automation` does it:
+write was sent again for up to 120 seconds, after 0.2 seconds and then after twice as long each time without an end, as `automation` did
+it before. Now it waits [7.5 seconds at most](automation.md#the-verdict-table); with these waits the table was not measured:
 
 | At the same time | Answered |
 |---|---|

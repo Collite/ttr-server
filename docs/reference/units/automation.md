@@ -915,8 +915,8 @@ Of every call:
   send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429,
   every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, `query` had no memory left for it (`query_unavailable`), or it gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
 - **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
-  the run's time. Between two
-  sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
+  the run's time. Between two sends it waits 200 ms, then twice as long each time, and each wait is up to half as long again, by chance:
+  so steps that were refused together do not come back together. A second send helps after a quick loss, such as a dead worker; a
   target that is silent for the whole time-out gets one send.
 
 #### A write
@@ -1078,7 +1078,7 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   candidate, for it has the rows of all the others.
 - **The whole picture or none.** The step fails when row security narrowed a read, when a read came to `query.maxLimit` rows, or
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
-  reached, is tried again. A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
+  reached, is tried again while the step has time, with [the waits of the verdicts](#the-verdict-table). A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
   decided for the others then. With a key, only the key that was asked for is looked at: another candidate's does not fail the step.
 - **An answer that fits its candidates.** The step fails when the decision's own statement answers a row without a key, a row about no
   candidate, more than one row for a candidate, or none for one. In a table with `mode: all` a candidate may have several rows. That
@@ -1345,9 +1345,11 @@ The table is one of the places [where a candidate's key is kept](#where-a-candid
   and the machine's load was between 6 and 10. A deployment takes longer. The step's time has to hold it, beside the evaluation.
 - **When an answer is refused for its size**, on any of the ways between `automation`, `query`, `dispatch` and the worker, the step
   fails at once, with the size in its message, and the protocol has `no_answer` under `verdictTable`: the rows may be there.
-- **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
-  is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
-  refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
+- **When the answer is lost** it reads and sends again within the step's time, after 200 ms and then twice as long each time, up to 5 s.
+  Each wait is up to half as long again, by chance, so steps that were refused together do not come back together. A database that is
+  away is asked every 5 to 7.5 s by each step that waits. When the time is over, the step fails, and the protocol has `no_answer` under
+  `verdictTable`: the rows may be there. A row that the database refuses undoes the whole request; it is sent once more. A refusal of the
+  policy fails the step at once.
 - **When `query` has no room for it** ([`query_unavailable`](query.md#room-for-large-requests)), nothing of it has run, and it is sent again
   with the same waits. When the step's time is over, the step fails.
 - **When memory runs out while the rows are being written**, [the step fails](#when-memory-runs-out) and the protocol says nothing of
@@ -1431,8 +1433,8 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
     caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time most of eight
     such reads failed. Of large writes `query` takes as many as it has [room for](query.md#room-for-large-requests), and a step sends a
-    refused one again: four of 14 MB at once were all written, within 64 seconds, and of eight five within the 120 seconds of a step:
-    [the figures](query.md#large-calls-at-the-same-time).
+    refused one again. With the longer waits that `automation` had before, four of 14 MB at once were all written, within 64 seconds, and
+    of eight five within the 120 seconds of a step: [the figures](query.md#large-calls-at-the-same-time).
   - **What sends large calls at the same time.** One replica sends the large writes of its decisions one after the other, for it makes
     [one large decision at a time](#large-decisions). Several replicas do not wait for each other, and the `call`s of queries are not held
     apart in one replica either. So with several replicas, or with workflows that read much by a `call`, start the large ones at
