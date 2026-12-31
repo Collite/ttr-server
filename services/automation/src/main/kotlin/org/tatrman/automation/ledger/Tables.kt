@@ -189,6 +189,9 @@ object Approvals : Table("automation.approvals") {
     val slotSubject = text("slot_subject").nullable()
     val checks = json("checks")
     val scores = json("scores").nullable()
+    val withdrawnBy = text("withdrawn_by").nullable()
+    val withdrawnAt = timestampWithTimeZone("withdrawn_at").nullable()
+    val withdrawnNote = text("withdrawn_note").nullable()
 
     override val primaryKey = PrimaryKey(id)
 }

@@ -28,15 +28,15 @@ outside this repo could notice is in.
   texts go to a model that an approved call asks already, and to another one only when the check names the call. New settings:
   `checks.maxScoreCases`, `checks.scoreTimeout` and `checks.scorePerMinute`. More in the
   [reference](docs/reference/units/automation.md#the-golden-set-of-an-llm-call).
-- **`automation`: a change can be approved on its preview, before it is merged.** `POST /automation/approvals` approves a piece as `main` or a
-  preview serves it, when the check of its golden cases has passed; `GET /automation/approvals/needed` says what a slot has without an approval, `GET
-  /automation/approvals` who approved what, and `POST /automation/approvals/{id}/withdraw` takes one back. Both writes are for people with a role
-  in the new setting `ops.approveRoles` (`AUTOMATION_OPS_APPROVE_ROLES`), which is empty: nobody may until you set it. The descriptor says in
-  `pieces` whether each piece is approved. **An approval now stays with its fingerprint:** a new one no longer supersedes the earlier ones, by
-  the development route neither, so a text that is put back runs at once, and **what must never run again has to be withdrawn**. What an
-  earlier version superseded stays so. In the view `approvals` several rows of one object can be `approved`, and `status` can be `withdrawn`:
-  look at what reads it. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would still supersede. More in the
-  [reference](docs/reference/units/automation.md#an-approval).
+- **`automation`: a change can be approved on its preview, before it is merged.** `POST /automation/approvals` approves a piece as `main` or a preview
+  serves it, when the check of its golden cases has passed; `GET /automation/approvals/needed` says what a slot has without an approval, with the
+  check and the scores of each piece and whether an approval of it was withdrawn; `GET /automation/approvals` who approved what, and `POST
+  /automation/approvals/{id}/withdraw` takes one back. Both writes are for people with a role in the new setting `ops.approveRoles`
+  (`AUTOMATION_OPS_APPROVE_ROLES`), which is empty: nobody may until you set it. The descriptor says in `pieces` whether each piece is approved. **An
+  approval now stays with its fingerprint:** a new one no longer supersedes the earlier ones, by the development route neither, so a text that is put
+  back runs at once, and **what must never run again has to be withdrawn**. What an earlier version superseded stays so. In the view `approvals`
+  several rows of one object can be `approved`, and `status` can be `withdrawn`: look at what reads it. **Update with all replicas stopped
+  (`Recreate`)**: a replica of an older version would still supersede. More in the [reference](docs/reference/units/automation.md#an-approval).
 - **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
   `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
   entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.

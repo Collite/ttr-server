@@ -15,6 +15,7 @@ import org.tatrman.automation.bundle.ApprovalBook
 import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.ApprovalRecord
+import org.tatrman.automation.bundle.Withdrawal
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -283,13 +284,14 @@ class LedgerBundles :
                 .any()
         }
 
-    /** One query: every approved row of [objects], each under the fingerprint its kind is judged by. */
+    /** One query: every approved and every withdrawn row of [objects], each under the fingerprint its kind is judged by. */
     override fun snapshot(objects: Collection<String>): ApprovalReader {
         if (objects.isEmpty()) return ApprovalReader { _, _, _ -> false }
-        val rows =
+        val (rows, gone) =
             transaction {
                 Approvals
                     .select(
+                        Approvals.status,
                         Approvals.kind,
                         Approvals.obj,
                         Approvals.fpText,
@@ -298,12 +300,17 @@ class LedgerBundles :
                         Approvals.approver,
                         Approvals.at,
                         Approvals.toolchain,
-                    ).where { (Approvals.status eq "approved") and (Approvals.obj inList objects.distinct()) }
-                    .orderBy(Approvals.at to SortOrder.DESC, Approvals.id to SortOrder.DESC)
+                        Approvals.withdrawnBy,
+                        Approvals.withdrawnAt,
+                        Approvals.withdrawnNote,
+                    ).where {
+                        (Approvals.status inList listOf("approved", "withdrawn")) and
+                            (Approvals.obj inList objects.distinct())
+                    }.orderBy(Approvals.at to SortOrder.DESC, Approvals.id to SortOrder.DESC)
                     .mapNotNull { row ->
                         val kind = row[Approvals.kind]
                         row[fpColumn(kind)]?.let { Triple(kind, row[Approvals.obj], it) to row }
-                    }
+                    }.partition { it.second[Approvals.status] == "approved" }
             }
         val approved = rows.map { it.first }
         return object : ApprovalReader {
@@ -318,6 +325,19 @@ class LedgerBundles :
                 obj: String,
             ): GivenApproval? =
                 rows.firstOrNull { (of) -> of.first == kind && of.second == obj }?.let { given(it.second) }
+
+            override fun withdrawn(
+                kind: String,
+                obj: String,
+                fp: String,
+            ): Withdrawal? =
+                gone.firstOrNull { it.first == Triple(kind, obj, fp) }?.second?.let {
+                    Withdrawal(
+                        checkNotNull(it[Approvals.withdrawnBy]),
+                        checkNotNull(it[Approvals.withdrawnAt]).toInstant(),
+                        it[Approvals.withdrawnNote],
+                    )
+                }
 
             private fun given(row: ResultRow) =
                 GivenApproval(row[Approvals.approver], row[Approvals.at].toInstant(), row[Approvals.toolchain])

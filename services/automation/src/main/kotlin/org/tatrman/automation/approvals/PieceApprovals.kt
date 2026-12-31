@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.ApprovalBook
@@ -83,17 +84,17 @@ class PieceApprovals(
                     slot = asked.slot,
                     person = at.owner,
                     checks = JsonArray(passed.map(::json)),
-                    scores =
-                        passed.takeIf { piece.kind == CaseFile.LLM_CALL }?.single()?.let {
-                            checks.verdicts.scores(checkNotNull(it.id), piece.name, piece.fingerprint)
-                        },
+                    scores = scores(piece, standing.of(piece)),
                 ),
             )
         // As the database has it, so that this answer and every later one are the same.
         return Given(checkNotNull(rows.of(UUID.fromString(stored.id))), stored.created)
     }
 
-    /** What [bundle], which [slot] serves, has without an approval, each with what its check says. */
+    /**
+     * What [bundle], which [slot] serves, has without an approval, each with what its checks say, and how its approval was
+     * taken back if it had one.
+     */
     fun needed(
         bundle: Bundle,
         slot: String,
@@ -108,12 +109,22 @@ class PieceApprovals(
                 "needed",
                 JsonArray(
                     all.filterNot { approved.approved(it.kind, it.name, it.fingerprint) }.map { piece ->
+                        val said = standing.of(piece)
                         buildJsonObject {
                             put("objectKind", piece.objectKind)
                             put("object", piece.name)
                             put("kind", piece.kind)
                             put("fingerprint", piece.fingerprint)
-                            put("check", word(standing.of(piece)))
+                            put("check", word(said))
+                            put("checks", JsonArray(checksOf(said).map(::json)))
+                            scores(piece, said)?.let { put("scores", it) }
+                            approved.withdrawn(piece.kind, piece.name, piece.fingerprint)?.let { gone ->
+                                putJsonObject("withdrawn") {
+                                    put("by", gone.by)
+                                    put("at", "${gone.at}")
+                                    put("note", gone.note)
+                                }
+                            }
                             if (piece.kind == Approvables.DEPLOYMENT) {
                                 val rates = bundle.reviewRates[piece.name].orEmpty()
                                 put("rates", JsonObject(rates.mapValues { JsonPrimitive(it.value) }))
@@ -211,6 +222,22 @@ class PieceApprovals(
             else -> null
         }
     }
+
+    /** Of an LLM call that is measured how it did on each of its golden sets. */
+    private fun scores(
+        piece: Approvable,
+        word: CheckWord,
+    ): JsonArray? =
+        (word as? CheckWord.Passed)?.takeIf { piece.kind == CaseFile.LLM_CALL }?.checks?.single()?.let {
+            checks.verdicts.scores(checkNotNull(it.id), piece.name, piece.fingerprint)
+        }
+
+    private fun checksOf(word: CheckWord): List<LastCheck> =
+        when (word) {
+            is CheckWord.Passed -> word.checks
+            is CheckWord.Failed -> listOf(word.check)
+            CheckWord.NotAsked, CheckWord.WithoutCase, is CheckWord.Missing -> emptyList()
+        }
 
     private fun word(word: CheckWord): JsonPrimitive =
         when (word) {

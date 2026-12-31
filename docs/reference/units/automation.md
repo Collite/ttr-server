@@ -270,7 +270,7 @@ Both need [a role](#identity) in `ops.pauseRoles`, else `403 identity`; it is em
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/automation/checks` | `{"slot": "main", "pieces": ["recipe:still_blocked"]}` starts a check: `202 {"checkId"}`. For a caller with a role in `ops.checkRoles`, else `403 identity`; it is empty by default, and then nobody may. |
-| GET | `/automation/checks/{checkId}` | What the check has come to. For a role in `ops.checkRoles`, and for the person of a preview the checks of that preview; for everybody else `404 check_unknown`. |
+| GET | `/automation/checks/{checkId}` | What the check has come to. For a role in `ops.checkRoles` or `ops.approveRoles`, and for the person of a preview the checks of that preview; for everybody else `404 check_unknown`. |
 
 See [A check of golden cases](#a-check-of-golden-cases).
 
@@ -281,7 +281,7 @@ See [A check of golden cases](#a-check-of-golden-cases).
 | POST | `/automation/approvals` | Approve one piece as a slot serves it: `{slot, objectKind, object, kind, fingerprint, note?}`. `201` with the record, `200` with the same record when this fingerprint is approved already. |
 | POST | `/automation/approvals/{id}/withdraw` | Take an approval back: `{"note": "…"}`, which says why. Answers the record, also when it was withdrawn before. |
 | GET | `/automation/approvals` | The approvals, the newest first, the withdrawn ones too: `{"approvals": […], "next"}`. `slot`, `object`, `kind`, `fingerprint`, `limit`, `cursor`. |
-| GET | `/automation/approvals/needed?slot=<slot>` | What the slot serves without an approval, and what the last check says of it. Without `slot` it is `main`. |
+| GET | `/automation/approvals/needed?slot=<slot>` | What the slot serves without an approval, what the last check says of it, and whether an approval of it was withdrawn. Without `slot` it is `main`. |
 
 The two writes need [a role](#identity) in `ops.approveRoles`, else `403 identity`; it is empty by default, and then nobody may. See
 [An approval](#an-approval).
@@ -383,7 +383,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `422 user_required` | the deployment runs `on_behalf_of`, and there is no user |
 | `422 user_not_accepted` | there is a user, the run is not dry, and the deployment runs as a named identity without `user: gates_writes`. In a dry run the user is passed over |
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
-| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed, except of an LLM call that [asks another model](#a-trial-on-a-preview). When another fingerprint of the piece is approved, `approvedWith` and `compiledWith` name the compiler of that approval and the one of the piece now: after an update of the compiler a piece that nobody changed can have another fingerprint |
+| `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed, except of an LLM call that [asks another model](#a-trial-on-a-preview). When another fingerprint of the piece is approved, `approvedWith` and `compiledWith` name the compiler of that approval and the one of the piece now: after an update of the compiler a piece that nobody changed can have another fingerprint. When an approval of this very fingerprint was [withdrawn](#an-approval), `withdrawn` says it with `at`, and there is no word of the compiler |
 | `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
 | `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port); or it has a query, and `detail.reason` is `query`; or the client's `delivery` is `poll`, which `detail.delivery` says |
 | `400 bad-request` | the callback of a client with `callback_format: camunda7_message` has no `correlation`; without it the message would reach any process that waits for one of its name |
@@ -648,14 +648,19 @@ approved already, and no request is refused in between. That holds when the chan
    {
      "slot": "model/pricing/12", "bundleId": "…",
      "needed": [
-       {"objectKind": "recipe", "object": "still_blocked", "kind": "recipe", "fingerprint": "sha256:…", "check": "passed"},
-       {"objectKind": "deployment", "object": "try_block", "kind": "deployment", "fingerprint": "sha256:…", "check": null, "rates": {"active": 0.05}}
+       {"objectKind": "recipe", "object": "still_blocked", "kind": "recipe", "fingerprint": "sha256:…", "check": "passed",
+        "checks": [{"id": "…", "slot": "model/pricing/12"}]},
+       {"objectKind": "deployment", "object": "try_block", "kind": "deployment", "fingerprint": "sha256:…", "check": null,
+        "checks": [], "rates": {"active": 0.05}}
      ]
    }
    ```
 
-   `check` is `passed`, `failed`, `missing`, or null where nothing is asked of a check. `rates` has the share of each route that is
-   [drawn for a review](#the-review-of-decisions).
+   `check` is `passed`, `failed`, `missing`, or null where nothing is asked of a check, and `checks` names those that say so:
+   [read them](#a-check-of-golden-cases). `rates` has the share of each route that is [drawn for a review](#the-review-of-decisions).
+   - **Of an LLM call look at `scores`.** `passed` says only that it was measured, however it did.
+   - **With `withdrawn`** somebody has taken an approval of this very fingerprint back: `by`, `at` and `note` say who and why. It can
+     be one of another slot. Whoever approves it again lets it run wherever it is served, on `main` too.
 3. Send each piece with its fingerprint to `POST /automation/approvals`, with the slot and a note if you like. `kind` is the word of
    `objectKind`, or `values` for the values of a recipe or a workflow.
 4. Merge.
@@ -667,7 +672,7 @@ approved already, and no request is refused in between. That holds when the chan
 | the text of a recipe or a workflow | a golden case of its own, and a passed check |
 | its `values` | a passed check of the recipe or the workflow. When that has no case, one of each workflow that uses it and has a case; when none has, nothing |
 | a rule set, a shared context | a passed check of every recipe and workflow of the slot that uses it and has a case; when none has, nothing, for a recipe's own text needs a case |
-| an LLM call | a finished measurement of [each of its golden sets](#the-golden-set-of-an-llm-call). No score is too low: the record has it in `scores`, and the approver decides |
+| an LLM call | a finished measurement of [each of its golden sets](#the-golden-set-of-an-llm-call). No score is too low: `needed` and the record have it in `scores`, and the approver decides |
 | a deployment | nothing |
 
 The last check of the slot itself counts, and one of another slot only when this slot has none. So a preview that failed does not hold up `main`.
@@ -683,7 +688,8 @@ The last check of the slot itself counts, and one of another slot only when this
   call, `toolchain` with the compiler, and `withdrawn` with `by`, `at` and `note`. `slot` is null and `checks` is empty in one of an earlier version or of
   the development route.
 - **Who reads.** The list and `needed` are for a role in `ops.approveRoles` or `ops.roles`, and for the person of a preview those of
-  that preview. The descriptor says to everyone who reads it whether a piece is approved, in `pieces`, and not by whom or when.
+  that preview, but not of one that somebody else had at a branch of the same name. The approvers read every check too, and start none.
+  The descriptor says to everyone who reads it whether a piece is approved, in `pieces`, and not by whom or when.
 
 | Status, code | When |
 |---|---|
@@ -2166,7 +2172,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |
 | `AUTOMATION_OPS_PAUSE_ROLES` (`ops.pauseRoles`) | empty | Realm roles that may read and set the pause, comma-separated; empty: nobody. As every key under `ops` it needs `AUTOMATION_AUTH_AUDIENCE`; without one the service does not start. |
 | `AUTOMATION_OPS_CHECK_ROLES` (`ops.checkRoles`) | empty | Realm roles that may start [a check of golden cases](#a-check-of-golden-cases) and read every one, comma-separated; empty: nobody. It needs `AUTOMATION_AUTH_AUDIENCE` too. |
-| `AUTOMATION_OPS_APPROVE_ROLES` (`ops.approveRoles`) | empty | Realm roles that may [approve and withdraw](#an-approval), and see the graph of every slot, comma-separated; empty: nobody. For people alone. It needs `AUTOMATION_AUTH_AUDIENCE` too. |
+| `AUTOMATION_OPS_APPROVE_ROLES` (`ops.approveRoles`) | empty | Realm roles that may [approve and withdraw](#an-approval), and see every check and the graph of every slot, comma-separated; empty: nobody. For people alone. It needs `AUTOMATION_AUTH_AUDIENCE` too. |
 | `AUTOMATION_CHECKS_PARALLEL` / `_CASE_TIMEOUT` (`checks.parallel` / `caseTimeout`) | `2` / `2 minutes` | How many cases run at once, in all replicas together, and the longest that one may take. A shorter deadline of the piece's deployment holds. |
 | `AUTOMATION_CHECKS_MAX_CASE_BYTES` / `_MAX_FILE_BYTES` (`checks.maxCaseBytes` / `maxFileBytes`) | `1048576` / `8388608` | The largest case and the largest file of cases. A larger one is not run and has not passed. |
 | `AUTOMATION_CHECKS_MAX_SCORE_CASES` / `_SCORE_TIMEOUT` (`checks.maxScoreCases` / `scoreTimeout`) | `500` / `25 minutes` | The largest [golden set](#the-golden-set-of-an-llm-call) that is measured, and the longest that this may take. |

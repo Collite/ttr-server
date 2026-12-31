@@ -115,7 +115,7 @@ class CheckRoutesSpec :
                 }
                 routing {
                     authenticate(AUTOMATION_AUTH) {
-                        checkRoutes(checks, roles, RoleGate({ replica.bundles.served }, verifier))
+                        checkRoutes(checks, roles, roles, RoleGate({ replica.bundles.served }, verifier))
                     }
                 }
             }

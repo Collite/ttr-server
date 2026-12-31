@@ -45,6 +45,7 @@ import org.tatrman.automation.api.ON_BEHALF_OF
 import org.tatrman.automation.api.PieceReaders
 import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.approvalRoutes
+import org.tatrman.automation.api.checkRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.devRoutes
 import org.tatrman.automation.api.graphRoutes
@@ -182,6 +183,14 @@ class ApprovalRoutesSpec :
                 token,
                 user,
             )
+
+            /** What [slot] has without an approval. */
+            suspend fun needed(slot: String = CheckRig.SLOT): List<JsonObject> =
+                get("$APPROVALS/needed?slot=$slot")
+                    .json
+                    .getValue("needed")
+                    .jsonArray
+                    .map { it.jsonObject }
 
             suspend fun withdraw(
                 id: String,
@@ -385,6 +394,45 @@ class ApprovalRoutesSpec :
                 rig.rows("kind = 'workflow'") shouldBe listOf("workflow $ONCE withdrawn", "workflow $ONCE approved")
                 withdraw("${UUID.randomUUID()}").status shouldBe 404
                 withdraw("nothing").said shouldBe (400 to "bad-request")
+            }
+        }
+
+        "a withdrawal is not undone unnoticed: every slot shows it, and a refusal then names no compiler" {
+            main.withCases("workflow", ONCE, released())
+            changed.changed("recipe", FITS)
+            changed.withCases("workflow", ONCE, released())
+            one { rig ->
+                rig.checked("workflow:$ONCE", slot = "main")
+                approved(rig, "main")
+                // Under the older compiler another text is approved, and it stays.
+                main.changed("workflow", ONCE)
+                main.declares(ONCE, "toolchain", JsonPrimitive("org.tatrman:ttrp:0.24.0"))
+                changed.changed("workflow", ONCE)
+                rig.next()
+                rig.preview(asMaya)
+                rig.checked("workflow:$ONCE", slot = "main")
+                rig.text(ONCE) shouldBe rig.text(ONCE, "main")
+                val text = approve(rig.text(ONCE, "main"), "main")
+                withClue(text.text) { text.status shouldBe 201 }
+
+                suspend fun once(slot: String) =
+                    needed(slot).singleOrNull { it.text("kind") == "workflow" && it.text("object") == ONCE }
+                once(CheckRig.SLOT) shouldBe null
+                val gone = withdraw(text.json.text("id")).json.getValue("withdrawn")
+                // In the slot of somebody whose change is about something else.
+                for (slot in listOf("main", CheckRig.SLOT)) once(slot)?.get("withdrawn") shouldBe gone
+                request("one").let {
+                    it.said shouldBe (409 to "not_approved")
+                    it.detail
+                        .getValue("withdrawn")
+                        .jsonObject.keys shouldBe setOf("at")
+                    it.detail.keys
+                        .intersect(setOf("approvedWith", "compiledWith"))
+                        .shouldBeEmpty()
+                }
+                approve(rig.text(ONCE, "main"), "main").status shouldBe 201
+                once("main") shouldBe null
+                request("two").status shouldBe 202
             }
         }
 
@@ -605,6 +653,25 @@ class ApprovalRoutesSpec :
                     it.detail.pieces() shouldBe listOf("$CALL:$REMARK")
                 }
                 val measured = rig.checked("$CALL:$REMARK", slot = CheckRig.SLOT).getValue("scores").jsonArray
+                // Whoever approves sees the numbers before, and has a way to the check, which they cannot start.
+                val before = needed().single { it.text("kind") == CALL && it.text("object") == REMARK }
+                val seen = before.getValue("scores").jsonArray.map { it.jsonObject }
+                seen.map { it.getValue("score").jsonPrimitive.double }.toSet() shouldBe setOf(0.0, 1.0)
+                val check =
+                    before
+                        .getValue("checks")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                check.text("slot") shouldBe CheckRig.SLOT
+                get("$CHECKS/${check.text("id")}").let {
+                    it.status shouldBe 200
+                    it.json
+                        .getValue("scores")
+                        .jsonArray.size shouldBe 2
+                }
+                post(CHECKS, """{"slot": "${CheckRig.SLOT}"}""").said shouldBe (403 to "identity")
+                get("$CHECKS/${check.text("id")}", karel).said shouldBe (404 to "check_unknown")
                 val record = approve(call)
                 withClue(record.text) {
                     record.status shouldBe 201
@@ -617,6 +684,7 @@ class ApprovalRoutesSpec :
                         measured.map { it.jsonObject.text("goldenSet") }.toSet()
                     scores.map { it.getValue("score").jsonPrimitive.double }.toSet() shouldBe setOf(0.0, 1.0)
                     scores.forEach { it.pieces("models") shouldBe listOf("small-7") }
+                    record.json["scores"] shouldBe before["scores"]
                     // No text of a set, and no case by its name.
                     record.text shouldNotContain "wrong"
                 }
@@ -734,6 +802,7 @@ class ApprovalRoutesSpec :
                     for (token in listOf(petra, olga)) get(path, token).status shouldBe 200
                     get(path, maya).said shouldBe (403 to "identity")
                 }
+
                 // The branch was somebody else's when this was approved.
                 suspend fun seen(token: String): Int {
                     val list = get("$APPROVALS?slot=${CheckRig.SLOT}", token).json
@@ -958,6 +1027,7 @@ private fun Application.mounted(
             graphRoutes(readers)
             ruleTableRoutes(readers)
             instanceRoutes(Instances(db), operators, gate)
+            checkRoutes(rig.checks, operators, operators + approvers, gate)
             requestRoutes(rig.replica.rig.runs) { false }
             devRoutes(true, gate, Approver({ bundles.served }, book, Instant::now)) { bundles.served }
             descriptorRoutes(sources)
@@ -966,6 +1036,7 @@ private fun Application.mounted(
 }
 
 private const val APPROVALS = "/automation/approvals"
+private const val CHECKS = "/automation/checks"
 private const val DESK = "hartland-order-desk"
 private const val APPROVER = "hartland-approvers"
 private const val OPERATOR = "hartland-ops"

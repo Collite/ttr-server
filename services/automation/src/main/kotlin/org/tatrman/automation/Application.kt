@@ -540,7 +540,12 @@ fun Application.module(
             graphRoutes(pieceReaders)
             ruleTableRoutes(pieceReaders)
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
-            checkRoutes(checks, automation.checks.roles, gate)
+            checkRoutes(
+                checks,
+                automation.checks.roles,
+                automation.checks.roles + automation.ops.approveRoles,
+                gate,
+            )
             val approvalRows = ApprovalRows(db.getDataSource())
             approvalRoutes(
                 PieceApprovals(bundles, ledgerBundles, ledgerBundles, approvalRows, checks, clock::instant),

@@ -205,7 +205,8 @@ llm:
 # `reviewRoles`: the realm roles that may read the decisions drawn for a review and judge them with /automation/reviews;
 # empty = nobody, and they are drawn all the same. It needs `auth.audience` too.
 # `approveRoles`: the realm roles that may approve what `main` or a preview serves and withdraw an approval with
-# /automation/approvals; empty = nobody. Give them to people alone, never to a client. It needs `auth.audience` too.
+# /automation/approvals, and read every check; empty = nobody. Give them to people alone, never to a client. It needs
+# `auth.audience` too.
 ops:
   pauseRoles: []
   checkRoles: []
