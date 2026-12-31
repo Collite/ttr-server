@@ -44,6 +44,10 @@ The answer's batch comes only after a commit that the worker has seen succeed. A
 - `row_writes commit: …`: the commit failed. Nothing may be stored, but a session lost at the commit can have written
   everything. Read the rows back before you send them again.
 
+When translate is not reached, or has no current model, a read and a write are answered with `translator_unavailable`: nothing has
+been sent to the database, and the same request may come again. All statements of one write come from one model
+([translate](translate.md#a-new-model)); if the model changes while they are made, the write is refused in the same way.
+
 **Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
 names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one
 row: the column `code` (int32), read from the output parameter that `code_out` names, then one column per declared

@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.translate.model
 
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import org.tatrman.meta.v1.GetSnapshotRequest
 import org.tatrman.meta.v1.GetSnapshotResponse
+import org.tatrman.meta.v1.GetStatusResponse
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +27,7 @@ import org.tatrman.meta.v1.ParseStatus
 import org.slf4j.LoggerFactory
 import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.schemaCodeToToken
+import org.tatrman.translate.snapshot.ModelName
 import org.tatrman.translate.snapshot.SnapshotModelHandle
 import org.tatrman.translator.framework.ModelHandle
 import java.util.concurrent.atomic.AtomicReference
@@ -25,10 +36,12 @@ import java.util.concurrent.atomic.AtomicReference
  * [ModelHandleProvider] backed by the metadata service's `GetSnapshot`, with ETag-based
  * skipping and periodic refresh.
  *
- * Until the first successful fetch, [current] returns [fallback] (the boot fixture) so the
- * translator can start before the metadata service is reachable; the background refresh loop
- * swaps in the real model as soon as a snapshot is available. Each gRPC RPC of the translator
- * captures `current()` once at entry, satisfying the per-request snapshot-capture rule.
+ * **Every call asks** ([forCall]). An unchanged model costs one small request, a new one is fetched once for all calls
+ * that wait for it, and each call works with one model from its beginning to its end. When Metadata does not answer,
+ * the call fails: the model held may no longer be the current one.
+ *
+ * Until the first successful fetch, [current] returns [fallback] (the boot fixture), and no call is answered from it.
+ * The background refresh loop loads the first model, and follows one that is unfinished.
  *
  * **An unfinished model is not taken.** Metadata serves a model as soon as it is loaded and parses its stored queries
  * after that. Until a query is parsed its body is missing from the snapshot, and every question about an entity over
@@ -36,20 +49,26 @@ import java.util.concurrent.atomic.AtomicReference
  * next try comes after [initialRetryIntervalMs]. A FAILED query does not hold a model back. After [unparsedLimitMs]
  * the model is taken as it is ([unparsedQueries] names what is missing) and the short interval stays until Metadata
  * has finished: a parse that never ends must not leave Translate without a model.
+ * While such a model is left aside, a call goes on with the one held, unless the two send a table of its plan to
+ * different places ([ServedModel.requireSettled]). Its ETag moves with every query that is parsed, so a call asks
+ * `GetStatus` instead, and only for a change of the model it already knows.
  *
- * [getSnapshot] is injected so tests can supply a canned response without a real channel; in
- * production it's a thin wrapper over `MetadataServiceCoroutineStub.getSnapshot(...)`.
+ * [getSnapshot] and [getStatus] are injected so tests can supply a canned response without a real channel; in
+ * production they are thin wrappers over `MetadataServiceCoroutineStub`. A status that says nothing makes each call
+ * fetch the model.
  */
 class MetadataServiceModelHandleProvider(
     private val getSnapshot: suspend (GetSnapshotRequest) -> GetSnapshotResponse,
+    private val getStatus: suspend () -> GetStatusResponse = { GetStatusResponse.getDefaultInstance() },
     private val refreshIntervalMs: Long = 60_000,
     // Retry cadence while the FIRST load is still pending. Until a snapshot has
-    // ever loaded the translator serves the boot fixture (real objects fail to
-    // resolve), so we retry far more often than the steady-state poll to recover
-    // from a cold-start blip (slow channel / deadline) within seconds, not one
-    // full poll interval.
+    // ever loaded every call is refused, so we retry far more often than the
+    // steady-state poll to recover from a cold-start blip (slow channel /
+    // deadline) within seconds, not one full poll interval.
     private val initialRetryIntervalMs: Long = 5_000,
     private val unparsedLimitMs: Long = 120_000,
+    /** How long a call waits for Metadata: less than its own caller waits for it, so that the refusal arrives. */
+    private val callLimitMs: Long = 5_000,
     private val endpoint: String = "metadata service",
     fallback: ModelHandle = BootFixtureModel.handle(),
     private val placedPackages: Set<String> = emptySet(),
@@ -64,7 +83,20 @@ class MetadataServiceModelHandleProvider(
         val etag: String = "",
         val refreshedAt: Long? = null,
         val unparsed: List<String> = emptyList(),
+        val name: String = "",
+        /** The newer model that is left aside until its stored queries are parsed. */
+        val offered: Offered? = null,
     )
+
+    /** What is known of a model that is not served yet. */
+    private class Offered(
+        val handle: SnapshotModelHandle,
+        val name: String,
+        /** When Metadata loaded it. The same version loaded again can be another model: see [ModelName]. */
+        val loadedAt: String,
+    ) {
+        val version: String get() = handle.currentVersion()
+    }
 
     /** What one fetch came to. */
     enum class Outcome {
@@ -91,8 +123,22 @@ class MetadataServiceModelHandleProvider(
     @Volatile
     private var waitingSince: Long? = null
 
-    /** One fetch at a time: the loop and `POST /refresh` both decide on what is held. */
-    private val fetching = Mutex()
+    /** One look at Metadata at a time: each decides on what is held. */
+    private val looking = Mutex()
+
+    /** A look at Metadata, and whether it has to fetch the model also where a call could do with less. */
+    private class Look(
+        var whole: Boolean,
+    ) {
+        lateinit var outcome: Deferred<Outcome>
+    }
+
+    /** The look that has not begun yet: whoever comes until it does takes its answer. Read and set under [lock]. */
+    private var next: Look? = null
+    private val lock = Any()
+
+    /** A look is nobody's own: a caller who runs out of time does not end it for the others. */
+    private val looks = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Ends the loop's pause early, when a fetch from outside found an unfinished model. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -103,8 +149,53 @@ class MetadataServiceModelHandleProvider(
     override fun current(): ModelHandle = held.get().handle
 
     /** The name is the mark of Metadata's snapshot; it also moves when a stored query's parse ends. */
-    override fun served(): ServedModel =
-        held.get().let { ServedModel(it.handle, if (it.refreshedAt == null) FIXTURE_IDENTITY else it.etag) }
+    override fun served(): ServedModel = held.get().served()
+
+    private fun Held.served() =
+        ServedModel(handle, if (refreshedAt == null) FIXTURE_IDENTITY else etag, name, offered?.handle)
+
+    /**
+     * Asks Metadata first, but for a call that wishes for the model already held: that is a further part of something
+     * whose first part has asked.
+     */
+    override suspend fun forCall(wished: String): ServedModel {
+        val before = held.get()
+        if (wished.isNotEmpty() && wished == before.name) return before.served()
+        val outcome =
+            try {
+                withTimeoutOrNull(callLimitMs) { look(whole = false).await() }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw unknown(e.message.orEmpty(), e)
+            }
+        when (outcome) {
+            null -> throw unknown("no answer within $callLimitMs ms")
+            Outcome.NO_SNAPSHOT -> throw unknown("its answer holds no model")
+            else -> Unit
+        }
+        val now = held.get()
+        if (now.unfinished() && !before.unfinished()) wake.trySend(Unit)
+        if (now.refreshedAt == null) throw newModelComing("it is the first one")
+        if (wished.isNotEmpty() && wished != now.name && wished != now.offered?.name) {
+            throw newModelComing("it is not the one that the call names")
+        }
+        return now.served()
+    }
+
+    private fun Held.unfinished() = offered != null || unparsed.isNotEmpty()
+
+    private fun unknown(
+        why: String,
+        cause: Throwable? = null,
+    ): StatusRuntimeException {
+        logger.warn("Metadata at {} did not say which model is the current one; a call is refused: {}", endpoint, why)
+        return Status.UNAVAILABLE
+            .withDescription(
+                "metadata service unavailable: it did not say which model is the current one ($why), so nothing is " +
+                    "translated; the call may come again",
+            ).withCause(cause)
+            .asRuntimeException()
+    }
 
     /** Unix timestamp millis of the last successful metadata refresh, or null if never refreshed. */
     fun lastSuccessfulRefreshTimestamp(): Long? = held.get().refreshedAt
@@ -117,35 +208,74 @@ class MetadataServiceModelHandleProvider(
 
     /** Fetch once; swap in a fresh handle if the model changed since the last ETag and is finished. */
     suspend fun refreshOnce(): Outcome =
-        fetch().also { if (it == Outcome.WAITING || unparsedQueries().isNotEmpty()) wake.trySend(Unit) }
+        look(whole = true).await().also {
+            if (it == Outcome.WAITING || unparsedQueries().isNotEmpty()) wake.trySend(Unit)
+        }
 
-    private suspend fun fetch(): Outcome =
-        fetching.withLock {
-            val before = held.get()
-            val resp =
-                try {
-                    getSnapshot(GetSnapshotRequest.newBuilder().setIfNoneMatch(before.etag).build())
-                } catch (e: Exception) {
-                    // Metadata was away: it may have started again, so its next model gets the whole wait.
-                    waitingSince = null
-                    throw e
+    /**
+     * A look at Metadata that begins after this call. One runs at a time, and all who come while it does share the one
+     * after it: so a new model is fetched once, and nobody gets an answer older than the question.
+     */
+    private fun look(whole: Boolean): Deferred<Outcome> =
+        synchronized(lock) {
+            next?.let {
+                it.whole = it.whole || whole
+                return it.outcome
+            }
+            val mine = Look(whole).also { next = it }
+            mine.outcome =
+                looks.async {
+                    looking.withLock {
+                        val all =
+                            synchronized(lock) {
+                                next = null
+                                mine.whole
+                            }
+                        if (all || !stillOffered()) fetch() else Outcome.WAITING
+                    }
                 }
-            when {
-                resp.notModified -> {
-                    waitingSince = null
-                    Outcome.UNCHANGED
-                }
-                resp.hasSnapshot() -> takeIfFinished(before, resp)
-                else -> {
-                    logger.warn(
-                        "Metadata GetSnapshot from {} returned no snapshot (messages={}); keeping current model",
-                        endpoint,
-                        resp.messagesList.map { it.code },
-                    )
-                    Outcome.NO_SNAPSHOT
-                }
+            mine.outcome
+        }
+
+    /** Whether Metadata still offers the model that is left aside, unfinished as before. */
+    private suspend fun stillOffered(): Boolean {
+        val offered = held.get().offered ?: return false
+        val status = answered { getStatus() }
+        return status.queriesPending > 0 &&
+            status.modelVersion == offered.version &&
+            status.modelLoadedAt == offered.loadedAt &&
+            offered.loadedAt.isNotEmpty()
+    }
+
+    private suspend fun <T> answered(ask: suspend () -> T): T =
+        try {
+            ask()
+        } catch (e: Exception) {
+            // Metadata was away: it may have started again, so its next model gets the whole wait.
+            waitingSince = null
+            throw e
+        }
+
+    private suspend fun fetch(): Outcome {
+        val before = held.get()
+        val resp = answered { getSnapshot(GetSnapshotRequest.newBuilder().setIfNoneMatch(before.etag).build()) }
+        return when {
+            resp.notModified -> {
+                waitingSince = null
+                held.set(before.copy(offered = null))
+                Outcome.UNCHANGED
+            }
+            resp.hasSnapshot() -> takeIfFinished(before, resp)
+            else -> {
+                logger.warn(
+                    "Metadata GetSnapshot from {} returned no snapshot (messages={}); keeping current model",
+                    endpoint,
+                    resp.messagesList.map { it.code },
+                )
+                Outcome.NO_SNAPSHOT
             }
         }
+    }
 
     private fun takeIfFinished(
         before: Held,
@@ -153,7 +283,23 @@ class MetadataServiceModelHandleProvider(
     ): Outcome {
         val version = resp.snapshot.model.version
         val unparsed = unparsedIn(resp.snapshot)
+        // LQ (L-28): serve every parsed saved query under its obj name, so a query that reads another one —
+        // sent as text by a pattern, the lattice or free SQL — parses with the body inlined from its stored plan.
+        val handle =
+            SnapshotModelHandle.from(
+                resp.snapshot,
+                savedQueriesAsObj = true,
+                placedPackages = placedPackages,
+                placedEntities = placedEntities,
+            )
+        val name =
+            ModelName(
+                version,
+                ModelName.tablesOf(resp.snapshot),
+                ModelName.settingsOf(placedPackages, placedEntities, handle.placedNames),
+            ).toString()
         if (unparsed.isNotEmpty() && mustWait(before, version, unparsed)) {
+            held.set(before.copy(offered = Offered(handle, name, resp.snapshot.model.versionSwappedAt)))
             logger.info(
                 "Metadata model (version={}) from {} has {} stored queries still to parse; keeping the current " +
                     "model, next try in {} ms",
@@ -164,16 +310,7 @@ class MetadataServiceModelHandleProvider(
             )
             return Outcome.WAITING
         }
-        // LQ (L-28): serve every parsed saved query under its obj name, so a query that reads another one —
-        // sent as text by a pattern, the lattice or free SQL — parses with the body inlined from its stored plan.
-        val handle =
-            SnapshotModelHandle.from(
-                resp.snapshot,
-                savedQueriesAsObj = true,
-                placedPackages = placedPackages,
-                placedEntities = placedEntities,
-            )
-        held.set(Held(handle, resp.etag, System.currentTimeMillis(), unparsed))
+        held.set(Held(handle, resp.etag, System.currentTimeMillis(), unparsed, name))
         waitingSince = null
         logger.info(
             "Metadata model {} from {} (version={})",
@@ -234,27 +371,26 @@ class MetadataServiceModelHandleProvider(
         refreshJob =
             scope.launch {
                 while (isActive) {
-                    val outcome = runCatching { fetch() }
+                    val outcome = runCatching { look(whole = true).await() }
                     // Recompute AFTER the attempt: a successful first load flips this to
                     // the steady-state poll; a still-pending first load, and a model Metadata has not
                     // finished parsing, keep the fast retry.
                     val firstLoadPending = held.get().refreshedAt == null
-                    val unfinished = waitingForParse() || unparsedQueries().isNotEmpty()
+                    val unfinished = waitingForParse() || held.get().unfinished()
                     val nextDelayMs = if (firstLoadPending || unfinished) initialRetryIntervalMs else refreshIntervalMs
                     outcome.onFailure { ex ->
                         if (firstLoadPending) {
                             logger.error(
-                                "Initial metadata load from {} failed; translator is serving the BOOT FIXTURE model, " +
-                                    "so real schema objects will NOT resolve (expect schema_object_unknown). " +
-                                    "Retrying in {} ms.",
+                                "Initial metadata load from {} failed; every call is refused until a model is " +
+                                    "loaded. Retrying in {} ms.",
                                 endpoint,
                                 nextDelayMs,
                                 ex,
                             )
                         } else {
                             logger.warn(
-                                "Metadata refresh from {} failed; keeping last successfully loaded model. " +
-                                    "Retrying in {} ms.",
+                                "Metadata refresh from {} failed; each call asks by itself, and is refused until " +
+                                    "Metadata answers. Retrying in {} ms.",
                                 endpoint,
                                 nextDelayMs,
                                 ex,
@@ -269,6 +405,7 @@ class MetadataServiceModelHandleProvider(
     fun stop() {
         refreshJob?.cancel()
         refreshJob = null
+        looks.cancel()
     }
 }
 

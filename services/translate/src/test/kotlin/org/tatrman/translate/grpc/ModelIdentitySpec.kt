@@ -109,7 +109,7 @@ class ModelIdentitySpec :
                 }
         }
 
-        "the name is the mark of Metadata's snapshot, and changes with the model that is served" {
+        "the name is the mark of Metadata's snapshot, and changes with it at the next call" {
             var mark = "a"
             var away = false
             val provider =
@@ -128,18 +128,12 @@ class ModelIdentitySpec :
                     service.parseToRelNode(parse(known)).modelIdentity,
                     service.detectSourceSchema(detect(known)).modelIdentity,
                 )
-            // Before the first load the built-in model answers.
-            names() shouldBe setOf("fixture")
-            provider.refreshOnce()
             names() shouldBe setOf("a")
             // The same version with another mark is another snapshot.
             mark = "b"
-            names() shouldBe setOf("a")
-            provider.refreshOnce()
             names() shouldBe setOf("b")
             away = true
-            shouldThrow<StatusRuntimeException> { provider.refreshOnce() }
-            names() shouldBe setOf("b")
+            shouldThrow<StatusRuntimeException> { names() }
         }
 
         "the model and its name are read once for each answer, together" {

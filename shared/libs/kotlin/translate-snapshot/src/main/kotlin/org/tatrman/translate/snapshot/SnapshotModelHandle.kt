@@ -73,6 +73,41 @@ class SnapshotModelHandle(
         return placed + real
     }
 
+    /** The names of the tables that placed entities own. */
+    val placedNames: Set<String> get() = placedTables.keys
+
+    /** Where the SQL goes for a table that a plan names. */
+    data class Lead(
+        val table: QualifiedName,
+        /** The schema of the database that the model binds it to; null where it says none. */
+        val boundTo: String?,
+        /** It is the table of a placed entity, whose schema is the connection's. */
+        val placed: Boolean,
+    )
+
+    /**
+     * Where [table], a name in a plan, can lead; empty when the model has no such table. As in [tables], letter case
+     * does not count and a real table comes before a placed one. A name without a schema can mean each of its name.
+     */
+    fun leadsOf(table: QualifiedName): Set<Lead> {
+        val real =
+            tablesByQname.values.filter {
+                it.qname.schemaCode == SchemaCode.DB &&
+                    it.qname.name.equals(table.name, ignoreCase = true) &&
+                    (table.namespace.isBlank() || it.qname.namespace.equals(table.namespace, ignoreCase = true))
+            }
+        val leads = real.mapTo(HashSet()) { Lead(it.qname.unpacked(), it.physicalSchema, placed = false) }
+        if (leads.isEmpty() || table.namespace.isBlank()) {
+            placedTables.values
+                .filter { it.qname.name.equals(table.name, ignoreCase = true) }
+                .mapTo(leads) { Lead(it.qname.unpacked(), null, placed = true) }
+        }
+        return leads
+    }
+
+    /** A plan's names carry no package. */
+    private fun QualifiedName.unpacked(): QualifiedName = toBuilder().clearPackage().build()
+
     override fun columns(tableQname: QualifiedName): List<ModelColumn> =
         tablesByQname[tableQname]?.columns
             ?: placedTables[tableQname.name]?.takeIf { tableQname.schemaCode == SchemaCode.DB }?.columns

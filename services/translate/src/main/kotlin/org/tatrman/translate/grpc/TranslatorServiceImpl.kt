@@ -28,6 +28,7 @@ import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
 import org.slf4j.LoggerFactory
 import org.tatrman.translate.model.ModelHandleProvider
+import org.tatrman.translate.model.ServedModel
 import org.tatrman.translate.model.dotted
 import org.tatrman.translate.snapshot.withModelNames
 import org.tatrman.translate.snapshot.withPlanNamespaces
@@ -48,9 +49,12 @@ import org.tatrman.plan.v1.parseSchemaCode
  * gRPC surface for the translator service.
  *
  * Each RPC:
- *   1. Captures the current [org.tatrman.translator.framework.ModelHandle] from [ModelHandleProvider]
+ *   1. Asks [ModelHandleProvider] for the current model, once, and works with it to its end
  *      (per-request snapshot — see provider docs). ParseToRelNode and DetectSourceSchema take its
- *      name with it and put it in every answer (`model_identity`), refusals included.
+ *      identity with it and put it in every answer (`model_identity`), refusals included;
+ *      UnparseFromRelNode answers with its name (`model_name`), and works with the one it is asked for.
+ *      While a newer model is on its way, a plan with a table that it sends elsewhere is refused
+ *      (`UNAVAILABLE`), in every RPC that makes a plan or writes SQL.
  *   2. Constructs a fresh [Translator] orchestrator from the library (rule #2).
  *   3. For TransDSL sources with a metadata client wired ([getQuery] non-null), pre-resolves any
  *      `query_ref` to its stored canonical [PlanNode] via the metadata service's `GetQuery`, and
@@ -76,7 +80,7 @@ class TranslatorServiceImpl(
     private val refuseUnconditionedBareJoins: Boolean = true,
 ) : TranslateServiceGrpcKt.TranslateServiceCoroutineImplBase() {
     override suspend fun parseToRelNode(request: ParseRequest): ParseResponse {
-        val served = modelProvider.served()
+        val served = modelProvider.forCall()
         val builder = ParseResponse.newBuilder().setContext(request.context).setModelIdentity(served.identity)
         val queryRefs =
             try {
@@ -84,7 +88,7 @@ class TranslatorServiceImpl(
             } catch (e: QueryRefResolutionException) {
                 return builder.addMessages(errorMessage(e.code, e.message ?: "query_ref resolution failed")).build()
             }
-        val handle = sourceHandle(served.handle, request.source, request.sourceLanguage)
+        val handle = sourceHandle(served, request.source, request.sourceLanguage)
         val bodies = StoredBodies(handle)
         val result =
             Translator(bodies).parseToRelNode(
@@ -104,11 +108,13 @@ class TranslatorServiceImpl(
             }
         if (hole) notParsed(bodies)?.let { return builder.addMessages(it).build() }
         return when (result) {
-            is ParseResult.Success ->
+            is ParseResult.Success -> {
+                served.requireSettled(result.plan)
                 builder
                     .setPlan(withModelNames(handle, result.plan))
                     .addAllMessages(joinMessages(result.warnings))
                     .build()
+            }
             is ParseResult.Failure -> {
                 // Phase 08 C2 / DF-V07 — enrich validation_failed messages with
                 // scoped suggestions or cross-schema hints.
@@ -139,7 +145,9 @@ class TranslatorServiceImpl(
     }
 
     override suspend fun unparseFromRelNode(request: UnparseRequest): UnparseResponse {
-        val translator = Translator(withPlanNamespaces(modelProvider.current(), request.plan))
+        val served = modelProvider.forCall(request.modelName)
+        served.requireSettled(request.plan)
+        val translator = Translator(withPlanNamespaces(served.handle, request.plan))
         val result =
             translator.unparseFromRelNode(
                 plan = request.plan,
@@ -176,18 +184,21 @@ class TranslatorServiceImpl(
                     .newBuilder()
                     .setContext(context)
                     .setOutput(result.output)
+                    .setModelName(served.name)
                     .build()
             }
             is UnparseResult.Failure ->
                 UnparseResponse
                     .newBuilder()
                     .setContext(request.context)
+                    .setModelName(served.name)
                     .addMessages(errorMessage(result.code, result.message))
                     .build()
         }
     }
 
     override suspend fun translate(request: TranslateRequest): TranslateResponse {
+        val served = modelProvider.forCall()
         val builder = TranslateResponse.newBuilder().setContext(request.context)
         val queryRefs =
             try {
@@ -195,7 +206,7 @@ class TranslatorServiceImpl(
             } catch (e: QueryRefResolutionException) {
                 return builder.addMessages(errorMessage(e.code, e.message ?: "query_ref resolution failed")).build()
             }
-        val bodies = StoredBodies(sourceHandle(modelProvider.current(), request.source, request.sourceLanguage))
+        val bodies = StoredBodies(sourceHandle(served, request.source, request.sourceLanguage))
         val result =
             Translator(bodies).translate(
                 source = request.source,
@@ -213,8 +224,10 @@ class TranslatorServiceImpl(
             notParsed(bodies)?.let { return builder.addMessages(it).build() }
         }
         return when (result) {
-            is TranslateResult.Success ->
+            is TranslateResult.Success -> {
+                served.requireSettled(result.plan)
                 builder.setOutput(result.output).addAllMessages(joinMessages(result.warnings)).build()
+            }
             is TranslateResult.Failure -> builder.addMessages(errorMessage(result.code, result.message)).build()
         }
     }
@@ -252,17 +265,18 @@ class TranslatorServiceImpl(
         }
 
     private fun sourceHandle(
-        handle: ModelHandle,
+        served: ServedModel,
         source: String,
         language: Language,
-    ): ModelHandle =
-        if (language == Language.REL_NODE) {
-            // Invalid wire bytes remain the pinned translator's structured decode failure.
-            runCatching { withPlanNamespaces(handle, PlanNode.parseFrom(source.toByteArray(Charsets.ISO_8859_1))) }
-                .getOrDefault(handle)
-        } else {
-            handle
-        }
+    ): ModelHandle {
+        if (language != Language.REL_NODE) return served.handle
+        // Invalid wire bytes remain the pinned translator's structured decode failure.
+        val plan =
+            runCatching { PlanNode.parseFrom(source.toByteArray(Charsets.ISO_8859_1)) }.getOrNull()
+                ?: return served.handle
+        served.requireSettled(plan)
+        return withPlanNamespaces(served.handle, plan)
+    }
 
     override suspend fun explain(request: ExplainRequest): ExplainResponse {
         val (sourceLanguage, sourceText, finalKind) =
@@ -286,7 +300,18 @@ class TranslatorServiceImpl(
                         ).build()
             }
 
-        val translator = Translator(sourceHandle(modelProvider.current(), sourceText, sourceLanguage))
+        val served = modelProvider.forCall()
+        val translator = Translator(sourceHandle(served, sourceText, sourceLanguage))
+        if (served.offered != null) {
+            // Explain shows its plan as text only, so the plan is made once more to be looked at.
+            val parsed =
+                translator.parseToRelNode(
+                    sourceText,
+                    sourceLanguage,
+                    refuseUnconditionedBareJoins = refuseUnconditionedBareJoins,
+                )
+            (parsed as? ParseResult.Success)?.let { served.requireSettled(it.plan) }
+        }
 
         // The option the parse that runs takes, so Explain shows that parse's refusal rather than a plan it refuses.
         val r =
@@ -306,7 +331,7 @@ class TranslatorServiceImpl(
 
     @Suppress("argument-list-wrapping", "max-line-length")
     override suspend fun detectSourceSchema(request: DetectSchemaRequest): DetectSchemaResponse {
-        val served = modelProvider.served()
+        val served = modelProvider.forCall()
         val result =
             org.tatrman.translator.detect.SchemaDetector.detect(
                 source = request.source,

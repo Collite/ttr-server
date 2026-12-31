@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.worker.postgres.pipeline
 
+import io.grpc.Status
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -8,6 +9,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
@@ -102,7 +104,10 @@ private fun names(expression: Expression): List<Expression> =
     }
 
 /** Lowers a row as the translate service does: a parameter by its exact name, the last binding of a name counting. */
-private class Lowering : TranslatorClient {
+private class Lowering(
+    /** The name of the model that the answer to the row of this number gives; a failure is thrown from here. */
+    private val model: (Int) -> String = { "" },
+) : TranslatorClient {
     val requests = mutableListOf<UnparseRequest>()
 
     override suspend fun probe() = Unit
@@ -138,6 +143,7 @@ private class Lowering : TranslatorClient {
             }
         return UnparseResponse
             .newBuilder()
+            .setModelName(model(requests.lastIndex))
             .setOutput("${row.op} ${row.target.name} ${row.valuesList.joinToString { it.name }} (${bound.size} values)")
             .setContext(
                 request.context
@@ -152,16 +158,17 @@ private class Lowering : TranslatorClient {
 private class Database {
     val executed = mutableListOf<Pair<String, List<Any?>>>()
     var commits = 0
+    var connections = 0
 
     fun connection(): Connection =
-        fake { method, args ->
+        fake<Connection> { method, args ->
             when (method) {
                 "prepareStatement" -> statement(args[0] as String)
                 "commit" -> commits++.let { null }
                 "getAutoCommit", "isClosed" -> false
                 else -> null
             }
-        }
+        }.also { connections++ }
 
     private fun statement(sql: String): PreparedStatement {
         val bound = mutableListOf<Any?>()
@@ -190,6 +197,8 @@ private class Database {
             answer(method.name, args ?: emptyArray())
         } as T
 }
+
+private fun fails(status: Status): Nothing = throw status.withDescription("no model, come again").asException()
 
 class RowWriteParametersSpec :
     StringSpec({
@@ -320,6 +329,48 @@ class RowWriteParametersSpec :
             lowering.sentNames().single() shouldBe listOf("key", "b", "next", "a")
             database.executed.single().second shouldBe
                 listOf("value of next", "value of key", "value of a", "value of b")
+        }
+
+        "a write of many rows asks for the current model once, and for that same one with every other row" {
+            val (writes, parameters) = inserts(1_000)
+            val lowering = Lowering(model = { "m1" })
+            execute(writes, parameters, lowering).messagesList.shouldBeEmpty()
+            lowering.requests.map { it.modelName } shouldBe listOf("") + List(999) { "m1" }
+        }
+
+        "a translate that does not name its model is asked as before" {
+            val (writes, parameters) = inserts(3)
+            val lowering = Lowering()
+            val database = Database()
+            execute(writes, parameters, lowering, database).messagesList.shouldBeEmpty()
+            lowering.requests.map { it.modelName } shouldBe listOf("", "", "")
+            database.commits shouldBe 1
+        }
+
+        /** The write is refused as a whole: no statement, no commit, and no row is blamed. */
+        suspend fun refusedWhole(model: (Int) -> String) {
+            val (writes, parameters) = inserts(3)
+            val database = Database()
+            val refusal = execute(writes, parameters, Lowering(model), database).messagesList.single()
+            refusal.code shouldBe "translator_unavailable"
+            // The caller reads this beginning as the failure of one row.
+            refusal.humanMessage shouldNotContain "row_writes"
+            database.executed.shouldBeEmpty()
+            database.connections shouldBe 0
+            database.commits shouldBe 0
+        }
+
+        "the model changes between two rows: nothing is written" {
+            refusedWhole { row -> if (row == 0) "m1" else fails(Status.UNAVAILABLE) }
+        }
+
+        "translate has no model for the first row, or takes too long: nothing is written" {
+            refusedWhole { fails(Status.UNAVAILABLE) }
+            refusedWhole { fails(Status.DEADLINE_EXCEEDED) }
+        }
+
+        "one row's answer names no model after another one did: nothing is written" {
+            refusedWhole { row -> if (row < 2) "m1" else "" }
         }
 
         "a parameter that several rows name is sent with each of them" {

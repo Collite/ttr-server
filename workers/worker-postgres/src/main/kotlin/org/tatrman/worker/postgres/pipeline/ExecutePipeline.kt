@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.worker.postgres.pipeline
 
+import io.grpc.Status
+import io.grpc.StatusException
+import io.grpc.StatusRuntimeException
 import com.google.protobuf.kotlin.toByteString
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
@@ -416,7 +419,7 @@ class ExecutePipeline(
                 }
                 emit(
                     errorBatch(
-                        "worker_execution_failed",
+                        if (t.saysUnavailable()) "translator_unavailable" else "worker_execution_failed",
                         t.message ?: "Unhandled worker error.",
                         context,
                         // Failed AT execution: the statement exists, and it is precisely the one
@@ -505,6 +508,8 @@ class ExecutePipeline(
                 try {
                     require(request.plan.rowWrites.rowsCount > 0) { "row_writes must not be empty" }
                     val contexts = RowWriteContexts(request.context)
+                    // The first row takes the current model and the others the same one: a write goes to one place.
+                    var model = ""
                     val unparsed =
                         request.plan.rowWrites.rowsList.mapIndexed { index, row ->
                             seq = index
@@ -519,8 +524,16 @@ class ExecutePipeline(
                                         .setTargetDialect(SqlDialect.POSTGRESQL)
                                         .setOptimize(false)
                                         .setContext(contexts.of(row))
+                                        .setModelName(model)
                                         .build(),
                                 )
+                            if (index == 0) {
+                                model = unparse.modelName
+                            } else if (model.isNotEmpty() && unparse.modelName.isEmpty()) {
+                                throw Status.UNAVAILABLE
+                                    .withDescription("translate names the model of one row and not of the next")
+                                    .asRuntimeException()
+                            }
                             unparse.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
                                 throw RowWriteFailure(it.code, it.humanMessage)
                             }
@@ -615,9 +628,18 @@ class ExecutePipeline(
                             bindings.size,
                         )
                     }
+                    val why = t.message ?: t.javaClass.simpleName
+                    val (code, message) =
+                        when {
+                            // It is about the whole write and about no row of it.
+                            t.saysUnavailable() -> "translator_unavailable" to "No row was written: $why"
+                            else ->
+                                ((t as? RowWriteFailure)?.code ?: "worker_execution_failed") to
+                                    "row_writes ${if (committing) "commit" else "seq $seq"}: $why"
+                        }
                     errorBatch(
-                        (t as? RowWriteFailure)?.code ?: "worker_execution_failed",
-                        "row_writes ${if (committing) "commit" else "seq $seq"}: ${t.message ?: t.javaClass.simpleName}",
+                        code,
+                        message,
                         request.context,
                         receipt(
                             request,
@@ -640,6 +662,20 @@ class ExecutePipeline(
         val code: String,
         message: String,
     ) : RuntimeException(message)
+
+    /**
+     * Whether translate was not reached, or does not say which model is the current one. It is the only one asked over
+     * gRPC here, and always before anything is sent to the database: the same request can come again.
+     */
+    private fun Throwable.saysUnavailable(): Boolean {
+        val status =
+            when (this) {
+                is StatusException -> status
+                is StatusRuntimeException -> status
+                else -> return false
+            }
+        return status.code == Status.Code.UNAVAILABLE || status.code == Status.Code.DEADLINE_EXCEEDED
+    }
 
     private fun clamp(options: org.tatrman.worker.v1.ExecutionOptions): ClampedOptions {
         val batch = options.batchSizeRows.takeIf { it > 0 } ?: limits.defaultBatchSizeRows

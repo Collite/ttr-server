@@ -16,6 +16,15 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`translate` takes a new model with the next call, and no longer after an interval.** More in the
+  [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
+  - **`translate` needs `metadata` for each call,** as `validate` does. Without it, and before the first model is loaded, a call is refused
+    with `UNAVAILABLE`; before, it was answered from the model held so far, or from a built-in one.
+  - **The workers answer `translator_unavailable`** when `translate` is not reached or has no current model. It was
+    `worker_execution_failed`. Nothing has been sent to the database, so the request may come again.
+  - **All rows of one write are written from one model.** For this `UnparseRequest` and `UnparseResponse` have the new field `model_name`.
+  - **Update `worker-postgres` and `worker-mssql` first, or together with `translate`:** for an older worker `translate` asks `metadata` for
+    each row of a write.
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.translate.snapshot
+
+import org.tatrman.meta.v1.ModelSnapshot
+import org.tatrman.meta.v1.ObjectEntry
+import java.security.MessageDigest
+
+/**
+ * The name of a model: two models with one name send every table to the same place. The model's version alone does not
+ * say that, for it names the sources and not how they were read: another setting or another release of the metadata
+ * service makes another model of the same sources.
+ *
+ * It is written as `<version>;<tables>;<settings>` and compared as a whole. The first two parts follow from the
+ * snapshot alone, so whoever has the snapshot can make them. [settings] is what the translate service adds by its own.
+ */
+data class ModelName(
+    val version: String,
+    val tables: String,
+    val settings: String,
+) {
+    override fun toString(): String = "$version;$tables;$settings"
+
+    companion object {
+        /** Every table and view of [snapshot], and the database and the schema that the model binds it to. */
+        fun tablesOf(snapshot: ModelSnapshot): String =
+            sum(
+                snapshot.objectsList.mapNotNull { entry ->
+                    val place =
+                        when (entry.contentCase) {
+                            ObjectEntry.ContentCase.TABLE ->
+                                listOf("table", entry.table.database, entry.table.dbSchema)
+                            // The model binds no view to a schema of the database.
+                            ObjectEntry.ContentCase.VIEW -> listOf("view", "", "")
+                            else -> return@mapNotNull null
+                        }
+                    val name = entry.objectDescriptor.qualifiedName
+                    val pack = entry.objectDescriptor.packageName.ifEmpty { name.`package` }
+                    place + listOf(pack, name.schemaCode.name, name.namespace, name.name)
+                },
+            )
+
+        /** The packages and entities that may be placed, and the tables which that gives. */
+        fun settingsOf(
+            placedPackages: Set<String>,
+            placedEntities: Set<String>,
+            placedTables: Set<String>,
+        ): String =
+            sum(
+                placedPackages.map { listOf("package", it) } +
+                    placedEntities.map { listOf("entity", it) } +
+                    placedTables.map { listOf("table", it) },
+            )
+
+        /**
+         * One sum for one set of [records], in whatever order they come. Each field has its length before it: no name
+         * can look like the end of its field and the beginning of another.
+         */
+        private fun sum(records: List<List<String>>): String {
+            val text =
+                records
+                    .map { fields -> fields.joinToString("") { "${it.length}:$it" } }
+                    .sorted()
+                    .joinToString("\n")
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            return digest.take(SUM_BYTES).joinToString("") { "%02x".format(it) }
+        }
+
+        private const val SUM_BYTES = 8
+    }
+}

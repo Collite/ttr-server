@@ -145,7 +145,12 @@ message UnparseRequest {
   bool optimize = 4;
 
   org.tatrman.plan.v1.PipelineContext context = 5;
-  reserved 6 to 10;
+
+  // The model the SQL is to be written from: the `model_name` of an earlier answer, so that several statements of
+  // one write come from one model. Metadata is asked no more for it. Refused with gRPC UNAVAILABLE when that model
+  // is no longer the current one. Empty: the current model.
+  string model_name = 6;
+  reserved 7 to 10;
 }
 
 message UnparseResponse {
@@ -154,6 +159,13 @@ message UnparseResponse {
   // is in context.parameters.
   string output = 1;
   org.tatrman.plan.v1.PipelineContext context = 2;
+
+  // The model this answer was made from, refusals included: hand it back as it is, in UnparseRequest.model_name. It
+  // is compared as a whole. Its first two parts, `<version>;<tables>`, name the model by itself and can be compared
+  // by a service that has the model's snapshot; the third part is this service's own. Empty: this server does not
+  // name its model.
+  string model_name = 3;
+
   repeated org.tatrman.common.v1.ResponseMessage messages = 99;
   reserved 100 to 104;
 }
