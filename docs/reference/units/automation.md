@@ -1439,9 +1439,10 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     [one large decision at a time](#large-decisions). Several replicas do not wait for each other, and the `call`s of queries are not held
     apart in one replica either. So with several replicas, or with workflows that read much by a `call`, start the large ones at
     different times.
-  - **Many large reads at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
-    Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
-    limit. With the smaller heap before, single calls failed instead.
+  - **More than four large reads at once can end a pod of `query`, `dispatch` or `worker-postgres`,** and with it every call that is under
+    way there. So keep to [four at once](query.md#large-calls-at-the-same-time). By default Java lets the buffers outside the heap grow as
+    large as the heap. With a share of 40 or 50 percent the two together, and what Java holds beside them, can reach the memory limit. With
+    the smaller heap before, single calls failed instead.
   - **What their pods hold.** Up to about 180 MiB after the start. With one caller up to about 900 MiB under the widest steps, and up to
     about 680 MiB still when the work is done; after the work of eight callers up to about 890 MiB. The charts' request is 512 MiB, so
     leave room on the node, or raise the request.

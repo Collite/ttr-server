@@ -273,8 +273,9 @@ outside this repo could notice is in.
   (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
   Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
   share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
-  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
-  only the one call, because the heap and the buffers outside it can together reach the limit.
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query`, `dispatch` or
+  `worker-postgres`, and not only the one call, because the heap and the buffers outside it can together reach the limit. **Keep to four
+  large reads at once;** a later release changes the shares.
   A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
