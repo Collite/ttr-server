@@ -165,6 +165,27 @@ class CheckPiecesSpec :
             }
         }
 
+        "a file of cases for a piece that is not read says so, and one for a piece that is not there says that" {
+            changed.declares("write_once", "schemaVersion", JsonPrimitive(6))
+            changed.withCases("workflow", "write_once", released(), of = "write_release", file = "a.yaml")
+            changed.withCases("workflow", "nobody", released(), of = "write_release", file = "b.yaml")
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer
+                        .getValue("cases")
+                        .jsonArray
+                        .map { it.jsonObject.text("reason").substringAfter("tests/") } shouldBe
+                        listOf(
+                            "a.yaml is for the workflow `write_once`, which this version cannot read",
+                            "b.yaml is for the workflow `nobody`, and the bundle has none",
+                        )
+                    answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
+                        listOf("workflow:write_once")
+                }
+            }
+        }
+
         "a piece that main has so too, and that is not read there either, is no change until something of it moves" {
             for (dir in listOf(main, changed)) {
                 dir.declares("write_once", "schemaVersion", JsonPrimitive(6))

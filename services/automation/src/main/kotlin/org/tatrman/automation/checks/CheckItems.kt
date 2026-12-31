@@ -166,9 +166,11 @@ internal class CheckItems(
         // A golden set is measured, and is no case of the recipe that it travels with.
         if (read !is CaseFile.Runs) return emptyList()
         val named = PieceName(read.piece.kind, read.piece.name)
-        val piece =
-            pieces.named(named).singleOrNull()
-                ?: return unread("${file.path} is for the ${named.kind} `${named.name}`, and the bundle has none")
+        val piece = pieces.named(named).singleOrNull()
+        if (piece == null) {
+            val lack = if ("$named" in bundle.unread) "which this version cannot read" else "and the bundle has none"
+            return unread("${file.path} is for the ${named.kind} `${named.name}`, $lack")
+        }
         return read.cases.map { CheckItem(piece, file.path, file.sha256, it.name, problem(piece, it)) }
     }
 
