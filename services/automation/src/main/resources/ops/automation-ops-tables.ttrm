@@ -380,7 +380,7 @@ def query review_open {
     ],
     sourceText: """sql
 SELECT id, run_id, recipe, workflow, step_path, candidate, route, because, rate, drawn_at, kept_until
-FROM ops_review_items
+FROM db.automation.ops_review_items
 WHERE verdict IS NULL AND drawn_at >= {since} AND drawn_at < {until}
 ORDER BY drawn_at DESC
 """
@@ -395,7 +395,7 @@ def query review_done {
     ],
     sourceText: """sql
 SELECT id, run_id, recipe, workflow, step_path, candidate, route, because, verdict, reviewer, reviewed_at
-FROM ops_review_items
+FROM db.automation.ops_review_items
 WHERE verdict IS NOT NULL AND reviewed_at >= {since} AND reviewed_at < {until}
 ORDER BY reviewed_at DESC
 """

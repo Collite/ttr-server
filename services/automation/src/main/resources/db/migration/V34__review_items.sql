@@ -28,7 +28,7 @@ CREATE TABLE automation.review_items (
     reviewer_subject text,
     at               timestamptz,
     CONSTRAINT review_items_once UNIQUE (run_id, step_path, candidate_hash),
-    CONSTRAINT review_items_verdict_check
+    CONSTRAINT review_items_verdict_whole
         CHECK (num_nulls(verdict, reviewer, reviewer_issuer, reviewer_subject, at) IN (0, 5)
                AND (verdict IS NOT NULL OR note IS NULL))
 );

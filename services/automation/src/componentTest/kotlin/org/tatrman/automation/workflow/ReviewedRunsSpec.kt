@@ -98,6 +98,11 @@ class ReviewedRunsSpec :
             more: String = "",
         ): UUID = rig.runs.request(chat, """{$of, "requestId": "${UUID.randomUUID()}", "key": $key$more}""").id
 
+        fun BundleReplica.end(run: UUID): JsonObject? = rig.runs.read(chat, RunRef.ByRun("$run")).result
+
+        fun BundleReplica.ended(run: UUID): JsonObject =
+            await("run $run is sealed", Duration.ofSeconds(60)) { end(run) }
+
         /** `step route rate` per item of [run]. */
         fun BundleReplica.items(run: UUID): List<String> =
             rig.rows(
@@ -119,7 +124,7 @@ class ReviewedRunsSpec :
                 Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(r.refresh())
                 r.rig.engine.start()
                 val run = r.ask(""""workflow": "decide_blocks"""", """{"order": 10}""")
-                val result = r.rig.sealed(run)
+                val result = r.ended(run)
                 withClue("$result") { result.text("status") shouldBe "done" }
                 r.review(run) shouldBe """{"release": "1"}"""
                 // The values are in the model's table, so nothing but the ledger's own rows can be drawn from.
@@ -144,7 +149,7 @@ class ReviewedRunsSpec :
                 val rita = Reviews.Reviewer("rita", TestRealm.ISSUER, "sub-rita")
                 val id = UUID.fromString(item.text("itemId"))
                 reviews.judge(id, Reviews.Verdict.CONFIRMED, null, rita).text("verdict") shouldBe "confirmed"
-                withClue("nothing of the run changes") { r.rig.result(run) shouldBe result }
+                withClue("nothing of the run changes") { r.end(run) shouldBe result }
             }
         }
 
@@ -160,14 +165,15 @@ class ReviewedRunsSpec :
             block: (BundleReplica) -> Unit,
         ) = replica(RoundsDoor(parts()) { listOf(listOf(1L, "stock"), listOf(2L, "stock")) }).use {
             it.refresh()
-            if (start) it.rig.engine.start()
+            // Without a start a run is admitted, and no step of it is entered.
+            if (start) it.rig.engine.start() else it.rig.workflows.all().forEach(it.rig.engine::deploy)
             block(it)
         }
 
         "each decision of the run is drawn, in every round and in the workflows that it runs, a refused one never" {
             served { r ->
                 val run = r.ask(""""workflow": "judge_each"""", """{"order": 3}""")
-                r.rig.sealed(run).text("status") shouldBe "partial"
+                r.ended(run).text("status") shouldBe "partial"
                 r.review(run) shouldBe """{"short": "1", "active": "1"}"""
                 r.items(run) shouldContainExactly
                     listOf(
@@ -181,7 +187,7 @@ class ReviewedRunsSpec :
         "a recipe that is asked for by itself is reviewed by its own deployment" {
             served { r ->
                 val run = r.ask(""""recipe": "still_blocked"""", """{"block_id": 1}""")
-                r.rig.sealed(run).text("status") shouldBe "done"
+                r.ended(run).text("status") shouldBe "done"
                 r.items(run) shouldContainExactly listOf("decide active 1.0000")
                 withClue("days, as the service keeps the run's protocol") {
                     r.rig.rows(
@@ -197,7 +203,7 @@ class ReviewedRunsSpec :
                 val asked = r.ask(""""recipe": "still_blocked"""", """{"block_id": 1}""", """, "dryRun": true""")
                 val declared = r.ask(""""workflow": "decide_state"""", """{"block": 1}""")
                 for (run in listOf(asked, declared)) {
-                    val result = r.rig.sealed(run)
+                    val result = r.ended(run)
                     result.text("dryRun") shouldBe "true"
                     result.text("status") shouldBe "done"
                     r.items(run).shouldBeEmpty()
@@ -208,11 +214,11 @@ class ReviewedRunsSpec :
         "a route that nothing decides gives no item and no error, and without a review the run has no rates" {
             served { r ->
                 val run = r.ask(""""workflow": "decide_twice"""", """{"block": 1}""")
-                r.rig.sealed(run).text("status") shouldBe "done"
+                r.ended(run).text("status") shouldBe "done"
                 r.review(run) shouldBe """{"released": "1"}"""
                 r.items(run).shouldBeEmpty()
                 val bare = r.ask(""""workflow": "decide_lines"""", """{"order": 3}""")
-                r.rig.sealed(bare).text("status") shouldBe "partial"
+                r.ended(bare).text("status") shouldBe "partial"
                 r.review(bare) shouldBe null
                 r.items(bare).shouldBeEmpty()
             }
@@ -228,7 +234,7 @@ class ReviewedRunsSpec :
                 r.refresh()
                 val after = r.ask(""""recipe": "still_blocked"""", key)
                 r.rig.engine.start()
-                for (run in listOf(before, after)) r.rig.sealed(run).text("status") shouldBe "done"
+                for (run in listOf(before, after)) r.ended(run).text("status") shouldBe "done"
                 r.review(before) shouldBe """{"active": "1"}"""
                 r.items(before) shouldContainExactly listOf("decide active 1.0000")
                 r.review(after) shouldBe """{"active": "0"}"""

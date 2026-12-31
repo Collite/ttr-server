@@ -32,7 +32,8 @@ internal object ReviewDraw {
 
     /**
      * A candidate with several verdicts is one item, by the highest rate among its routes and the first of two equal
-     * ones. A refused one has no route. The rate is a decimal: 0.0079 * 10000 in floating point is more than 79.
+     * ones. A refused one has no route. A trial on a preview is always a dry run (`runs_trial`), so it needs no condition
+     * of its own. The rate is a decimal: 0.0079 * 10000 in floating point is more than 79.
      */
     private val statement =
         "INSERT INTO automation.review_items (run_id, step_path, candidate_hash, candidate, route, because, rate, " +
@@ -43,7 +44,7 @@ internal object ReviewDraw {
             "v.candidate, v.route, v.because, s.value::numeric AS rate, r.sealed_at " +
             "FROM automation.runs r CROSS JOIN LATERAL jsonb_each_text(r.review) s " +
             "JOIN automation.verdict_rows v ON v.run_id = r.id AND v.route = s.key " +
-            "WHERE r.id = ? AND r.kind = '$RUN_KIND_WORKFLOW' AND r.slot IS NULL AND r.dry_run IS NOT TRUE " +
+            "WHERE r.id = ? AND r.kind = '$RUN_KIND_WORKFLOW' AND r.dry_run IS NOT TRUE " +
             "ORDER BY v.step_path, v.candidate_hash, s.value::numeric DESC, v.ordinal) d " +
             "CROSS JOIN LATERAL (SELECT sha256(convert_to(" +
             "concat_ws(chr(10), d.run_id, d.step_path, d.candidate_hash), 'UTF8')) AS digest) h " +

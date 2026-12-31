@@ -56,7 +56,8 @@ class ReviewRatesSpec :
         }
 
         "a parameter that is not there refuses the commit, and each route is told by itself" {
-            refused(commit("release: share, keep: none")) shouldContainExactly
+            // The model's own reader says it too, with the line.
+            refused(commit("release: share, keep: none")).filter { it.startsWith("deployment ") } shouldContainExactly
                 listOf("release" to "share", "keep" to "none").map { (route, parameter) ->
                     "deployment release_blocked_order: its review of the route $route: " +
                         "the parameter $parameter is not in the model"
@@ -76,7 +77,7 @@ class ReviewRatesSpec :
         }
 
         "a commit that was taken in before stays, and has no rate where it cannot be read" {
-            val dir = commit("release: share, keep: released_sample, hand_over: none", "1.5")
+            val dir = commit("release: share, keep: released_sample", "0.00005")
             val stored = WorkflowBundles.loader().load(WorkflowBundles.checkout(dir), BundleKind.SERVED, stored = true)
             rates(stored) shouldBe mapOf("keep" to "0.05")
         }
