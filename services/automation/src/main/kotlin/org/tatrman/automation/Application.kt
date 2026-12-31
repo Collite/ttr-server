@@ -353,12 +353,7 @@ fun Application.module(
     val callbacks =
         Callbacks(
             db.getDataSource(),
-            {
-                bundles.served
-                    ?.worlds
-                    ?.values
-                    ?.flatMap { it.clients }
-            },
+            bundles::clients,
             automation.connections,
             automation.callbacks,
         )

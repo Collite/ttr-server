@@ -555,7 +555,8 @@ and the run's deadline and whether it is dry. Neither has a token. [Who reads th
 
 A client whose `delivery` is `callback` can name an address in its request: `"callback": {"address": "…", "correlation": "…"}`. When the
 run has ended, however it ended, its result is sent there. A cancelled, a failed and a dry run are sent too; a client reads `status` and
-`dryRun`. A trial and a direct call take no callback.
+`dryRun`, and `effects` as well: a run that is `done` can have ended at a write that waits for approval (`needs_approval`). A trial and
+a direct call take no callback.
 
 **The result comes at least once.** It is stored for sending in the transaction that ends the run, so neither a stop nor a crash of a
 replica loses it. After a crash it can come twice, **with the same `X-Ttr-Delivery`: drop what you have had already.** The result stays
@@ -567,17 +568,23 @@ readable at `/automation/requests/{runId}` in any case.
 | `camunda7_message` | `POST <address>/message`, the message `callback_message` of the REST API of Camunda 7: the `address` is that API's root, as `https://…/engine-rest`. `correlation` is the `processInstanceId`, or the `businessKey` with `correlate_by: business_key`. It sets the process variables `ttr_run_id`, `ttr_status` and `ttr_result`, the whole result as type `Json`, for which the receiving engine needs its Spin plugin |
 
 - **When it is tried again.** After every other answer, a `400` too, because a process may not have reached its waiting step yet; after a
-  redirect, which is never followed; and when no answer has begun within 10 s. The first pause is 5 s, and each further one twice as
-  long, up to 15 minutes. `callbacks.windowHours` after the run's end it is given up, but not before it was tried once, however long no
-  replica ran; an attempt during which the replica itself ended counts for that only from the fifth on. A replica makes at most four calls
-  at once, and two to one client.
-- **When it is given up at once.** The client is read from the served bundle at each attempt. It is not sent any more when the model no
-  longer has the client, no longer gives it callbacks or no longer allows the address, and when the client's credential may not be sent.
+  redirect, which is never followed; and when no answer has begun within 10 s. The first pause is 5 s, and each further one twice as long,
+  up to 15 minutes. `callbacks.windowHours` after the run's end it is given up, but not before it was tried once, however long no replica
+  ran; an attempt during which the replica itself ended does not count for that, one that sent nothing for want of its credential does. A
+  replica makes at most four calls at once, and two to one client.
+- **When it is given up at once.** The client is read from the served bundle at each attempt, and a replica on which the one that is served
+  now does not load sends nothing. It is not sent any more when the model no longer has the client, no longer gives it callbacks or no
+  longer allows the address, and when the client's credential may not be sent.
+- **When its replica does not survive it.** A replica whose memory runs out while it sends a result ends itself and is started again. The
+  result is tried again after the usual pause, and from then on alone: while it is out its replica sends nothing else. So is every result
+  that was out when a replica ended. After the fifth time in a row that its replica ended while it was sent alone it is given up, also
+  before the window is over. The client still finds it at `/automation/requests/{runId}`.
 - **The credential.** `callback_credential` names a `TTR_CONN_<NAME>` of the service: `<user>:<password>` is sent as basic, a value that
-  begins with `Bearer ` as it stands, any other without a colon as a bearer token. **Only a name in `callbacks.credentials` is ever sent**,
-  because the model names both the address and the credential. A client with another one is not called back, not without the credential
-  either, and the warnings of the refresh name it. While an allowed one is not set, the result waits and is tried again. The value is in no
-  log and in no protocol.
+  begins with `Bearer ` as it stands, any other without a colon as a bearer token. **Only a credential that is named in
+  `callbacks.credentials` is ever sent**, because the model names both the address and the credential; one that is named there may go to
+  every address the model allows. A client with another one is not called back, not without the credential either, and the warnings of the
+  refresh name it. A client without a `callback_credential` is sent its results without an `Authorization`. While an allowed one is not set,
+  the result waits and is tried again. The value is in no log and in no protocol.
 - **The address** has no query, for it is stored and shown to operators. The certificate of an `https` address is always checked: one of
   a private authority must be in the trust store of the service's Java. **To an `http` address, which the model may allow, the result and the
   credential travel readable:** use one only inside a network you trust. Where a network policy limits what leaves the pod, let these
@@ -588,7 +595,8 @@ readable at `/automation/requests/{runId}` in any case.
   `automation_callbacks_undelivered` count the rows of the whole ledger, and every replica reports the same numbers.
 - **[The pause](#the-pause) does not hold a callback.** A replica that is stopping takes no new one and lets its calls end.
 - **Runs of an older version** are not sent: neither those that ended before the update nor one that an old replica ends during it. Fetch
-  their results.
+  their results. One that began before it and ends after it is sent, but not to an address with a query, nor to a Camunda 7 process
+  without a `correlation`: it is `undelivered` at once.
 
 ### The pause
 

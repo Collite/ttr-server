@@ -23,7 +23,8 @@ outside this repo could notice is in.
   request without a `correlation` from a client with `camunda7_message`: `400 bad-request`. **Before the update** set the value of each
   client's `callback_credential` in `credentials` and name it in the new setting `callbacks.credentials`: a client whose credential is
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
-  Runs that end on an older version are not sent. More in the [reference](docs/reference/units/automation.md#the-callback).
+  Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
+  the [reference](docs/reference/units/automation.md#the-callback).
 - **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
   connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
   exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**

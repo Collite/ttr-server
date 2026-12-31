@@ -8,9 +8,22 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.time.Duration
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,15 +56,6 @@ import org.tatrman.automation.workflow.read
 import org.tatrman.automation.workflow.text
 import org.tatrman.ttr.metadata.model.QualifiedName
 import org.tatrman.ttr.metadata.model.WorldClient
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.time.Duration
-import java.util.Base64
-import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** The results that a client is sent, from the sealing to the receiver, on the real ledger and against a real receiver. */
 class CallbacksSpec :
@@ -262,18 +266,136 @@ class CallbacksSpec :
             }
         }
 
-        "a result that ended its replica at five attempts is given up with the window, though none is recorded" {
-            for ((attempts, state) in listOf(4 to "delivered 5", 5 to "undelivered 5")) {
+        "a result that ended its replica five times when it was sent alone is given up, though none is recorded" {
+            val gone =
+                "none of the 5 times that it was sent alone was recorded: its replica ended, or the ledger was away"
+            for ((losses, state, why) in listOf(Triple(5, "delivered 10", ""), Triple(6, "undelivered 9", gone))) {
                 delivering(webhook()) { rig, receiver ->
                     val before = clients
                     clients = null
                     val run = rig.asked("r", receiver.address)
                     rig.sealed(run)
-                    rig.execute("UPDATE automation.outbox SET attempts = ?", attempts)
-                    rig.sealedBefore(Duration.ofHours(30))
+                    rig.execute("UPDATE automation.outbox SET attempts = 9, losses = ?", losses)
                     clients = before
                     await("it is $state") { rig.outbox().takeIf { it == listOf("$run $state") } }
-                    receiver.got shouldHaveSize 5 - attempts
+                    receiver.got shouldHaveSize 6 - losses
+                    rig.lastError() shouldBe why
+                }
+            }
+        }
+
+        "a result whose sending uses up the memory is given up the fifth time in a row that it was sent alone" {
+            delivering(webhook().map { it.copy(callbackCredential = "TTR_CONN_DESK") }) { rig, receiver ->
+                connections["DESK"] = NO_MEMORY
+                val run = rig.asked("r", receiver.address)
+                rig.sealed(run)
+                for (n in 1..5) {
+                    val entry = rig.attempted(run, n)
+                    entry.text("error") shouldBe "the memory ran out while it was sent"
+                    entry.text("state") shouldBe "pending"
+                    rig.losses(run) shouldBe n
+                    told shouldHaveSize n
+                    rig.dueIn() shouldBe (5.0 * (1 shl (n - 1)) - 2).plusOrMinus(2.0)
+                    if (n == 5) connections.remove("DESK")
+                    rig.dueNow()
+                }
+                // An attempt that is recorded otherwise sets the count back.
+                rig.attempted(run, 6).text("error") shouldBe "the credential TTR_CONN_DESK is not set here"
+                rig.losses(run) shouldBe 0
+                connections["DESK"] = NO_MEMORY
+                rig.dueNow()
+                for (n in 7..11) {
+                    rig.attempted(run, n).text("state") shouldBe "pending"
+                    rig.dueNow()
+                }
+                rig.state(run, "undelivered") shouldBe "the memory ran out while it was sent"
+                rig.outbox() shouldContainExactly listOf("$run undelivered 12")
+                told shouldHaveSize 11
+                receiver.got.shouldBeEmpty()
+            }
+        }
+
+        "the results that a dead replica had out are sent one after the other, and the large one costs none beside it" {
+            delivering(webhook()) { rig, receiver ->
+                val calls = AtomicInteger()
+                val most = AtomicInteger()
+                receiver.before = {
+                    most.accumulateAndGet(calls.incrementAndGet(), ::maxOf)
+                    Thread.sleep(100)
+                    calls.decrementAndGet()
+                }
+                val both =
+                    clients.orEmpty().map { it.copy(callbackAddresses = listOf(receiver.address)) }.flatMap {
+                        listOf(it, it.copy(keycloakClient = "large", callbackCredential = "TTR_CONN_DESK"))
+                    }
+                connections["DESK"] = NO_MEMORY
+                clients = null
+                val runs = (1..4).map { rig.asked("r$it", receiver.address) }.onEach { rig.sealed(it) }
+                rig.execute("UPDATE automation.outbox SET attempts = 1, losses = 1")
+                rig.execute("UPDATE automation.outbox SET client = 'large' WHERE run_id = ?", runs[1])
+                clients = both
+                await("the large one is given up") {
+                    rig.dueNow()
+                    rig.outbox().takeIf { rows -> rows.none { "pending" in it } }
+                } shouldContainExactlyInAnyOrder
+                    runs.map { if (it == runs[1]) "$it undelivered 6" else "$it delivered 2" }
+                told shouldHaveSize 5
+                receiver.got shouldHaveSize 3
+                most.get() shouldBe 1
+            }
+        }
+
+        "a record that comes late changes nothing when it is a failure, and counts when it is a delivery" {
+            for (late in listOf(500, 204)) {
+                val gate = CountDownLatch(1)
+                delivering(webhook(), callTime = Duration.ofSeconds(20)) { rig, receiver ->
+                    Receiver().use { other ->
+                        val open = clients
+                        receiver.before = { gate.await() }
+                        receiver.answers(late)
+                        val run = rig.asked("r", receiver.address)
+                        rig.sealed(run)
+                        await("the first call is out") { receiver.got.firstOrNull() }
+                        // The second replica has the other receiver for the same address.
+                        other.answers(if (late == 204) 500 else 204)
+                        rig.execute("UPDATE automation.outbox SET address = ?", other.address)
+                        val second =
+                            Callbacks(
+                                rig.db,
+                                { open?.map { it.copy(callbackAddresses = listOf(other.address)) } },
+                                emptyMap(),
+                            )
+                        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+                        try {
+                            second.start(scope) { delay(20) }
+                            rig.dueNow()
+                            rig.attempted(run, 2).text("state") shouldBe if (late == 204) "pending" else "delivered"
+                            gate.countDown()
+                            rig.attempted(run, 1).text("state") shouldBe "delivered"
+                            rig.outbox() shouldContainExactly listOf("$run delivered 2")
+                            rig.lastError() shouldBe ""
+                        } finally {
+                            second.stop()
+                            scope.cancel()
+                        }
+                    }
+                }
+            }
+        }
+
+        "a result that was taken often without a record is held for its usual pause, and any for half a minute" {
+            for ((attempts, seconds) in listOf(0 to 30.0, 2 to 30.0, 6 to 320.0, 30 to 900.0)) {
+                delivering(webhook(), callTime = Duration.ofSeconds(4)) { rig, receiver ->
+                    receiver.answers(Receiver.SILENCE)
+                    val before = clients
+                    clients = null
+                    val run = rig.asked("r", receiver.address)
+                    rig.sealed(run)
+                    rig.execute("UPDATE automation.outbox SET attempts = ?", attempts)
+                    clients = before
+                    await("the call is out") { receiver.got.firstOrNull() }
+                    rig.outbox() shouldContainExactly listOf("$run pending ${attempts + 1}")
+                    rig.dueIn() shouldBe (seconds - 2).plusOrMinus(2.0)
                 }
             }
         }
@@ -328,6 +450,15 @@ class CallbacksSpec :
                 val run = rig.asked("r", receiver.address, correlation = null)
                 rig.sealed(run)
                 rig.state(run, "undelivered") shouldBe "the request had no correlation, which camunda7_message needs"
+                receiver.got.shouldBeEmpty()
+            }
+        }
+
+        "a run of an older version whose address has a query is not sent, and the reason says so" {
+            delivering(webhook()) { rig, receiver ->
+                val run = rig.asked("r", "${receiver.address}?a=b")
+                rig.sealed(run)
+                rig.state(run, "undelivered") shouldBe "the address has a query"
                 receiver.got.shouldBeEmpty()
             }
         }
@@ -445,6 +576,9 @@ class CallbacksSpec :
         val connections: MutableMap<String, String>,
     ) {
         lateinit var running: Callbacks
+
+        /** The errors by which the process would end. */
+        val told = CopyOnWriteArrayList<Throwable>()
         private val events = ListAppender<ILoggingEvent>()
 
         fun logged(): () -> List<String> {
@@ -463,6 +597,14 @@ class CallbacksSpec :
 
     private companion object {
         const val SECRET = "s3cret-of-the-desk"
+
+        /** As the value of a credential: who reads it has no memory left. */
+        const val NO_MEMORY = "no memory"
+
+        class Connections : ConcurrentHashMap<String, String>() {
+            override fun get(key: String): String? =
+                super.get(key).also { if (it == NO_MEMORY) throw OutOfMemoryError("Java heap space") }
+        }
 
         fun webhook(address: String? = null) =
             listOf(
@@ -498,10 +640,18 @@ class CallbacksSpec :
                             it
                         }
                     }
-                val setting = Setting(open, ConcurrentHashMap())
+                val setting = Setting(open, Connections())
                 val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
                 val config = CallbacksConfig(credentials = setOf("TTR_CONN_DESK"))
-                setting.running = Callbacks(rig.db, { setting.clients }, setting.connections, config, callTime)
+                setting.running =
+                    Callbacks(
+                        rig.db,
+                        { setting.clients },
+                        setting.connections,
+                        config,
+                        callTime,
+                        setting.told::add,
+                    )
                 setting.running.start(scope) { delay(20) }
                 try {
                     runBlocking { setting.block(rig, receiver) }
@@ -585,6 +735,15 @@ class CallbacksSpec :
             attempted(run, 1).text("state") shouldBe "pending"
             return lastError()
         }
+
+        fun WorkflowRig.losses(run: UUID): Int =
+            rows("SELECT losses FROM automation.outbox WHERE run_id = ?", run) { it.getInt(1) }.single()
+
+        /** The seconds until the next attempt may begin. */
+        fun WorkflowRig.dueIn(): Double =
+            rows("SELECT extract(epoch FROM next_at - clock_timestamp()) FROM automation.outbox") {
+                it.getDouble(1)
+            }.single()
 
         /** The clock goes on to when the next attempt is due. */
         fun WorkflowRig.dueNow() =

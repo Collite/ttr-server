@@ -11,6 +11,9 @@ CREATE TABLE automation.outbox (
     correlation text,
     state       text        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'delivered', 'undelivered')),
     attempts    integer     NOT NULL DEFAULT 0,
+    -- Attempts in a row that their replica did not survive: with no record, or out of memory. It goes up when an attempt
+    -- begins, and back to 0 when it is recorded otherwise. A row that has any is sent alone.
+    losses      integer     NOT NULL DEFAULT 0,
     -- When it may be tried again. While a call is out this lies past the call's end.
     next_at     timestamptz NOT NULL,
     last_error  text

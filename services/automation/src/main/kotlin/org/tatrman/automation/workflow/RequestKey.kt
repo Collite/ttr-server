@@ -206,6 +206,7 @@ internal object CallbackAddress {
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase()?.takeIf { it in PORTS } ?: return null
         val host = uri.host?.lowercase() ?: return null
+        if (uri.port != -1 && uri.port !in 1..65_535) return null
         if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
         val path = uri.rawPath.orEmpty()
         if (AMBIGUOUS.containsMatchIn(path) || path.split('/').any { it == "." || it == ".." }) return null

@@ -248,6 +248,7 @@ class RequestKeySpec :
                 "https://a.example/engine-rest#x",
                 "https://a.example/engine-rest/message?x=1",
                 "https://a.example/engine-rest?",
+                "https://a.example:0/engine-rest",
                 "//a.example/engine-rest",
                 "/engine-rest",
                 "file:///engine-rest",
@@ -255,6 +256,9 @@ class RequestKeySpec :
             )) {
                 withClue(bad) { CallbackAddress.isUnder(bad, allowed) shouldBe false }
             }
+            // Nor is a port that no call can go to, also where it is allowed.
+            CallbackAddress.isUnder("https://a.example:65536/any", "https://a.example:65536") shouldBe false
+            CallbackAddress.isUnder("https://a.example:65535/any", "https://a.example:65535") shouldBe true
             // One that is allowed with a query allows nothing.
             CallbackAddress.isUnder(allowed, "$allowed?x=1") shouldBe false
             CallbackAddress.isUnder("https://a.example/any", "https://a.example") shouldBe true

@@ -134,6 +134,7 @@ class LedgerSchemaSpec :
                         "correlation",
                         "state",
                         "attempts",
+                        "losses",
                         "next_at",
                         "last_error",
                     ),

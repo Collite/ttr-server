@@ -49,6 +49,8 @@ internal class CallbackMessage(
         ): CallbackMessage {
             if (client == null) throw NotSendable("the model has no client ${delivery.client} any more")
             if (client.delivery != "callback") throw NotSendable("the client fetches its results now; it is sent none")
+            // A run that an older version admitted.
+            if (CallbackAddress.hasQuery(delivery.address)) throw NotSendable("the address has a query")
             if (client.callbackAddresses.none { CallbackAddress.isUnder(delivery.address, it) }) {
                 throw NotSendable("the address is under none the client may use now")
             }
