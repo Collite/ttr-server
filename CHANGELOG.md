@@ -54,8 +54,9 @@ outside this repo could notice is in.
   failed or are partial, approvals that are needed, results that were not delivered, runs past their deadline, runs by origin and by key,
   counts, and refused requests. The entities `step`, `effect`, `decision`, `callback` and `admission_refusal` are new, and each entity but
   `deployment` is bound to a view of the ledger. **Before you load it,** take the offered policies again, for they have a rule for each
-  entity, remove a binding of your own for `run`, and rename an entity of your own that has one of these names. More in the
-  [reference](docs/reference/units/automation.md#the-operators-lists).
+  entity, remove a binding of your own for `run`, and rename an entity of your own that has one of these names. **If it is loaded
+  already,** from an earlier version, update in the order that the [reference](docs/reference/units/automation.md#the-operators-lists)
+  gives.
 - **`automation`: the ledger keeps the key of a decision and of a refused request.** With `verdicts.sink: door`, the default, it had no row
   for a verdict; now `automation.verdict_rows` has one, without the values. A refused request keeps its key in
   `automation.admission_refusals`, as far as it could be read. The reference has a list of
@@ -77,7 +78,9 @@ outside this repo could notice is in.
   which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
   `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
   (`AUTOMATION_OPS_REVIEW_ROLES`, in the chart `automation.ops.reviewRoles`), which is empty by default. The package `automation.ops` has the
-  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again. When a deployment has a `review`:
+  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again, and rename an entity of your own
+  that is called `review_item`. If the package is loaded already, update in the order that the
+  [reference](docs/reference/units/automation.md#the-operators-lists) gives. When a deployment has a `review`:
   - **Before the update look at its parameter.** A commit is refused when the parameter is missing, is no decimal from 0 to 1 with four
     digits at most, or is there twice with different values. Until now nothing looked at it.
   - **After the update approve the deployment again, once.** The share is now a part of its fingerprint, and a request for the deployment
