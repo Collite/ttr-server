@@ -21,19 +21,27 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.LlmCallText
 import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.ManifestLlmCall
+import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.bundle.RecipePiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.ttrp.cases.CaseFile
+import org.tatrman.ttrp.cases.LlmCase
 import java.time.Duration
 import java.util.UUID
 import kotlin.io.path.readText
@@ -42,7 +50,7 @@ import kotlin.io.path.writeText
 /** The score of an LLM call on its golden set, with a stand-in for the gateway: every score here is counted by hand. */
 class GoldenScoreSpec :
     StringSpec({
-        val bundle = loaded { it }
+        val bundle = loaded()
 
         /** The one form in which the pieces of the bundle ask [name]. */
         fun call(
@@ -51,7 +59,7 @@ class GoldenScoreSpec :
         ): AskedLlmCall = AskedLlmCall.of(of, name).single()
 
         fun StandInGateway.score(
-            set: List<GoldenText>,
+            set: List<LlmCase>,
             of: AskedLlmCall = call(),
             atOnce: Int = 4,
             most: Int = 500,
@@ -152,21 +160,56 @@ class GoldenScoreSpec :
                         .Session("a step", CHECK, holds = {}) { Duration.ofSeconds(20) }
                         .type(listOf(order.about(values)))
                 }
-                // As it stands in the file: a text.
-                val text = GoldenText("a", mapOf("remark" to "keep it \u2028", "block" to "7"), listOf(CANCEL))
-                gateway.score(listOf(text), order).measured().right shouldBe 1
-                val (step, case) = gateway.asked
-                case.body shouldBe step.body
+                val case = golden("a", "keep it \u2028", listOf(CANCEL), """{"block": 7}""")
+                gateway.score(listOf(case), order).measured().right shouldBe 1
+                val (step, check) = gateway.asked
+                check.body shouldBe step.body
             }
         }
 
-        "a parameter that is no value of its type is no question, and names the case" {
+        "the text of a case is the call's first one as the model declares them, and the others stand beside it" {
+            val two =
+                loaded("llm_schemas") {
+                    it
+                        .replace("{ remark: text, block: int }", "{ block: int, remark: text, note: text }")
+                        .replace("order block {block}: {remark}", "order block {block}: {remark} ({note})")
+                }
             StandInGateway().use { gateway ->
-                val text = GoldenText("odd", mapOf("remark" to MARKED, "block" to "seven"), listOf(CANCEL))
-                val none = gateway.score(listOf(text), call(ORDER_CHANGE)).missing()
-                none.reason shouldContain "the case odd"
-                none.reason shouldContain "block"
-                gateway.asked.shouldBeEmpty()
+                gateway.answering = { """{"change": {"template": "cancel", "params": {}}}""" }
+                val beside = """{"note": "by phone", "block": 7}"""
+                // One text is enough to be asked about, as in a run.
+                val set = listOf("not any more", " ").map { golden("on '$it'", it, listOf(CANCEL), beside) }
+                gateway.score(set, call(ORDER_CHANGE, two), atOnce = 1).measured().right shouldBe 2
+                gateway.asked.map { it.prompt.lineSequence().first() } shouldBe
+                    listOf(
+                        "A customer wrote on the order block 7: not any more (by phone)",
+                        "A customer wrote on the order block 7:   (by phone)",
+                    )
+            }
+        }
+
+        "parameters that are not those of the call, each with a value of its type, are no question" {
+            for ((parameters, why) in listOf(
+                """{"block": "$MARKED"}""" to "block",
+                // In quotes it is a text.
+                """{"block": "7"}""" to "block",
+                """{"block": 7.5}""" to "block",
+                """{"block": [7]}""" to "block",
+                null to "block",
+                """{"block": 7, "house": "$MARKED"}""" to "house",
+                // It would be the text for a second time.
+                """{"block": 7, "remark": "$MARKED"}""" to "remark",
+            )) {
+                StandInGateway().use { gateway ->
+                    val case = golden("odd", MARKED, listOf(CANCEL), parameters)
+                    val none = gateway.score(listOf(case), call(ORDER_CHANGE)).missing()
+                    withClue("$parameters") {
+                        none.reason shouldContain "the case odd"
+                        none.reason shouldContain why
+                        none.reason shouldNotContain MARKED
+                        gateway.asked.shouldBeEmpty()
+                    }
+                }
             }
         }
 
@@ -182,7 +225,7 @@ class GoldenScoreSpec :
             )) {
                 StandInGateway().use { gateway ->
                     gateway.says(rows(answered))
-                    val set = listOf(GoldenText("a", mapOf("remark" to "x"), listOf(row(hold), row(thanks))))
+                    val set = listOf(golden("a", "x", listOf(row(hold), row(thanks))))
                     withClue("$answered") {
                         gateway.score(set, call(SPLIT)).measured().right shouldBe if (right) 1 else 0
                     }
@@ -201,7 +244,7 @@ class GoldenScoreSpec :
                 StandInGateway().use { gateway ->
                     gateway.says(rows(listOf(row("remark_type" to "hold", "part" to part).toString())))
                     val expected = row("part" to "come in the morning", "remark_type" to "hold")
-                    val set = listOf(GoldenText("a", mapOf("remark" to "x"), listOf(expected)))
+                    val set = listOf(golden("a", "x", listOf(expected)))
                     withClue(part) { gateway.score(set, call(SPLIT)).measured().right shouldBe if (right) 1 else 0 }
                 }
             }
@@ -215,8 +258,8 @@ class GoldenScoreSpec :
                 val other = row("part" to "$MARKED given", "remark_type" to "no_request")
                 val set =
                     listOf(
-                        GoldenText("text", mapOf("remark" to "x"), listOf(expected)),
-                        GoldenText("type", mapOf("remark" to "y"), listOf(other)),
+                        golden("text", "x", listOf(expected)),
+                        golden("type", "y", listOf(other)),
                     )
                 val wrong = gateway.score(set, call(SPLIT), atOnce = 1).measured().wrong
                 wrong.map { it.json() } shouldBe
@@ -237,13 +280,13 @@ class GoldenScoreSpec :
             val price = template("change_price", "\"price\": 5.0")
             val noon = "\"day\": \"2027-01-05\", \"before_noon\": true"
             for ((expected, answered, right) in listOf(
-                Triple("""{"template": "change_price", "params": {"price": "5"}}""", price, true),
-                Triple("""{"template": "change_price", "params": {"price": "5.00"}}""", price, true),
-                Triple("""{"template": "change_price", "params": {"price": "5.01"}}""", price, false),
+                Triple("""{"template": "change_price", "params": {"price": 5}}""", price, true),
+                Triple("""{"template": "change_price", "params": {"price": 5.00}}""", price, true),
+                Triple("""{"template": "change_price", "params": {"price": 5.01}}""", price, false),
                 // As the column of a step has it: the object as a text.
                 Triple("\"{\\\"template\\\":\\\"change_price\\\",\\\"params\\\":{\\\"price\\\":5}}\"", price, true),
                 Triple(
-                    """{"params": {"before_noon": "true", "day": "2027-01-05"}, "template": "change_day"}""",
+                    """{"params": {"before_noon": true, "day": "2027-01-05"}, "template": "change_day"}""",
                     template("change_day", noon),
                     true,
                 ),
@@ -253,7 +296,7 @@ class GoldenScoreSpec :
                     false,
                 ),
                 Triple(
-                    """{"template": "change_day", "params": {"day": null, "before_noon": "true"}}""",
+                    """{"template": "change_day", "params": {"day": null, "before_noon": true}}""",
                     template("change_day", "\"day\": null, \"before_noon\": true"),
                     true,
                 ),
@@ -264,14 +307,7 @@ class GoldenScoreSpec :
             )) {
                 StandInGateway().use { gateway ->
                     gateway.says("""{"change": $answered}""")
-                    val set =
-                        listOf(
-                            GoldenText(
-                                "a",
-                                mapOf("remark" to "x", "block" to "1"),
-                                listOf(row("{\"change\": $expected}")),
-                            ),
-                        )
+                    val set = listOf(golden("a", "x", listOf(row("{\"change\": $expected}")), BLOCK))
                     withClue("$expected / $answered") {
                         gateway.score(set, call(ORDER_CHANGE)).measured().right shouldBe if (right) 1 else 0
                     }
@@ -282,8 +318,8 @@ class GoldenScoreSpec :
         "of a wrong template it says the name and the parameters of both" {
             StandInGateway().use { gateway ->
                 gateway.says("""{"change": {"template": "change_quantity", "params": {"quantity": 6}}}""")
-                val expected = row("""{"change": {"template": "change_quantity", "params": {"quantity": "5"}}}""")
-                val set = listOf(GoldenText("a", mapOf("remark" to "x", "block" to "1"), listOf(expected)))
+                val expected = row("""{"change": {"template": "change_quantity", "params": {"quantity": 5}}}""")
+                val set = listOf(golden("a", "x", listOf(expected), BLOCK))
                 val wrong = gateway.score(set, call(ORDER_CHANGE)).measured().wrong
 
                 fun change(quantity: Int) =
@@ -309,6 +345,10 @@ class GoldenScoreSpec :
                 Triple(REMARK_TYPE, listOf(row("remark_type" to MARKED)), "remark_type"),
                 Triple(REMARK_TYPE, listOf(row("kind" to "hold")), "kind"),
                 Triple(SPLIT, listOf(row("remark_type" to "hold")), "part"),
+                // What no list has is unknown, and a free text is always a text.
+                Triple(REMARK_TYPE, listOf(row("""{"remark_type": null}""")), "remark_type"),
+                Triple(SPLIT, listOf(row("""{"part": null, "remark_type": "hold"}""")), "part"),
+                Triple(SPLIT, listOf(row("""{"part": ["$MARKED"], "remark_type": "hold"}""")), "part"),
                 // A template is written as the compiler takes it: both names, every parameter, one way to say unknown.
                 change("\"$MARKED\""),
                 change("\"cancel\""),
@@ -316,13 +356,17 @@ class GoldenScoreSpec :
                 change("""{"template": "$MARKED", "params": {}}"""),
                 change("""{"template": "unknown", "params": {}}"""),
                 params("change_day", "\"day\": null", "before_noon"),
-                params("change_quantity", "\"quantity\": \"1\", \"price\": \"1\"", "price"),
+                params("change_quantity", "\"quantity\": 1, \"price\": 1", "price"),
                 // The compiler looks at no value by its type.
                 params("change_quantity", "\"quantity\": \"$MARKED\"", "quantity"),
+                params("change_quantity", "\"quantity\": \"1\"", "quantity"),
+                params("change_quantity", "\"quantity\": 1.5", "quantity"),
+                params("change_day", "\"day\": \"2027-02-30\", \"before_noon\": true", "day"),
+                params("change_day", "\"day\": null, \"before_noon\": \"true\"", "before_noon"),
             )) {
                 StandInGateway().use { gateway ->
-                    val given = mapOf("remark" to "x", "block" to "1").filterKeys { it in call(name).parameters }
-                    val none = gateway.score(listOf(GoldenText("odd", given, expected)), call(name)).missing()
+                    val case = golden("odd", "x", expected, BLOCK.takeIf { name == ORDER_CHANGE })
+                    val none = gateway.score(listOf(case), call(name)).missing()
                     withClue("$name $expected") {
                         none.reason shouldContain "the case odd"
                         none.reason shouldContain why
@@ -439,7 +483,7 @@ class GoldenScoreSpec :
         "a call without a time of its own has the check's" {
             StandInGateway().use { gateway ->
                 gateway.stays(Duration.ofSeconds(20))
-                val set = listOf(GoldenText("a", mapOf("remark" to "x"), listOf(row("remark_type" to "hold"))))
+                val set = listOf(golden("a", "x", listOf(row("part" to "x", "remark_type" to "hold"))))
                 gateway.score(set, call(SPLIT), question = QUICK).missing().code shouldBe "llm-unavailable"
             }
         }
@@ -531,6 +575,13 @@ class GoldenScoreSpec :
             AskedLlmCall.of(bundle, "no_such_call").shouldBeEmpty()
         }
 
+        "two calls of one name, each in a package of its own, are two, each with the pieces that use it" {
+            val one = AskedLlmCall.of(bundle, REMARK_TYPE).single()
+            val two = AskedLlmCall.of(bundle.withOtherCall(), REMARK_TYPE)
+            two.map { it.fingerprint to it.pieces } shouldContainExactly
+                listOf(one.fingerprint to listOf(ASKS), OTHER to listOf(RECIPE))
+        }
+
         "a call that a recipe alone asks is measured as one of a step is" {
             StandInGateway().use { gateway ->
                 gateway.says(
@@ -539,7 +590,7 @@ class GoldenScoreSpec :
                 val wish = call(WISH)
                 wish.pieces shouldContainExactly listOf("wish_block")
                 val expected = row("""{"wish": {"template": "cancel", "params": {}}, "remark_type": "change_order"}""")
-                val set = listOf(GoldenText("a", mapOf("remark" to "not any more"), listOf(expected)))
+                val set = listOf(golden("a", "not any more", listOf(expected)))
                 gateway.score(set, wish).measured().right shouldBe 1
                 gateway.asked.single().prompt shouldBe
                     "What does the customer want of us? Say unknown where it is none of these. not any more"
@@ -593,7 +644,7 @@ class GoldenScoreSpec :
         "no text of the set, no prompt and no answer is in a score, in a reason or in a log" {
             StandInGateway().use { gateway ->
                 val expected = row("part" to "$MARKED 1", "remark_type" to "hold")
-                val set = List(4) { GoldenText("case $it", mapOf("remark" to "$MARKED 2"), listOf(expected)) }
+                val set = List(4) { golden("case $it", "$MARKED 2", listOf(expected)) }
                 gateway.says(rows(listOf(row("part" to "$MARKED 3", "remark_type" to "hold").toString())))
                 gateway.says("""{"$MARKED": "$MARKED"}""")
                 gateway.says("""{"rows": [{"part": "a", "remark_type": "$MARKED"}]}""")
@@ -609,7 +660,6 @@ class GoldenScoreSpec :
                         "${none.entry(asked, SET, 4)} $none" shouldNotContain MARKED
                     }
                 lines.forEach { it.formattedMessage shouldNotContain MARKED }
-                "$set" shouldNotContain MARKED
                 gateway.asked.first().body shouldContain MARKED
             }
         }
@@ -633,7 +683,9 @@ private const val WISH = "block_wish"
 private const val MARKED = "PLEASE-WAIT-4711"
 private val CHECK = UUID.fromString("3b0f9f0e-51f7-4f5a-8a51-0b0e0a4d6f10")
 private val SET = "sha256:" + "5".repeat(64)
+private val OTHER = "sha256:" + "6".repeat(64)
 private val QUICK: Duration = Duration.ofMillis(400)
+private const val BLOCK = """{"block": 1}"""
 private val CANCEL = row("""{"change": {"template": "cancel", "params": {}}}""")
 
 private fun AskedLlmCall.with(
@@ -641,11 +693,16 @@ private fun AskedLlmCall.with(
     timeout: Duration? = text.timeout,
 ): AskedLlmCall = with(LlmCallText(model, text.prompt, text.sends, timeout))
 
-/** The sample bundles, with their operations as [change] makes them. */
-private fun loaded(change: (String) -> String): Bundle {
+/** The sample bundles, with the text of [model] as [change] makes it. */
+private fun loaded(
+    model: String = "operations",
+    change: ((String) -> String)? = null,
+): Bundle {
     val dir = WorkflowBundles.compiledNow()
     try {
-        dir.resolve("automation/operations.ttrm").let { it.writeText(change(it.readText())) }
+        val file = dir.resolve("automation/$model.ttrm")
+        val text = file.readText()
+        change?.let { file.writeText(it(text).also { new -> check(new != text) { "nothing is changed in $file" } }) }
         return WorkflowBundles.load(dir, compared = false)
     } finally {
         dir.toFile().deleteRecursively()
@@ -653,24 +710,54 @@ private fun loaded(change: (String) -> String): Bundle {
 }
 
 /** With the recipe's schema of the same call in another order. */
-private fun Bundle.withOtherForm(): Bundle {
+private fun Bundle.withOtherForm() =
+    withRecipe(pieces.getValue(RECIPE).manifest) { call ->
+        call.copy(schema = JsonObject(call.schema.entries.reversed().associate { it.key to it.value }))
+    }
+
+/** With another call of the same name in the recipe. */
+private fun Bundle.withOtherCall(): Bundle {
+    val manifest = pieces.getValue(RECIPE).manifest
+    val uses = manifest.uses.map { if (it.kind == "llm_call") it.copy(fingerprint = OTHER) else it }
+    return withRecipe(manifest.copy(uses = uses)) { it.copy(llmCall = it.llmCall.copy(fingerprint = OTHER)) }
+}
+
+private fun Bundle.withRecipe(
+    manifest: PieceManifest,
+    change: (ManifestLlmCall) -> ManifestLlmCall,
+): Bundle {
     val piece = pieces.getValue(RECIPE)
     val recipe = checkNotNull(piece.recipe)
-    val calls =
-        recipe.recipe.llmCalls.map { call ->
-            call.copy(schema = JsonObject(call.schema.entries.reversed().associate { it.key to it.value }))
-        }
+    val calls = recipe.recipe.llmCalls.map(change)
     val body = recipe.body.copy(recipe = recipe.recipe.copy(llmCalls = calls))
     val files = RecipePiece.files(body).associate { (file, _) -> file to recipe.statement(file) }
-    val other = LoadedPiece(piece.manifest, piece.bpmn, RecipePiece(body, files, recipe.llmTexts))
+    val other = LoadedPiece(manifest, piece.bpmn, RecipePiece(body, files, recipe.llmTexts))
     return copy(pieces = pieces + (RECIPE to other))
+}
+
+/** A case as the compiler's reader gives it, to whom JSON is YAML. [parameters] are those beside the text. */
+private fun golden(
+    name: String,
+    text: String,
+    rows: List<JsonObject>,
+    parameters: String? = null,
+): LlmCase {
+    val case =
+        buildJsonObject {
+            put("name", name)
+            put("text", text)
+            parameters?.let { put("parameters", json(it)) }
+            putJsonObject("result") { put("rows", JsonArray(rows)) }
+        }
+    val file = """{"piece": {"kind": "llm_call", "name": "any"}, "cases": [$case]}"""
+    return (CaseFile.parse(file) as CaseFile.GoldenSet).cases.single()
 }
 
 private fun remark(
     name: String,
     text: String,
     type: String,
-) = GoldenText(name, mapOf("remark" to text), listOf(row("remark_type" to type)))
+) = golden(name, text, listOf(row("remark_type" to type)))
 
 private fun type(item: String) = """{"remark_type": "$item"}"""
 
@@ -678,7 +765,6 @@ private fun rows(records: List<String>) = """{"rows": ${records.joinToString(","
 
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
-/** As the file has it: whoever reads it knows the types, the file does not. */
 private fun row(text: String) = json(text)
 
 private fun row(vararg fields: Pair<String, String>) =
