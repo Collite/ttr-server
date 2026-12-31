@@ -8,7 +8,7 @@ import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
-import org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL
+import org.tatrman.automation.ledger.REQUESTED_RUN_KINDS_SQL
 import org.tatrman.automation.workflow.RunRequest
 import org.tatrman.automation.workflow.isTrialOf
 import org.tatrman.automation.workflow.requestUnknown
@@ -66,7 +66,7 @@ class PieceReaders(
             val pinned =
                 db.readCommitted { c ->
                     c.query(
-                        "SELECT bundle_id FROM automation.runs WHERE id = ? AND kind IN $ENGINE_RUN_KINDS_SQL",
+                        "SELECT bundle_id FROM automation.runs WHERE id = ? AND kind IN $REQUESTED_RUN_KINDS_SQL",
                         run,
                     ) { listOfNotNull(it.getString(1)) }
                 }
