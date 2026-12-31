@@ -23,6 +23,7 @@ import org.tatrman.automation.workflow.NotBuilt
 import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRig
+import org.tatrman.automation.workflow.asCaller
 import org.tatrman.automation.workflow.await
 import org.tatrman.automation.workflow.text
 import shared.libs.db.common.DatabaseConnection
@@ -119,14 +120,17 @@ class KilledCheckSpec :
         "a live run beside twenty cases does not wait for them" {
             withCases(20)
             rig().use { rig ->
-                val check = rig.checks.ask(WorkflowRig.CALLER, "main", each)
-                await("a case is under way") { rig.runs().firstOrNull() }
-                val door = PartsDoor(listOf("block_id", "order_number", "state") to listOf(listOf(7L, 10L, "active")))
-                val live = rig.recorded("live", "decide_twice", """{"block": 7}""", door)
-                (live.getValue("result") as JsonObject).text("status") shouldBe "done"
-                // It has ended, and most of the cases have not begun.
-                rig.read(check).text("state") shouldBe "running"
-                rig.isWhole(check, 20)
+                asCaller {
+                    val check = rig.checks.ask(WorkflowRig.CALLER, "main", each)
+                    await("a case is under way") { rig.runs().firstOrNull() }
+                    val door =
+                        PartsDoor(listOf("block_id", "order_number", "state") to listOf(listOf(7L, 10L, "active")))
+                    val live = rig.live("live", "decide_twice", """{"block": 7}""", door)
+                    (live.getValue("result") as JsonObject).text("status") shouldBe "done"
+                    // It has ended, and most of the cases have not begun.
+                    rig.read(check).text("state") shouldBe "running"
+                    rig.isWhole(check, 20)
+                }
                 rig.atOnce() shouldBe 2
                 rig.outside.met.shouldBeEmpty()
             }

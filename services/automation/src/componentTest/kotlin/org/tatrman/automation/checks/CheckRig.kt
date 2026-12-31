@@ -190,17 +190,29 @@ class CheckRig(
         outcomes: Map<String, String> = emptyMap(),
         expected: String = "{}",
     ): JsonObject {
+        lateinit var made: JsonObject
+        asCaller { made = live(name, workflow, key, by, says, outcomes, expected) }
+        return made
+    }
+
+    /** As [recorded], where the caller has seen to it already that a run is one of a deployment. */
+    fun live(
+        name: String,
+        workflow: String,
+        key: String,
+        by: Door,
+        says: String? = null,
+        outcomes: Map<String, String> = emptyMap(),
+        expected: String = "{}",
+    ): JsonObject {
         outside.open = by
         gateway.answering = says?.let { { _ -> it } }
-        lateinit var run: UUID
-        asCaller {
-            val asked = """{"workflow": "$workflow", "requestId": "$name", "key": $key, "dryRun": true}"""
-            run =
-                replica.rig.runs
-                    .request(WorkflowRig.CALLER, asked)
-                    .id
-            replica.rig.sealed(run)
-        }
+        val asked = """{"workflow": "$workflow", "requestId": "$name", "key": $key, "dryRun": true}"""
+        val run =
+            replica.rig.runs
+                .request(WorkflowRig.CALLER, asked)
+                .id
+        replica.rig.sealed(run)
         outside.open = null
         gateway.answering = null
         gateway.asked.clear()
