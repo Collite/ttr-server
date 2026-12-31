@@ -420,18 +420,18 @@ class UsedPiecesSpec :
 
         "the finding says what to do, and names the two versions that may differ" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.3", "org.tatrman:ttrp:0.23.0")
+            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.4", "org.tatrman:ttrp:0.23.0")
             dir.change(operations, "erp.release_order_block", "erp.another")
             shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
                 .diagnostics
                 .last() shouldEndWith
-                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.3) " +
+                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.4) " +
                 "and approve it again"
         }
 
         "a finding for a used piece of the commit names its compiler too" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.3", "org.tatrman:ttrp:0.23.2")
+            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.4", "org.tatrman:ttrp:0.23.2")
             dir.manifest("format_release") { m ->
                 val own = m.getValue("fingerprints").jsonObject
                 m + ("fingerprints" to JsonObject(own + ("text" to other.second)))
@@ -440,7 +440,7 @@ class UsedPiecesSpec :
                 listOf(
                     notTheOne("release_blocked_order", "workflow format_release") +
                         "; compile the workflow format_release (compiled by org.tatrman:ttrp:0.23.2) and the " +
-                        "workflow again (compiled by org.tatrman:ttrp:0.23.3, read here with 0.23.3) " +
+                        "workflow again (compiled by org.tatrman:ttrp:0.23.4, read here with 0.23.4) " +
                         "and approve them again",
                 )
         }

@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -411,7 +411,75 @@
       "ruleSets": [
         {
           "name": "overdue_invoice",
-          "fingerprint": "sha256:d21c91ef5cf5191bb9dcac55336a121b760b7a99ec5df1f608c77eb4f1a7884a"
+          "fingerprint": "sha256:d21c91ef5cf5191bb9dcac55336a121b760b7a99ec5df1f608c77eb4f1a7884a",
+          "table": {
+            "inputs": [
+              {
+                "name": "overdue",
+                "type": "invoice",
+                "set": true
+              },
+              {
+                "name": "tolerance",
+                "type": "decimal(12,2)",
+                "set": false
+              }
+            ],
+            "bindings": [
+              {
+                "name": "n",
+                "value": "count(overdue)"
+              },
+              {
+                "name": "owed",
+                "value": "sum(overdue.open_amount)"
+              }
+            ],
+            "columns": [
+              "n",
+              "owed"
+            ],
+            "mode": "first",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "0",
+                  "-"
+                ],
+                "route": "release",
+                "because": "no overdue invoice"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "> 0",
+                  "null"
+                ],
+                "route": "keep",
+                "because": "{n} overdue invoices, one of them without an amount"
+              },
+              {
+                "row": 3,
+                "cells": [
+                  "> 0",
+                  "< tolerance"
+                ],
+                "route": "release",
+                "because": "owed {owed} is under the tolerance"
+              }
+            ],
+            "otherwise": {
+              "route": "keep",
+              "because": "{n} overdue invoices, {owed} owed",
+              "values": [
+                {
+                  "name": "amount_owed",
+                  "value": "owed"
+                }
+              ]
+            }
+          }
         }
       ],
       "engine": "duckdb",

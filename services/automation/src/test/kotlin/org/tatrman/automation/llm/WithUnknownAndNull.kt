@@ -27,6 +27,23 @@ internal fun JsonElement.withUnknownAndNull(): JsonElement =
         else -> this
     }
 
+/** The same schema or manifest from a compiler before 0.23.4, which writes neither for a template. */
+internal fun JsonElement.withoutUnknownAndNull(): JsonElement =
+    when (this) {
+        is JsonObject ->
+            JsonObject(
+                mapValues { (name, value) ->
+                    if (name == "oneOf") {
+                        JsonArray((value.jsonArray - UNKNOWN).map(::notNull))
+                    } else {
+                        value.withoutUnknownAndNull()
+                    }
+                },
+            )
+        is JsonArray -> JsonArray(map { it.withoutUnknownAndNull() })
+        else -> this
+    }
+
 private val UNKNOWN =
     Json.parseToJsonElement(
         """{"type": "object", "additionalProperties": false, "required": ["template", "params"], "properties": {
@@ -35,21 +52,21 @@ private val UNKNOWN =
     )
 
 private fun orNull(template: JsonElement): JsonElement =
+    parameters(template) { one ->
+        one + ("type" to JsonArray(listOf(one.getValue("type"), JsonPrimitive("null")))) +
+            listOfNotNull((one["enum"] as? JsonArray)?.let { "enum" to JsonArray(it + JsonNull) })
+    }
+
+private fun notNull(template: JsonElement): JsonElement =
+    parameters(template) { one -> one + ("type" to one.getValue("type").jsonArray.first()) }
+
+private fun parameters(
+    template: JsonElement,
+    change: (JsonObject) -> Map<String, JsonElement>,
+): JsonElement =
     template.jsonObject.with("properties") { properties ->
         properties.with("params") { params ->
-            params.with("properties") { all ->
-                JsonObject(
-                    all.mapValues { (_, one) ->
-                        JsonObject(
-                            one.jsonObject +
-                                ("type" to JsonArray(listOf(one.jsonObject.getValue("type"), JsonPrimitive("null")))) +
-                                listOfNotNull(
-                                    (one.jsonObject["enum"] as? JsonArray)?.let { "enum" to JsonArray(it + JsonNull) },
-                                ),
-                        )
-                    },
-                )
-            }
+            params.with("properties") { all -> JsonObject(all.mapValues { JsonObject(change(it.value.jsonObject)) }) }
         }
     }
 
