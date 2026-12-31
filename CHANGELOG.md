@@ -188,6 +188,9 @@ outside this repo could notice is in.
     package stands in `automation/` or in a file with a world. Give that part another name.
   - **A parameter of a `def template_list` that is not `int`, `decimal`, `date`, `timestamp` or `bool`.** `metadata` does not take such
     a model either, and `automation` refuses the commit.
+
+  Repair both while the older version of `automation` still runs: at its start the new one reads the served commit again, and with one of the
+  two errors it serves nothing.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
