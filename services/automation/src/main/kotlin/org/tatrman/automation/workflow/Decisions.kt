@@ -130,7 +130,7 @@ class Decisions(
      */
     private val maxRecordValues: Long = 500_000,
     /** Who asks an LLM; null where no gateway is set up. */
-    private val typist: Typist? = null,
+    private val typist: Typists? = null,
     /** Of the database that a decision is made in. */
     private val settings: List<String> = DuckDb.CLOSED,
 ) {
@@ -233,7 +233,7 @@ class Decisions(
         }
 
         /** What an LLM was asked; null when nothing was. */
-        private var typing: Typist.Session? = null
+        private var typing: TypingSession? = null
 
         /** The parameters, and what the run gives a statement; none until they are read. */
         private var bindings: Map<String, BoundValue> = emptyMap()
@@ -487,8 +487,9 @@ class Decisions(
             val run = checkNotNull(ask.scope) { "a decision that asks an LLM has to say for which run" }.run
             val session =
                 typist
-                    .Session(
+                    .session(
                         ask.name,
+                        ask.path,
                         run,
                         held::add,
                     ) { Duration.ofNanos(end - now()) }

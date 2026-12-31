@@ -40,8 +40,8 @@ internal object CaseComparison {
         )
 
     /**
-     * Empty when nothing differs. [returned] are the steps of the writes for which the case says that the operation gave
-     * a code. Why a write was refused is compared for these alone, for the words are the model's there; anywhere else
+     * Empty when nothing differs. [returned] are the steps of the writes for which the case says that the operation
+     * gave a code. Why a write was refused is compared for these alone: the words are the model's there. Anywhere else
      * they are the service's own, and may be others in its next release.
      */
     fun differences(
@@ -139,8 +139,8 @@ internal object CaseComparison {
     }
 
     /**
-     * For each of [ones] the place of its own among [others], or -1: as many pairs as [fit] lets there be. An entry that
-     * fits several gives way to one that fits only its place.
+     * For each of [ones] the place of its own among [others], or -1: as many pairs as [fit] lets there be. An entry
+     * that fits several gives way to one that fits only its place.
      */
     private fun <A, B> pairs(
         ones: List<A>,
