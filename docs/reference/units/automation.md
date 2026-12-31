@@ -171,8 +171,8 @@ in one of two ways: it binds the entities in its model, or it sets `ops.onlyByNa
 
 - **What must be true before you set it:** no connection of the estate opens in `automation`, `engine` or `pgmq`, by its
   `default-schema` or by the `search_path` of its login, and no other schema of the model is bound to one of them.
-- **With `translate` 0.11.50,** and with a later one until its changelog says otherwise, an estate has either the entities `run` and
-  `deployment` over `query` or this word, not both.
+- **The entities `run` and `deployment` over `query` beside this word:** an estate can have both where the model has them on tables
+  (`def table`) and binds the schemas of these ([`db-schema`](translate.md)); then no connection has to open in them.
 - **It works on the route alone.** An estate that writes its rules itself, in `policies.fragment` of the chart or in `validate`'s
   own values, writes the word itself.
 - **Either way opens the view `approvals` too,** to every caller without a rule against it.
