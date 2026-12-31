@@ -105,6 +105,10 @@ door:
 grpc:
   maxMessageSizeBytes: 33554432
 
+# The largest body of a request, in bytes; a larger one is answered `413`. From 65536 up to `grpc.maxMessageSizeBytes`, or the
+# service does not start.
+maxRequestBytes: 1048576
+
 # The memory of large decisions. One whose parts hold at most `smallBytes` together in the heap is made beside any
 # other; of the larger ones one at a time in each replica. `maxHeldShare`: what the parts of one may hold in the heap, in percent
 # of the largest heap; more fails the step. A higher share needs a larger heap, or the memory runs out before it is reached.
@@ -198,9 +202,12 @@ llm:
 # `auth.audience`: without one the service does not start.
 # `checkRoles`: the realm roles that may start a check of golden cases with /automation/checks and read every one, as a
 # model repository's CI does; empty = nobody. It needs `auth.audience` too.
+# `reviewRoles`: the realm roles that may read the decisions drawn for a review and judge them with /automation/reviews;
+# empty = nobody, and they are drawn all the same. It needs `auth.audience` too.
 ops:
   pauseRoles: []
   checkRoles: []
+  reviewRoles: []
 
 # The checks of golden cases, for `ops.checkRoles`. `parallel`: how many cases run at once, in all replicas together.
 # `caseTimeout`: the longest one may take.

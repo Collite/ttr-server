@@ -22,6 +22,7 @@ import org.tatrman.automation.workflow.Changes
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.text
 import java.nio.file.Path
+import kotlin.io.path.writeText
 
 /** Which pieces a check is of: what a preview changed, what uses that, and what somebody names. */
 class CheckPiecesSpec :
@@ -55,6 +56,9 @@ class CheckPiecesSpec :
             block(it)
         }
 
+        fun JsonObject.names(field: String): List<String> =
+            getValue(field).jsonArray.map { it.jsonPrimitive.content }
+
         /** What a check of the preview finds by itself. */
         fun found(compared: Boolean = true): List<String> {
             lateinit var pieces: List<String>
@@ -64,6 +68,19 @@ class CheckPiecesSpec :
 
         "a changed recipe is checked, and every workflow that decides by it" {
             changed.changed("recipe", "still_blocked")
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "recipe:still_blocked",
+                    "workflow:decide_state",
+                    "workflow:decide_twice",
+                    "workflow:judge_each",
+                    "workflow:one_of_a_set",
+                    "workflow:try_block",
+                )
+        }
+
+        "a changed sentence of a recipe is a change, for it and for who decides by it: a case compares the sentence" {
+            changed.relabelled("still_blocked")
             found() shouldContainExactlyInAnyOrder
                 listOf(
                     "recipe:still_blocked",
@@ -141,6 +158,81 @@ class CheckPiecesSpec :
                     "workflow:one_of_a_set",
                     "workflow:try_block",
                 )
+        }
+
+        "a changed piece that the service does not read is named as one without a case: the check is not empty" {
+            changed.declares("write_once", "schemaVersion", JsonPrimitive(6))
+            changed.declares("try_block", "kind", JsonPrimitive("job"))
+            // Before the version that says a kind there were recipes alone.
+            changed
+                .resolve(WorkflowBundles.manifest("one_of_a_set"))
+                .writeText("""{"schemaVersion": 3, "recipe": {"name": "one_of_a_set"}}""")
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.getValue("cases").jsonArray.shouldBeEmpty()
+                    val three = listOf("job:try_block", "recipe:one_of_a_set", "workflow:write_once")
+                    answer.names("withoutCases") shouldBe three
+                    answer.names("notRead") shouldBe three
+                }
+                withClue("pieces that are named are looked at alone") {
+                    val named = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                    named.names("withoutCases") shouldBe listOf("workflow:write_release")
+                    named.names("notRead").shouldBeEmpty()
+                }
+            }
+        }
+
+        "a file of cases for a piece that is not read says so, and one for a piece that is not there says that" {
+            changed.declares("write_once", "schemaVersion", JsonPrimitive(6))
+            changed.withCases("workflow", "write_once", released(), of = "write_release", file = "a.yaml")
+            changed.withCases("workflow", "nobody", released(), of = "write_release", file = "b.yaml")
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer
+                        .getValue("cases")
+                        .jsonArray
+                        .map { it.jsonObject.text("reason").substringAfter("tests/") } shouldBe
+                        listOf(
+                            "a.yaml is for the workflow `write_once`, which this version cannot read",
+                            "b.yaml is for the workflow `nobody`, and the bundle has none",
+                        )
+                    answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
+                        listOf("workflow:write_once")
+                }
+            }
+        }
+
+        "beside a piece that is not read, one that only has no case is not taken for such" {
+            changed.declares("write_once", "schemaVersion", JsonPrimitive(6))
+            changed.changed("workflow", "write_release")
+            changed.withCases("workflow", "write_release", released())
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.passed() shouldBe mapOf("released" to JsonPrimitive(true))
+                    answer.names("withoutCases") shouldBe
+                        listOf(
+                            "workflow:release_lines",
+                            "workflow:release_lines_inside",
+                            "workflow:write_inside",
+                            "workflow:write_once",
+                        )
+                    answer.names("notRead") shouldBe listOf("workflow:write_once")
+                }
+            }
+        }
+
+        "a piece that main has so too, and that is not read there either, is no change until something of it moves" {
+            for (dir in listOf(main, changed)) {
+                dir.declares("write_once", "schemaVersion", JsonPrimitive(6))
+                dir.declares("try_block", "kind", JsonPrimitive("job"))
+            }
+            found().shouldBeEmpty()
+            WorkflowRig.reset()
+            changed.declares("write_once", "toolchain", JsonPrimitive("a later one"))
+            found() shouldBe listOf("workflow:write_once")
         }
 
         "without a change there is nothing to check, on a preview and on main, and the check is done" {

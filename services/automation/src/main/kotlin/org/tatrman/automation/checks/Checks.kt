@@ -149,10 +149,12 @@ class Checks(
         named: List<PieceName>?,
         asked: JsonArray?,
     ): UUID? {
+        val main = main()
         val pieces = CheckedPieces(at.bundle)
         val files = CheckItems(pieces, config, performers, unmeasured(named))
         // Read before the slot is taken: it can take a while, and a file that cannot be read is an item too.
-        val (chosen, items) = db.readCommitted { c -> chosen(c, pieces, files, named) to files.all(c) }
+        val (chosen, items) = db.readCommitted { c -> chosen(c, pieces, files, named, main) to files.all(c) }
+        val unread = if (named == null) unread(at.bundle, main) else emptyList()
         give(at.bundle)
         val id = UUID.randomUUID()
         val inserted =
@@ -161,7 +163,8 @@ class Checks(
                 val first =
                     c.exec(
                         "INSERT INTO automation.checks (id, slot, slot_issuer, slot_subject, bundle_id, asked, " +
-                            "caller_principal, caller_roles) VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb) " +
+                            "unread, caller_principal, caller_roles) " +
+                            "VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?::jsonb) " +
                             "ON CONFLICT (slot) WHERE state = 'running' DO NOTHING",
                         id,
                         slot,
@@ -169,6 +172,7 @@ class Checks(
                         at.owner?.subject,
                         at.bundle.id,
                         asked?.toString(),
+                        JsonArray(unread.map(::JsonPrimitive)).toString(),
                         caller.principal,
                         JsonArray(caller.roles.sorted().map(::JsonPrimitive)).toString(),
                     ) == 1
@@ -197,10 +201,12 @@ class Checks(
         pieces: CheckedPieces,
         files: CheckItems,
         named: List<PieceName>?,
+        main: Bundle,
     ): Set<CheckedPiece> {
         if (named == null) {
-            val main = CheckedPieces(main())
-            return pieces.changedAgainst(main).toSet() + files.changedAgainst(CheckItems(main, config, performers), c)
+            val before = CheckedPieces(main)
+            return pieces.changedAgainst(before).toSet() +
+                files.changedAgainst(CheckItems(before, config, performers), c)
         }
         return named
             .flatMap { name ->
@@ -209,6 +215,15 @@ class Checks(
                 }
             }.toSet()
     }
+
+    /**
+     * What [bundle] has and [main] does not have so, and this service does not read. A check cannot look into it, and an empty
+     * one would say that nothing has changed.
+     */
+    private fun unread(
+        bundle: Bundle,
+        main: Bundle,
+    ): List<String> = bundle.unread.filter { (piece, sum) -> main.unread[piece] != sum }.keys.sorted()
 
     /** The engine has the workflows of what is served, and gets those of a preview here, as for a trial. */
     private fun give(bundle: Bundle) {
@@ -311,19 +326,19 @@ class Checks(
                     ),
                 ),
             )
-            put(
-                "withoutCases",
-                JsonArray(
-                    c
-                        .query(
-                            "SELECT kind, name FROM automation.check_pieces WHERE check_id = ? AND NOT has_cases",
-                            id,
-                        ) { PieceName(it.getString(1), it.getString(2)) }
-                        .distinct()
-                        .sorted()
-                        .map { JsonPrimitive("$it") },
-                ),
-            )
+            val without =
+                c.query(
+                    "SELECT kind, name FROM automation.check_pieces WHERE check_id = ? AND NOT has_cases",
+                    id,
+                ) { PieceName(it.getString(1), it.getString(2)) }
+            val notRead =
+                c.query(
+                    "SELECT u.value FROM automation.checks k, jsonb_array_elements_text(k.unread) u WHERE k.id = ?",
+                    id,
+                ) { it.getString(1).run { PieceName(substringBefore(':'), substringAfter(':')) } }
+            // In both: who knows the first alone must not take the check for a passed one.
+            put("withoutCases", names(without + notRead))
+            put("notRead", names(notRead))
             put(
                 "scores",
                 JsonArray(
@@ -336,6 +351,9 @@ class Checks(
                 ),
             )
         }
+
+    private fun names(pieces: List<PieceName>) =
+        JsonArray(pieces.distinct().sorted().map { JsonPrimitive("$it") })
 
     private fun case(row: ResultSet): JsonObject =
         buildJsonObject {

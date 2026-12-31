@@ -158,7 +158,8 @@ class CheckRoutesSpec :
                     get(pipeline, id, null).let {
                         it.status shouldBe 200
                         it.json shouldBe answer
-                        it.json.keys shouldBe setOf("state", "bundleId", "cases", "withoutCases", "scores")
+                        it.json.keys shouldBe
+                            setOf("state", "bundleId", "cases", "withoutCases", "notRead", "scores")
                         it.json.passed() shouldBe mapOf("as it was" to JsonPrimitive(true))
                     }
                 }

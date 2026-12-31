@@ -185,7 +185,8 @@ internal class CheckItems(
                 return unread("${file.path}, line ${e.line}: ${e.detail}", piece)
             }
         val named = PieceName(read.piece.kind, read.piece.name)
-        val none = "${file.path} is for the ${named.kind} `${named.name}`, and the bundle has none"
+        val lack = if ("$named" in bundle.unread) "which this version cannot read" else "and the bundle has none"
+        val none = "${file.path} is for the ${named.kind} `${named.name}`, $lack"
         return when (read) {
             is CaseFile.GoldenSet -> sets(file, named, read.cases.size).ifEmpty { unread(none) }
             is CaseFile.Runs -> {

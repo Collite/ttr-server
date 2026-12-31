@@ -134,6 +134,18 @@ class AutomationConfigSpec :
                 .message shouldBe "grpc.max-message-size-bytes must be positive"
         }
 
+        "the largest body of a request: 1 MiB, or what the operator says, up to the size of a message" {
+            load(required).maxRequestBytes shouldBe 1_048_576
+            // As the chart gives it.
+            load("$required\nautomation.maxRequestBytes = \"65536\"").maxRequestBytes shouldBe 65_536
+            load("$required\nautomation.maxRequestBytes = 33554432").maxRequestBytes shouldBe 33_554_432
+            for (bad in listOf(0, 65_535, 33_554_433)) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.maxRequestBytes = $bad") }
+                    .message shouldBe "automation.maxRequestBytes ($bad) must be in 65536..33554432, " +
+                    "which is grpc.max-message-size-bytes"
+            }
+        }
+
         "several replicas need a staging store they share" {
             load(required).replicas shouldBe 1
             val refused = shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 2") }
@@ -151,6 +163,7 @@ class AutomationConfigSpec :
             load(required + "\nautomation.engine.maxRounds = \"7\"").workflow.maxRounds shouldBe 7
             load(required + "\nautomation.decide.smallBytes = 0").workflow.smallBytes shouldBe 0
             load(required + "\nautomation.decide.maxHeldShare = 50").workflow.maxHeldBytes(1_000) shouldBe 500
+            load(required + "\nautomation.retention.protocolDays = 3").workflow.protocolKept shouldBe Duration.ofDays(3)
             load(required + "\nautomation.engine.replica = \"\"").workflow.replica.isNotBlank() shouldBe true
             for ((bad, message) in listOf(
                 "engine.threads = 0" to "automation.engine.threads must be in 1..256",
@@ -430,6 +443,14 @@ class AutomationConfigSpec :
                         .message shouldContain key
                 }
             }
+        }
+
+        "who may review: names separated by commas, nobody unless they are given; it needs an audience" {
+            load(required).ops.reviewRoles shouldBe emptySet()
+            val roles = "\nautomation.ops.reviewRoles = \"clerks, leads\""
+            load("$required\nautomation.auth.audience = automation$roles").ops.reviewRoles shouldBe
+                setOf("clerks", "leads")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
         }
 
         "that no connection opens in the service's schemas is said by the estate alone" {

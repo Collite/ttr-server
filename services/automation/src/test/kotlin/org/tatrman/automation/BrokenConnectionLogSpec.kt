@@ -3,6 +3,7 @@ package org.tatrman.automation
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
@@ -12,9 +13,12 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.slf4j.LoggerFactory
@@ -44,6 +48,23 @@ class BrokenConnectionLogSpec :
                     logOf { AdmissionRefusals(pool).record(caller, AdmissionRefusals.Asked("r-1", "w"), "refused") }
 
                 reportedOnce(lines)
+            }
+        }
+
+        "a refusal's key is in no line, also when the database quotes it" {
+            val secret = "SO-4711"
+            val driver = mockk<DataSource>()
+            every { driver.connection } throws SQLException("invalid input: {\"order\": \"$secret\"}", "22P02")
+            val token = JWT.create().withClaim("azp", "app").sign(Algorithm.none())
+            val caller = Caller("sub", "ann", emptySet(), TokenKind.PERSON, token)
+            val key = JsonObject(mapOf("order" to JsonPrimitive(secret)))
+            val asked = AdmissionRefusals.Asked("r-1", "w", key)
+            val lines = logOf { AdmissionRefusals(driver).record(caller, asked, "refused") }
+
+            val line = lines.single()
+            line.formattedMessage shouldContain "sqlstate=22P02"
+            for (text in listOf(line.formattedMessage, line.throwableProxy?.let(ThrowableProxyUtil::asString))) {
+                text.orEmpty() shouldNotContain secret
             }
         }
 

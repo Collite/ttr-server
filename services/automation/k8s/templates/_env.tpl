@@ -34,6 +34,8 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 {{- end }}
 - name: AUTOMATION_GRPC_MAX_MESSAGE_SIZE_BYTES
   value: {{ .Values.grpc.maxMessageSizeBytes | int64 | quote }}
+- name: AUTOMATION_MAX_REQUEST_BYTES
+  value: {{ .Values.maxRequestBytes | int64 | quote }}
 - name: AUTOMATION_DECIDE_SMALL_BYTES
   value: {{ .Values.decide.smallBytes | int64 | quote }}
 - name: AUTOMATION_DECIDE_MAX_HELD_SHARE
@@ -165,6 +167,10 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
   value: {{ $.Values.checks.parallel | int64 | quote }}
 - name: AUTOMATION_CHECKS_CASE_TIMEOUT
   value: {{ $.Values.checks.caseTimeout | quote }}
+{{- end }}
+{{- with .Values.ops.reviewRoles }}
+- name: AUTOMATION_OPS_REVIEW_ROLES
+  value: {{ join "," . | quote }}
 {{- end }}
 {{- $ca := .Values.previewAuthorityCa | default dict }}
 {{- if ne (empty $ca.configMapName) (empty (or $ca.authorityKey $ca.tokenKey)) }}

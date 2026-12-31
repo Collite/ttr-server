@@ -191,6 +191,7 @@ class ReplicasSpec :
                 automation.auth.audience = "${TestRealm.AUDIENCE}"
                 automation.ops.roles = ["ops"]
                 automation.ops.pauseRoles = "pausers"
+                automation.ops.reviewRoles = "reviewers"
                 """.trimIndent()
             val pauser = realm.person(roles = listOf("pausers"))
 
@@ -253,6 +254,12 @@ class ReplicasSpec :
                     withClue("answered as without the pause") { protocol() shouldBe before }
                     json(a.get("/automation/health").body()).text("paused") shouldBe "true"
                     json(a.get("/automation/", operator).body()).text("paused") shouldBe "true"
+                    // A review writes nothing outside the ledger.
+                    val reviewer = realm.person("rita", listOf("reviewers"))
+                    a.get("/automation/reviews", reviewer).statusCode() shouldBe 200
+                    val unknown = "/automation/reviews/$inFlight"
+                    a.post(unknown, """{"verdict": "wrong"}""", reviewer).statusCode() shouldBe 404
+                    a.get("/automation/reviews", operator).statusCode() shouldBe 403
 
                     b.pause("""{"paused": false}""").text("paused") shouldBe "false"
                     val next = listOf(a, b).mapIndexed { i, replica -> replica.request("after-$i") }

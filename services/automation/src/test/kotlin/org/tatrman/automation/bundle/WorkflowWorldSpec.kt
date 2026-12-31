@@ -97,7 +97,7 @@ class WorkflowWorldSpec :
                 written.copy(target = "engine"),
                 written.copy(target = "elsewhere"),
                 written.copy(properties = written.properties + later),
-            ).map { Fingerprints.deployment("hero", it) }.toSet().size shouldBe 4
+            ).map { Fingerprints.deployment("hero", it, emptyMap()) }.toSet().size shouldBe 4
         }
 
         "an approval speaks for the worlds whose deployments need it" {
