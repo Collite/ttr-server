@@ -1648,9 +1648,10 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 - **`diff`** has the differences by the parts of the result. Of a text it says only that it differs, for a text can be a row's. The
   order of decisions, refusals, effects and rounds does not count, and one more than expected is a difference. A sentence that is
   the service's own is not compared.
-- **`withoutCases`** names the pieces that the check was to look at and that have no case. They are not passed. **A piece that this
-  version cannot read is among them,** when a check without `pieces` finds that `main` does not have it so: its bundle has another
-  version, or is of a kind that is not known here. The check has not looked into it. The `warnings` of the refresh say why.
+- **`withoutCases`** names the pieces that the check was to look at and that have no case. They are not passed. **A changed piece
+  that this version cannot read is among them** in a check without `pieces`: its bundle has another version, or is of a kind that is
+  not known here. The check has not looked into it. One that `main` has with the same manifest has not changed and is not named, so an
+  old bundle that nobody touches does not stand in every check. The `warnings` of the refresh name each of them and say why.
 - **`readsByColumns`** is there when a changed statement gave a read another name. The case's read with exactly the same
   columns was taken then, `{"step", "read", "from"}`: such a case says what the rules do with those rows, and nothing about the changed statement.
 - **What a write gave back** has the types that the operation declares: a day is `2026-01-31`, and a decimal has no more digits than its
