@@ -1424,13 +1424,14 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
   - **What the pod holds.** About 412 MiB after its start, which is where the chart's request of 448 MiB comes from. In our runs it
     came to about 1.45 GiB under the largest decisions, file cache included, so an alert on its memory has to reckon with that.
   - **The charts of the services behind `query` set a share too.** `query` and `worker-postgres` give the heap 50 percent of their memory
-    limit of 1 GiB, `translate`, `validate` and `dispatch` 40 percent, and all five use two arenas. Here too the values were measured
-    together: with a memory limit of your own, set the share as well.
+    limit of 1 GiB, `translate` and `validate` 40 percent, `dispatch` [33 percent](dispatch.md#memory), and all five use two arenas.
+    Here too the values were measured together: with a memory limit of your own, set the share as well.
   - **What these five held with it.** Writing and replacing the verdicts of 9,999 candidates with up to 40 integer columns more than the
     sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
     widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
-    caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time most of eight
-    such reads failed. Of large writes `query` takes as many as it has [room for](query.md#room-for-large-requests), and a step sends a
+    caller, which sent what `automation` sends; `automation` itself was not part of it. `dispatch` had 40 percent then; with its 33
+    percent the four reads were answered too, alone and beside a write of 14 MB. With more callers at the same time most of eight such
+    reads failed. Of large writes `query` takes as many as it has [room for](query.md#room-for-large-requests), and a step sends a
     refused one again: four of 14 MB at once were all written, within 64 seconds, and of eight five within the 120 seconds of a step:
     [the figures](query.md#large-calls-at-the-same-time).
   - **What sends large calls at the same time.** One replica sends the large writes of its decisions one after the other, for it makes

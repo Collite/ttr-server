@@ -148,7 +148,7 @@ expect_lines "an own MALLOC_ARENA_MAX in extraEnv is kept" "$own" '- name: MALLO
 expect_lines "automation: the heap share, the arenas and the memory limit they were measured with" \
   "$(automation_deployment)" "$(heap_share 40)" "$arenas" 'limits:~ +cpu: "1"~ +memory: 1536Mi~'
 
-for measured in query:50 postgres:50 translate:40 validate:40 dispatch:40; do
+for measured in query:50 postgres:50 translate:40 validate:40 dispatch:33; do
   expect_lines "${measured%:*}: the heap share, the arenas and the memory limit they were measured with" \
     "$(deployment_of "${measured%:*}")" "$(heap_share "${measured#*:}")" "$arenas" 'limits:~ +cpu: "1"~ +memory: 1Gi~'
 done
