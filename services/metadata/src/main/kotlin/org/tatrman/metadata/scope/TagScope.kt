@@ -2,7 +2,6 @@
 package org.tatrman.metadata.scope
 
 import org.tatrman.metadata.grpc.toDomain
-import org.tatrman.metadata.grpc.toProto
 import org.tatrman.ttr.metadata.registry.RegistrySnapshot
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.translator.joiner.JoinerPlanWalker
@@ -11,7 +10,6 @@ import org.tatrman.ttr.metadata.model.ModelObject
 import org.tatrman.ttr.metadata.model.QualifiedName
 import org.tatrman.ttr.metadata.model.Query
 import org.tatrman.ttr.metadata.model.ParseStatus
-import org.tatrman.ttr.metadata.model.Er2DbEntityMapping
 import org.tatrman.ttr.metadata.model.MappingTarget
 import org.tatrman.ttr.metadata.model.Relation
 import org.tatrman.ttr.metadata.model.DbForeignKey
@@ -54,40 +52,12 @@ object TagScope {
         packageOf: (String) -> String = { "" },
     ): Result {
         val objects = model.objectByQname()
-        return resolve(objects, Bindings(objects.values, model, packageOf), tags, parseStatus, checkQueries)
-    }
-
-    private class Bindings(
-        objects: Collection<ModelObject>,
-        model: Model,
-        packageOf: (String) -> String,
-    ) {
-        private val entities = objects.filterIsInstance<Entity>().bindingNames(packageOf)
-        private val tables = objects.filterIsInstance<DbTable>().bindingNames(packageOf)
-        private val views = objects.filterIsInstance<DbView>().bindingNames(packageOf)
-        private val queries = objects.filterIsInstance<Query>().bindingNames(packageOf)
-        private val byEntity =
-            model.mappings
-                .filterIsInstance<Er2DbEntityMapping>()
-                .mapNotNull { mapping -> entities.resolve(mapping.entity.toProto())?.toDomain()?.let { it to mapping } }
-                .groupBy({ it.first }, { it.second })
-
-        fun forEntity(entity: QualifiedName): List<Er2DbEntityMapping> =
-            byEntity[entity].orEmpty().let { candidates ->
-                candidates.filter { it.entity == entity }.ifEmpty { candidates }
-            }
-
-        fun target(target: MappingTarget): QualifiedName? =
-            when (target) {
-                is MappingTarget.Table -> tables.resolve(target.qname.toProto())
-                is MappingTarget.View -> views.resolve(target.qname.toProto())
-                is MappingTarget.SqlQuery -> queries.resolve(target.qname.toProto())
-            }?.toDomain()
+        return resolve(objects, ModelBindings(objects.values, packageOf), tags, parseStatus, checkQueries)
     }
 
     private fun resolve(
         objects: Map<QualifiedName, ModelObject>,
-        mappings: Bindings,
+        mappings: ModelBindings,
         tags: Set<String>,
         parseStatus: (Query) -> ParseStatus,
         checkQueries: Boolean,
@@ -121,7 +91,7 @@ object TagScope {
             when (val obj = objects[q]) {
                 is Entity -> {
                     obj.attributes.forEach { add(it.qname) }
-                    mappings.forEntity(q).forEach { mapping ->
+                    mappings.ofEntity(q).forEach { mapping ->
                         val target = (mapping.target as? MappingTarget.SqlQuery)?.let(mappings::target)
                         if (target?.name == "${q.name}__filter") add(target)
                     }
@@ -141,7 +111,7 @@ object TagScope {
                 warnings +=
                     Warning(
                         "meta/scope-violation",
-                        "${owner.qname.dotted()} requires ${target.scopedName()} outside the tag scope",
+                        "${owner.qname.dotted()} requires ${target.scoped()} outside the tag scope",
                         owner.sourceFile,
                     )
             }
@@ -150,14 +120,8 @@ object TagScope {
             val obj = objects.getValue(q)
             when (obj) {
                 is Entity ->
-                    mappings.forEntity(q).forEach { mapping ->
-                        val target =
-                            when (val binding = mapping.target) {
-                                is MappingTarget.Table -> binding.qname
-                                is MappingTarget.View -> binding.qname
-                                is MappingTarget.SqlQuery -> binding.qname
-                            }
-                        requireRef(obj, target, mappings.target(mapping.target))
+                    mappings.ofEntity(q).forEach { mapping ->
+                        requireRef(obj, mapping.target.written, mappings.target(mapping.target))
                     }
                 is Query ->
                     if (checkQueries && !obj.skipSecurity) {
@@ -212,15 +176,13 @@ object TagScope {
         )
     }
 
-    private fun QualifiedName.scopedName(): String = if (`package`.isEmpty()) dotted() else "${`package`}.${dotted()}"
-
     /** Structural diagnostics for each authored tag; unions are checked separately on each request. */
     fun loadWarnings(
         model: Model,
         packageOf: (String) -> String = { "" },
     ): List<LoadWarning> {
         val objects = model.objectByQname()
-        val mappings = Bindings(objects.values, model, packageOf)
+        val mappings = ModelBindings(objects.values, packageOf)
         return objects.values.flatMap { it.tags }.toSortedSet().flatMap { tag ->
             resolve(objects, mappings, setOf(tag), { it.parseStatus }, false).warnings.map { warning ->
                 LoadWarning("tag-scope", warning.sourceFile, 0, 0, "${warning.code}: tag '$tag': ${warning.message}")

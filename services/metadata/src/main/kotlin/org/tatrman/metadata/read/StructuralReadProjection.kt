@@ -9,6 +9,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
 import org.tatrman.metadata.grpc.PackageIndex
+import org.tatrman.metadata.scope.ModelBindings
+import org.tatrman.metadata.scope.bindingPackages
+import org.tatrman.metadata.scope.written
 import org.tatrman.ttr.metadata.export.DefinedObject
 import org.tatrman.ttr.metadata.export.DefinitionGraph
 import org.tatrman.ttr.metadata.model.AttributeMappingTarget
@@ -16,7 +19,6 @@ import org.tatrman.ttr.metadata.model.Er2DbAttributeMapping
 import org.tatrman.ttr.metadata.model.Er2DbEntityMapping
 import org.tatrman.ttr.metadata.model.Er2DbRelationMapping
 import org.tatrman.ttr.metadata.model.MappingSource
-import org.tatrman.ttr.metadata.model.MappingTarget
 import org.tatrman.ttr.metadata.model.schemaCodeToToken
 import org.tatrman.ttr.metadata.registry.MetadataRegistry
 import org.tatrman.ttr.metadata.registry.RegistrySnapshot
@@ -308,6 +310,7 @@ internal class StructuralReadProjectionCache(
         val candidates = linkedSetOf<BindingCandidate>()
         val contested = mutableSetOf<String>()
         var omitted = 0
+        val lookup = ModelBindings(typedObjects, snapshot.bindingPackages())
         // Only projected physical families participate. Inline and explicit copies share a key.
         val typedBindings =
             snapshot.model.mappings
@@ -315,14 +318,10 @@ internal class StructuralReadProjectionCache(
                     val endpoints =
                         when (mapping) {
                             is Er2DbEntityMapping ->
-                                mapping.entity to
-                                    when (val target = mapping.target) {
-                                        is MappingTarget.Table -> target.qname
-                                        is MappingTarget.View -> target.qname
-                                        is MappingTarget.SqlQuery -> target.qname
-                                    }
+                                mapping.entity to (lookup.target(mapping.target) ?: mapping.target.written)
                             is Er2DbAttributeMapping ->
-                                mapping.attribute to (mapping.target as? AttributeMappingTarget.Column)?.qname
+                                mapping.attribute to
+                                    (lookup.led(mapping.target) as? AttributeMappingTarget.Column)?.qname
                             is Er2DbRelationMapping -> mapping.relation to mapping.foreignKey
                             else -> null
                         } ?: return@mapNotNull null
