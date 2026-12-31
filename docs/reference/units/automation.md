@@ -686,8 +686,8 @@ The last check of the slot itself counts, and one of another slot only when this
   under way goes on. It can be approved again, and that is a new record.
 - **The record** has `id`, `objectKind`, `object`, `kind`, `fingerprint`, `status` (`approved`, `withdrawn` or, from earlier versions,
   `superseded`), `approver`, `at`, `note`, `slot`, `checks` with the `id` and the `slot` of each check it rests on, `scores` of an LLM
-  call, `toolchain` with the compiler, and `withdrawn` with `by`, `at` and `note`. `slot` is null and `checks` is empty in one of an earlier version or of
-  the development route.
+  call, `toolchain` with the compiler of the piece, which need not be that of the check, and `withdrawn` with `by`, `at` and `note`. `slot`
+  is null and `checks` is empty in one of an earlier version or of the development route.
 - **Who reads.** The list and `needed` are for a role in `ops.approveRoles` or `ops.roles`, and for the person of a preview those of
   that preview, but not of one that somebody else had at a branch of the same name. So that person also sees who withdrew an approval on
   `main` and with which note, when their preview has the same text: a note is written for them too. The approvers read every check too,
