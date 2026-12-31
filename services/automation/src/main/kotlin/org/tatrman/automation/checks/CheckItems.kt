@@ -153,8 +153,12 @@ internal class CheckItems(
         /** Enough to see whose cases a file has. */
         const val HEAD = 65_536
 
-        /** The first line of a file with the cases of a rule set. */
-        val RULES = Regex("^\\x{FEFF}?[\"']?rules[\"']?\\s*:", RegexOption.MULTILINE)
+        /** `rules:` at the head of the file, or as the first name in braces: the cases of a rule set. */
+        val RULES =
+            Regex(
+                "^\\x{FEFF}?[\"']?rules[\"']?\\s*:|\\A\\x{FEFF}?(?:\\s|#.*\\R|---)*+\\{\\s*[\"']?rules[\"']?\\s*:",
+                RegexOption.MULTILINE,
+            )
 
         fun name(piece: LoadedPiece) = PieceName(piece.manifest.kind, piece.name)
     }

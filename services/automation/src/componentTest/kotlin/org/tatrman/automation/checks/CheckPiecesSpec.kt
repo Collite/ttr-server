@@ -264,6 +264,7 @@ class CheckPiecesSpec :
             val late = "cases: []\n${much}piece: { kind: workflow, name: write_release }\n"
             changed.withFile("write_release", "tests/late.yaml", late)
             changed.withFile("write_release", "tests/rules.yaml", "rules: block_state\n$much")
+            changed.withFile("write_release", "tests/rules.json.yaml", "{\"rules\": \"block_state\"}\n$much")
             CheckRig(main, changed, config = ChecksConfig(maxFileBytes = 70_000)).use { rig ->
                 rig.preview(maya)
                 val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)

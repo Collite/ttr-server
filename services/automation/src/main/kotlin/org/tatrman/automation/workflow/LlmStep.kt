@@ -69,7 +69,8 @@ internal class LlmStep(
         rest: Duration,
     ): StepAnswer {
         val end = System.nanoTime() + rest.toNanos()
-        val session = typist.session(call.path, call.path, call.run, holds = {}) { Duration.ofNanos(end - System.nanoTime()) }
+        val session =
+            typist.session(call.path, call.path, call.run, holds = {}) { Duration.ofNanos(end - System.nanoTime()) }
         val answer =
             try {
                 val typed = runBlocking { session.type(listOf(ask)) }.single().table
