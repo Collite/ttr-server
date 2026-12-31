@@ -22,6 +22,7 @@ import org.tatrman.automation.api.bodiesUpTo
 import org.tatrman.automation.api.PieceReaders
 import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.graphRoutes
+import org.tatrman.automation.api.approvalRoutes
 import org.tatrman.automation.api.ruleTableRoutes
 import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
@@ -43,6 +44,8 @@ import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
+import org.tatrman.automation.approvals.ApprovalRows
+import org.tatrman.automation.approvals.PieceApprovals
 import org.tatrman.automation.checks.CasePerformers
 import org.tatrman.automation.checks.Checks
 import org.tatrman.automation.checks.GoldenScore
@@ -532,11 +535,32 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
-            val pieceReaders = PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders)
+            // Whoever approves has to see what of; of a run only what its own readers may.
+            val pieceReaders =
+                PieceReaders(
+                    bundles,
+                    db.getDataSource(),
+                    automation.ops.roles + automation.ops.approveRoles,
+                    gate,
+                    decisionReaders,
+                )
             graphRoutes(pieceReaders)
             ruleTableRoutes(pieceReaders)
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
-            checkRoutes(checks, automation.checks.roles, gate)
+            checkRoutes(
+                checks,
+                automation.checks.roles,
+                automation.checks.roles + automation.ops.approveRoles,
+                gate,
+            )
+            val approvalRows = ApprovalRows(db.getDataSource())
+            approvalRoutes(
+                PieceApprovals(bundles, ledgerBundles, ledgerBundles, approvalRows, checks, clock::instant),
+                approvalRows,
+                pieceReaders,
+                automation.ops.approveRoles,
+                gate,
+            )
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
             reviewRoutes(Reviews(db.getDataSource()), automation.ops.reviewRoles, gate)
             pauseRoutes(pause, automation.ops.pauseRoles, gate)

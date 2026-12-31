@@ -38,6 +38,9 @@ import org.tatrman.automation.api.checkRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.checks.GoldenCases.fits
+import org.tatrman.automation.checks.GoldenCases.line
+import org.tatrman.automation.checks.GoldenCases.released
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.Caller
@@ -116,7 +119,7 @@ class CheckRoutesSpec :
                 }
                 routing {
                     authenticate(AUTOMATION_AUTH) {
-                        checkRoutes(checks, roles, RoleGate({ replica.bundles.served }, verifier))
+                        checkRoutes(checks, roles, roles, RoleGate({ replica.bundles.served }, verifier))
                     }
                 }
             }
@@ -536,24 +539,6 @@ private const val ASKED = """{"slot": "${CheckRig.SLOT}"}"""
 
 private fun blocks() = PartsDoor(listOf("block_id", "order_number", "state") to listOf(listOf(7L, 10L, "active")))
 
-/** One line, which is short. */
-private fun fits(name: String): JsonObject =
-    goldenCase(
-        name,
-        """{"recipe": "line_fits", "key": {}}""",
-        """{"decide": {"reads": {$LINES}}}""",
-        """{"status": "done", "decisions": [{"step": "decide", "candidate": {"line_id": 1}, "route": "short"}]}""",
-    )
-
-/** The same line decided by a workflow, with the route that is expected. */
-private fun line(route: String): JsonObject =
-    goldenCase(
-        "a line",
-        """{"workflow": "decide_line", "key": {"line": 1}}""",
-        """{"verdict": {"reads": {$LINES}}}""",
-        """{"status": "done", "decisions": [{"step": "verdict", "candidate": {"line_id": 1}, "route": "$route"}]}""",
-    )
-
 /** A loop, whose only round fails: its set is staged, so that a store can hold it. */
 private fun loops(
     result: String = """{"status": "failed", "rounds": [{"step": "per_block", "round": 0, "outcome": "failed"}]}""",
@@ -564,18 +549,6 @@ private fun loops(
         """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}""",
         result,
     )
-
-private fun released(status: String = "done"): JsonObject =
-    goldenCase(
-        "released",
-        """{"workflow": "write_release", "key": {"block": 7}}""",
-        """{"release": {"outcome": "Returned", "code": 0, "outs": {}}}""",
-        """{"status": "$status"}""",
-    )
-
-/** The two reads of `line_fits`, by their names, for one line. */
-private const val LINES =
-    """"p_928e114d": [{"line_id": 1, "quantity": 5, "item": 1}], "p_6a0e5d27": [{"line_id": 1, "low": 6, "high": 9}]"""
 
 /** The Studio asks on behalf of its user. */
 private val WORLD =

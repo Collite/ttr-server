@@ -20,6 +20,10 @@ import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.ApprovalRecord
 import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.checks.GoldenCases.HOLD
+import org.tatrman.automation.checks.GoldenCases.golden
+import org.tatrman.automation.checks.GoldenCases.thanks
+import org.tatrman.automation.checks.GoldenCases.wait
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.LedgerBundles
@@ -404,23 +408,8 @@ private const val WISH = "block_wish"
 private const val RECIPE = "release_comment_block"
 private const val WORKFLOW = "ask_kind"
 private const val SET = "tests/cases.yaml"
-private const val HOLD = """{"remark_type": "hold"}"""
 private const val MARKED = "PLEASE-WAIT-4711"
 private val NO_WISH = arrayOf(golden("one", "x", """{"rows": [{"wish": "unknown", "remark_type": "unknown"}]}"""))
-
-private fun golden(
-    name: String,
-    text: String,
-    result: String,
-) = JsonObject(
-    mapOf("name" to JsonPrimitive(name), "text" to JsonPrimitive(text), "result" to json(result)),
-)
-
-/** A remark that asks to wait, as the gateway of the rig says of each. */
-private fun wait(name: String) = golden(name, "please wait, $name", """{"rows": [$HOLD]}""")
-
-/** One that asks for nothing. */
-private fun thanks(name: String) = golden(name, "thank you, $name", """{"rows": [{"remark_type": "no_request"}]}""")
 
 private fun JsonObject.scores(): List<JsonObject> = getValue("scores").jsonArray.map { it.jsonObject }
 

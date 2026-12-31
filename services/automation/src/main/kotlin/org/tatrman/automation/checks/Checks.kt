@@ -70,6 +70,9 @@ class Checks(
 ) : AutoCloseable {
     private val runs = CheckRuns(db, bundles, engine, performers, config, golden, version)
 
+    /** What the finished checks have decided, for the approvals. */
+    internal val verdicts = CheckVerdicts(db, performers, config)
+
     /** Begins to run the cases of all checks, of the other replicas' too. */
     fun start() = runs.start()
 
@@ -409,23 +412,8 @@ class Checks(
         slot: String,
     ): LastCheck {
         val piece = CheckedPiece(PieceName(kind, name), fingerprint)
-        val whole = CheckedPieces(bundle).whole(piece) ?: return LastCheck(CheckVerdict.MISSING)
-        return db.readCommitted { c ->
-            c
-                .query(
-                    "SELECT p.passed, k.id, k.slot " +
-                        "FROM automation.check_pieces p JOIN automation.checks k ON k.id = p.check_id " +
-                        "WHERE p.kind = ? AND p.name = ? AND p.whole = ? AND p.passed IS NOT NULL " +
-                        "ORDER BY (k.slot = ?) DESC, k.ended_at DESC, k.id LIMIT 1",
-                    kind,
-                    name,
-                    whole,
-                    slot,
-                ) {
-                    val verdict = if (it.getBoolean(1)) CheckVerdict.PASSED else CheckVerdict.FAILED
-                    LastCheck(verdict, it.getObject(2, UUID::class.java), it.getString(3))
-                }.singleOrNull() ?: LastCheck(CheckVerdict.MISSING)
-        }
+        val whole = CheckedPieces(bundle).whole(piece)
+        return whole?.let { verdicts.last(piece, it, slot) } ?: LastCheck(CheckVerdict.MISSING)
     }
 
     /**
