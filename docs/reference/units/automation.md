@@ -238,7 +238,7 @@ table of the deployments. And it has ten stored queries, `db.automation.<name>`:
   not have such a connection: it puts the three files into its own model, binds the schema there with `db-schema = "automation"`, and
   takes the files again with each update of the service.
 - **When the package is loaded already, from an earlier version, update in this order.** `metadata` loads it again by itself, every 300
-  seconds unless you change it, and the policies of the earlier version leave the new entities open.
+  seconds unless you change it, and the policies of the earlier version do not name the new entities.
   1. Take the package's source out of `metadata`.
   2. Remove a binding of your own for `run`, and rename an entity of your own that has one of the seven names.
   3. Update `automation`.
