@@ -94,6 +94,7 @@ def entity effect {
         def attribute failure_code { type: text, optional: true },
         def attribute started_at { type: timestamp, optional: true },
         def attribute finished_at { type: timestamp, optional: true },
+        def attribute run_started_at { type: timestamp, optional: true },
         def attribute run_kind { type: text, optional: true },
         def attribute workflow { type: text, optional: true },
         def attribute origin { type: text, optional: true },
@@ -144,7 +145,7 @@ def entity callback {
 def entity admission_refusal {
     description: { en: "Refused request", cs: "Odmítnutá žádost" }
     attributes: [
-        def attribute id { type: int, isKey: true },
+        def attribute id { type: bigint, isKey: true },
         def attribute refused_at { type: timestamp, optional: true },
         def attribute client { type: text, optional: true },
         def attribute principal { type: text, optional: true },

@@ -34,10 +34,10 @@ class OperatorsViewsSpec :
                 "ops_runs" to
                     "id kind recipe program deployment status governance as_of started_at ended_at " +
                     "engine_instance_id business_key engine_task_id engine_deployment_id asserted_person " +
-                    "person_verified client request_id content_hash request_key workflow_fp bundle_id service_version " +
-                    "mode identity caller_principal caller_roles user_principal user_roles deadline origin " +
-                    "callback_address callback_correlation cancel_requested_at cancel_by partial sealed_at " +
-                    "failure_step failure_kind $ofRun",
+                    "person_verified client request_id content_hash request_key workflow_fp bundle_id " +
+                    "service_version mode identity caller_principal caller_roles user_principal user_roles " +
+                    "deadline origin callback_address callback_correlation cancel_requested_at cancel_by " +
+                    "partial sealed_at failure_step failure_kind $ofRun",
                 "ops_run_keys" to
                     "run_id field_name field_value kind status partial started_at sealed_at origin $ofRun",
                 "ops_steps" to
@@ -45,7 +45,7 @@ class OperatorsViewsSpec :
                     "failure_kind failure_code started_at finished_at delivered_at run_kind origin request_key $ofRun",
                 "ops_effects" to
                     "run_id step_path kind operation state held_by attempt effect why failure_kind failure_code " +
-                    "started_at finished_at run_kind origin request_key $ofRun",
+                    "started_at finished_at run_started_at run_kind origin request_key $ofRun",
                 "ops_decisions" to
                     "run_id step_path candidate_hash ordinal candidate route because refused_reason run_kind " +
                     "started_at $ofRun",
@@ -68,6 +68,30 @@ class OperatorsViewsSpec :
                     shouldThrow<SQLException> { connected { it.execute("DELETE FROM automation.$view") } }
                         .sqlState shouldBe "55000"
                 }
+            }
+        }
+
+        "a login with the right to the views alone reads them, and none of the tables" {
+            connected {
+                it.execute(
+                    "DO $$ BEGIN CREATE ROLE au_ops_reader; EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+                )
+                it.execute("GRANT USAGE ON SCHEMA automation TO au_ops_reader")
+                for (view in offered.keys) it.execute("GRANT SELECT ON automation.$view TO au_ops_reader")
+            }
+
+            fun asReader(relation: String) =
+                connected {
+                    it.execute("SET ROLE au_ops_reader")
+                    try {
+                        it.execute("SELECT * FROM automation.$relation LIMIT 1")
+                    } finally {
+                        it.execute("RESET ROLE")
+                    }
+                }
+            for (view in offered.keys) withClue(view) { asReader(view) shouldBe true }
+            for (table in listOf("runs", "effects", "verdict_rows", "outbox", "admission_refusals")) {
+                withClue(table) { shouldThrow<SQLException> { asReader(table) }.sqlState shouldBe "42501" }
             }
         }
 

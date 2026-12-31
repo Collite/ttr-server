@@ -69,7 +69,7 @@ def table ops_run_keys { description: "A row for each field of a run's key",
     ]
 }
 
-def table ops_steps { description: "Every step of the journal",
+def table ops_steps { description: "Every step of the journal, also each round of a loop and each workflow that a run ran",
     primaryKey: ["run_id", "step_path"],
     columns: [
         def column run_id { type: text, isKey: true },
@@ -114,6 +114,7 @@ def table ops_effects { description: "The writes of the journal",
         def column failure_code { type: text, optional: true },
         def column started_at { type: timestamp, optional: true },
         def column finished_at { type: timestamp, optional: true },
+        def column run_started_at { type: timestamp, optional: true },
         def column run_kind { type: text, optional: true },
         def column workflow { type: text, optional: true },
         def column origin { type: text, optional: true },
@@ -164,7 +165,7 @@ def table ops_callbacks { description: "The results that clients are sent",
 def table ops_admission_refusals { description: "What callers were refused",
     primaryKey: ["id"],
     columns: [
-        def column id { type: int, isKey: true },
+        def column id { type: bigint, isKey: true },
         def column refused_at { type: timestamp, optional: true },
         def column client { type: text, optional: true },
         def column principal { type: text, optional: true },
@@ -314,7 +315,7 @@ GROUP BY workflow, COALESCE(route, 'refused')
 UNION ALL
 SELECT workflow, 'write' AS counted, COALESCE(effect, state) AS outcome, COUNT(*) AS how_many
 FROM ops_effects
-WHERE dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+WHERE dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND run_started_at >= {since} AND run_started_at < {until}
 GROUP BY workflow, COALESCE(effect, state)
 UNION ALL
 SELECT workflow, 'run' AS counted, CASE WHEN partial = TRUE THEN 'partial' ELSE status END AS outcome, COUNT(*) AS how_many

@@ -84,6 +84,7 @@ def er2db_attribute effect_failure_kind { attribute: er.entity.effect.failure_ki
 def er2db_attribute effect_failure_code { attribute: er.entity.effect.failure_code, target: { column: db.automation.ops_effects.failure_code } }
 def er2db_attribute effect_started_at { attribute: er.entity.effect.started_at, target: { column: db.automation.ops_effects.started_at } }
 def er2db_attribute effect_finished_at { attribute: er.entity.effect.finished_at, target: { column: db.automation.ops_effects.finished_at } }
+def er2db_attribute effect_run_started_at { attribute: er.entity.effect.run_started_at, target: { column: db.automation.ops_effects.run_started_at } }
 def er2db_attribute effect_run_kind { attribute: er.entity.effect.run_kind, target: { column: db.automation.ops_effects.run_kind } }
 def er2db_attribute effect_workflow { attribute: er.entity.effect.workflow, target: { column: db.automation.ops_effects.workflow } }
 def er2db_attribute effect_origin { attribute: er.entity.effect.origin, target: { column: db.automation.ops_effects.origin } }

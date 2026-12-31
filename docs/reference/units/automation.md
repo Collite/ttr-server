@@ -200,11 +200,17 @@ table of the deployments. And it has ten stored queries, `db.automation.<name>`:
 | `counts_by_route_and_effect` | how many decisions by route, writes by effect, runs by end and failures by kind |
 | `admission_refused` | the requests that were refused before there was a run |
 
-- **The period.** They take `since` and `until`, which is not included, and go by the time at which the run or the step began, or the
-  request was refused. `callbacks_undelivered` takes nothing, `runs_unsealed_old` the time to compare with, as `now`.
+- **The period.** They take `since` and `until`, which is not included. The two lists of writes go by the time at which the write began,
+  `admission_refused` by that of the refusal, and the others by the start of the run, all counts too. `callbacks_undelivered` takes
+  nothing, `runs_unsealed_old` the time to compare with, as `now`.
 - **The run of a trial on a preview is in none of them.** A dry run is in the lists, where `dry_run` says so, and not in the counts.
 - **Not offered:** a step's output and the text of its error, a run's result, the values of a decision, and what follows a `?` in an
-  address. **The key of a run, of a refusal and of a decision is,** and it can be a person's or an order's: load the policies with the package.
+  address. **The key of a run, of a refusal and of a decision is,** and it can be a person's or an order's. So is
+  `because`, a sentence of the rule set that can have values in it. Load the policies with the package.
+- **The names of the seven entities are taken.** The policies close an entity of the estate's own too that has one of them, such as
+  `decision` or `step`. And of two entities with one name `metadata` reports an error when their sources have the same `priority`,
+  and else serves the one of the higher without a word. Give yours another name first.
+- **Decisions from before this version** are in no list where `verdicts.sink` was `door`: the ledger had no row for them.
 - **How an estate gets them.** `metadata` loads the package from its address, as [a source of the type `http`](metadata.md#declared-sources),
   and `query` has a connection to the service's database, named in [`QUERY_WORLDS`](query.md). For its login `USAGE` on the schema
   `automation` and `SELECT` on the views `ops_*` are enough. A source of this type binds no schema, so on PostgreSQL the views are written
@@ -1161,8 +1167,8 @@ what the table says.
 
 | Place | What can have the key |
 |---|---|
-| `automation.runs` | `key`, `result`, and `raw_call` of a [raw call](#a-direct-call). `port` and `business_key` of a run that is not a workflow's: what it was opened with. What the client chose itself: `request_id`, `origin`, `callback_correlation` |
-| `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates |
+| `automation.runs` | `key`, `result`, and `raw_call` of a [raw call](#a-direct-call). `port` and `business_key` of a run that is not a workflow's: what it was opened with. What the client chose itself: `request_id`, `origin`, `callback_address`, `callback_correlation` |
+| `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates. `error` and `sends`: what a target said, in its own words, and a database names the key of a row that it refused |
 | `automation.verdict_rows` | a row for each verdict, with its candidate |
 | `automation.run_protocol` | what each step was given and what it read. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |

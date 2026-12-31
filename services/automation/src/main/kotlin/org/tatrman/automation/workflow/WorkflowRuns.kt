@@ -160,7 +160,7 @@ class WorkflowRuns(
                 } else {
                     RefusedKey.of(key, admission.declaredKey(kind, name, key))
                 }
-            }.getOrNull()
+            }.onFailure(EndOfMemory::tell).getOrNull()
         return AdmissionRefusals.Asked(text("requestId"), name, key)
     }
 

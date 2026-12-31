@@ -18,6 +18,7 @@ import org.tatrman.translator.orchestrator.ParseResult
 import org.tatrman.translator.orchestrator.Translator
 import org.tatrman.translator.orchestrator.UnparseResult
 import org.tatrman.translator.params.SqlParam
+import org.tatrman.ttr.metadata.model.DbSchema
 import org.tatrman.ttr.metadata.model.ModelDescriptor
 import org.tatrman.ttr.metadata.reconcile.ModelReconciler
 import org.tatrman.ttr.metadata.source.FileBasedSource
@@ -190,6 +191,9 @@ class OperatorsQueriesSpec :
                 write(run, "a", at, "needs_approval", "needs_approval")
                 verdict(run, 1, "release")
             }
+            // A write that begins on the other side of the period's edge than its run.
+            write("well", "late", "11:00:01", "done_confirmed")
+            write("before", "early", "10:00:30", "refused")
         }
 
         "the package loads without an error, and every query of it is asked here" {
@@ -207,6 +211,24 @@ class OperatorsQueriesSpec :
                     "counts_by_route_and_effect",
                     "admission_refused",
                 )
+        }
+
+        "each table of the package is a view with the same columns in the same order" {
+            val views =
+                ds.connection.use { c ->
+                    c.createStatement().use { s ->
+                        s
+                            .executeQuery(
+                                "SELECT table_name, column_name FROM information_schema.columns " +
+                                    "WHERE table_schema = 'automation' AND table_name LIKE 'ops\\_%' " +
+                                    "ORDER BY table_name, ordinal_position",
+                            ).use { rs -> buildList { while (rs.next()) add(rs.getString(1) to rs.getString(2)) } }
+                    }
+                }.groupBy({ it.first }, { it.second })
+            val tables = (loaded.model.schemas["db"] as DbSchema).tables.values
+            tables.associate { table ->
+                table.qname.name to table.columns.map { it.qname.name.substringAfterLast('.') }
+            } shouldBe views
         }
 
         "a period holds its beginning and not its end, and no list has a trial" {
@@ -236,14 +258,15 @@ class OperatorsQueriesSpec :
             ask("runs_unsealed_old", "now" to until).runs() shouldBe listOf("open")
         }
 
-        "the counts are by route, by effect, by end and by kind of failure, without a dry run" {
+        "the counts are by route, by effect, by end and by kind of failure, without a dry run, and by the run's start" {
             ask("counts_by_route_and_effect", *period).map { it.joinToString(" ") }.toSet() shouldBe
                 setOf(
                     "lists decision release 2",
                     "lists decision refused 1",
                     "lists write done_not_confirmed 1",
                     "lists write needs_approval 1",
-                    "lists write done_confirmed 1",
+                    // One of them began after the period, and its run in it.
+                    "lists write done_confirmed 2",
                     "lists run failed 1",
                     "lists run partial 1",
                     "lists run closed 1",

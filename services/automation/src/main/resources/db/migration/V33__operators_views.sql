@@ -116,6 +116,7 @@ SELECT e.run_id::text AS run_id,
        e.failure_code,
        e.started_at,
        e.finished_at,
+       r.started_at AS run_started_at,
        r.kind AS run_kind,
        r.workflow,
        r.origin,
@@ -169,6 +170,7 @@ SELECT a.id,
 FROM automation.admission_refusals a CROSS JOIN (SELECT 1) one_row;
 
 -- For the operator's lists. While one is built, no run is written.
+-- A list over all workflows uses the first one too: PostgreSQL 18 can skip its first column.
 CREATE INDEX runs_workflow_started ON automation.runs (workflow, started_at) WHERE workflow IS NOT NULL;
 CREATE INDEX runs_origin_started ON automation.runs (origin, started_at) WHERE origin IS NOT NULL;
 CREATE INDEX runs_unsealed_deadline ON automation.runs (deadline) WHERE sealed_at IS NULL AND deadline IS NOT NULL;
