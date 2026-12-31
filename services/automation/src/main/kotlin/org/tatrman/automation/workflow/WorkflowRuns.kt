@@ -18,6 +18,7 @@ import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.BundleLoader
+import org.tatrman.automation.bundle.PieceManifest
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.exec
@@ -148,7 +149,19 @@ class WorkflowRuns(
                 .orEmpty()
 
         fun text(name: String) = (json[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        return AdmissionRefusals.Asked(text("requestId"), text("workflow") ?: text("recipe"))
+        val (kind, name) =
+            text("workflow")?.let { PieceManifest.WORKFLOW to it } ?: (PieceManifest.RECIPE to text("recipe"))
+        val key =
+            runCatching {
+                val key = json["key"] as? JsonObject
+                // What a preview declares can be another key; nothing says here that the caller may read it.
+                if (key == null || name == null || (text("slot") ?: RunRequest.MAIN) != RunRequest.MAIN) {
+                    null
+                } else {
+                    RefusedKey.of(key, admission.declaredKey(kind, name, key))
+                }
+            }.onFailure(EndOfMemory::tell).getOrNull()
+        return AdmissionRefusals.Asked(text("requestId"), name, key)
     }
 
     /** [onBehalfOf] is the token of the person who asks through [caller]; only a trial's reader needs one. */
@@ -286,11 +299,11 @@ class WorkflowRuns(
                     "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
                     "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, user_groups, " +
                     "service_version, slot, slot_issuer, slot_subject, world, acts_as, credential, " +
-                    "user_gates_writes, started_at, deadline) " +
+                    "user_gates_writes, review, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
                     "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
                     "?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb, ?, " +
-                    "?, ?, ?, ?, ?, ?, ?::boolean, " +
+                    "?, ?, ?, ?, ?, ?, ?::boolean, ?::jsonb, " +
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
@@ -322,6 +335,7 @@ class WorkflowRuns(
                 admitted.acts?.principal,
                 admitted.acts?.credential,
                 admitted.acts?.userGatesWrites,
+                rates(admitted.review),
                 run.deadline.toMillis(),
             ) == 1
         if (inserted) {
@@ -331,6 +345,13 @@ class WorkflowRuns(
         }
         return inserted
     }
+
+    /** What the run's end draws by: the rates of now, whatever is served then. The database reads each as a decimal. */
+    private fun rates(review: Map<String, String>): String? =
+        review
+            .mapValues { (_, rate) -> JsonPrimitive(rate.toBigDecimal().stripTrailingZeros().toPlainString()) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { JsonObject(it).toString() }
 
     private fun roles(person: Caller) = names(person.roles)
 

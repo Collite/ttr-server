@@ -47,7 +47,7 @@ class WorkflowEngine(
     private val internals =
         EngineInternals(locks, config.replica, config.lockTime, config.lockRenew) { executor.jobWasAdded() }
     private val place: LargePlace = LargePlace(internals, config.smallBytes)
-    private val sealing = Sealing(service, EngineInternals::starting)
+    private val sealing = Sealing(service, EngineInternals::starting, config.protocolKept)
     private val calledRows = CalledRows(service, config.replica, EngineInternals::starting)
     private val drained = AtomicBoolean()
 

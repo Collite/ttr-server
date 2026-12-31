@@ -18,6 +18,10 @@ import org.tatrman.automation.api.ServedBundle
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.DecisionReaders
+import org.tatrman.automation.api.PieceReaders
+import org.tatrman.automation.api.RoleGate
+import org.tatrman.automation.api.graphRoutes
+import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.directCallsClosed
@@ -54,6 +58,7 @@ import org.tatrman.automation.api.followingBundle
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.refusingWhile
 import org.tatrman.automation.api.requestRoutes
+import org.tatrman.automation.api.reviewRoutes
 import org.tatrman.automation.api.whyRoutes
 import org.tatrman.automation.workflow.Admission
 import org.tatrman.automation.workflow.AdmissionRefusals
@@ -71,6 +76,8 @@ import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.ServicePerformers
 import org.tatrman.automation.workflow.KeptRows
 import org.tatrman.automation.workflow.RunCases
+import org.tatrman.automation.workflow.Instances
+import org.tatrman.automation.workflow.Reviews
 import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
@@ -449,7 +456,8 @@ fun Application.module(
 
     // One for both routes: what either loads is in the same memory.
     val keptRows = KeptRows(workflowEngine::tryLargePlace)
-    val decisionReaders = DecisionReaders(automation.ops.roles, callers)
+    val gate = RoleGate(served, callers)
+    val decisionReaders = DecisionReaders(automation.ops.roles, gate)
 
     install(StatusPages) {
         installAutomationErrors()
@@ -464,6 +472,7 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 automation.budgets.displayRows,
                 automation.ops.roles,
+                gate,
             )
             whyRoutes(
                 WhyNot(
@@ -477,7 +486,7 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
-            devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
+            devRoutes(automation.devRoutes, gate, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
             requestRoutes(workflowRuns, pause::holds)
             caseRoutes(
@@ -485,9 +494,12 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
+            graphRoutes(PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders))
+            instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
-            pauseRoutes(pause, automation.ops.pauseRoles)
-            opsRoutes(automation.ops)
+            reviewRoutes(Reviews(db.getDataSource()), automation.ops.reviewRoles, gate)
+            pauseRoutes(pause, automation.ops.pauseRoles, gate)
+            opsRoutes(automation.ops, gate)
             runImportRoutes(automation.ops, bundles, ledger)
             descriptorRoutes(
                 DescriptorSources(
@@ -508,6 +520,7 @@ fun Application.module(
                             )
                         },
                     previewRefreshRoles = automation.previews.refreshRoles,
+                    gate = gate,
                 ),
             )
         }

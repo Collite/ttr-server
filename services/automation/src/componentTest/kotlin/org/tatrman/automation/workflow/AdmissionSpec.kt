@@ -21,6 +21,7 @@ import com.typesafe.config.ConfigFactory
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
@@ -306,6 +307,33 @@ class AdmissionSpec :
             }
         }
 
+        "refused not_approved: the deployment, when a rate of its review has changed under the same name" {
+            // Not the parameter of the sample, which a recipe uses too.
+            fun rate(value: String) =
+                dir.resolve("automation/share.ttrm").writeText(
+                    "package hartland.automation\nmodel automation\n\n" +
+                        "def parameter share { type: decimal, value: $value }\n",
+                )
+            rate("0.05")
+            dir.world { it.replace("released: released_sample", "released: share") }
+            served { r ->
+                ask(blocked).status.value shouldBe 202
+                rate("0.5")
+                r.commit = "f".repeat(40)
+                r.refresh()
+                val next = blocked.copy(id = "r-2")
+                val answer = ask(next)
+                answer.status.value to answer.code() shouldBe (409 to "not_approved")
+                answer.detail().let { "${it.text("kind")} ${it.text("name")}" } shouldBe
+                    "deployment release_blocked_order"
+                r.approveAll()
+                ask(next).status.value shouldBe 202
+                r.rig.rows("SELECT review::text FROM automation.runs ORDER BY started_at") {
+                    it.getString(1)
+                } shouldBe listOf("""{"released": "0.05"}""", """{"released": "0.5"}""")
+            }
+        }
+
         "a used piece of another build, and one of a kind that cannot be approved or is not known, are not approved" {
             for ((change, piece) in listOf<Pair<(String) -> String, String>>(
                 { it: String -> it.replace(Regex("(\"text\": \"sha256:)."), "$1x") } to
@@ -388,6 +416,30 @@ class AdmissionSpec :
                     r.rig.rows("SELECT request_id FROM automation.runs") { it.getString(1) } shouldBe listOf("used")
                     r.refused().map { it.last() } shouldBe listOf(answer.code()).filter { it != "unauthenticated" }
                 }
+            }
+        }
+
+        "the record of a refusal keeps the key where the piece asked for declares it, and else none" {
+            val stranger = realm.service("process-engine", listOf("hartland-sales"))
+            val nul = """{"order": "a\u0000b", "block": 2}"""
+            val asked =
+                listOf(
+                    blocked.copy(token = stranger) to """{"block": 2, "order": 1}""",
+                    blocked.copy(key = """{"order": 1}""") to null,
+                    blocked.copy(workflow = "nothing") to null,
+                    blocked.copy(key = nul) to null,
+                    blocked.copy(raw = """{"workflow": "release_blocked_order", "key": {"order": """) to null,
+                )
+            served { r ->
+                for ((request, kept) in asked) {
+                    withClue(request.body()) {
+                        val before = r.refusedKeys().size
+                        ask(request).status.value shouldBeGreaterThanOrEqual 400
+                        // Always recorded, also when its key cannot be.
+                        r.refusedKeys().drop(before) shouldBe listOf(kept)
+                    }
+                }
+                r.nothingStarted()
             }
         }
 
@@ -1307,6 +1359,9 @@ private fun BundleReplica.refused(): List<List<String?>> =
     rig.rows("SELECT client, request_id, workflow, code FROM automation.admission_refusals ORDER BY id") { rs ->
         (1..4).map { rs.getString(it) }
     }
+
+private fun BundleReplica.refusedKeys(): List<String?> =
+    rig.rows("SELECT key::text FROM automation.admission_refusals ORDER BY id") { it.getString(1) }
 
 /** The result, once there is one, whoever asked for it. */
 private suspend fun BundleReplica.sealed(run: String): JsonObject =
