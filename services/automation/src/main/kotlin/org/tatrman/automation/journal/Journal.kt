@@ -76,7 +76,8 @@ internal fun lockRun(
 
 /**
  * One entry of a workflow run's protocol; the caller holds the run's row. Its time is read here, under that lock: the
- * column's default is when the transaction began, which may have waited for a seal since.
+ * column's default is when the transaction began, which may have waited for a seal since. Of a run whose protocol was
+ * deleted nothing is written any more: it would lie there for ever.
  */
 internal fun protocol(
     c: Connection,
@@ -85,14 +86,14 @@ internal fun protocol(
     payload: JsonObject,
 ) {
     c.exec(
-        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) VALUES (?, ?, " +
+        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) SELECT id, ?, " +
             "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), " +
-            "?::jsonb, clock_timestamp())",
-        run,
+            "?::jsonb, clock_timestamp() FROM automation.runs WHERE id = ? AND protocol_deleted_at IS NULL",
         section,
         run,
         section,
         payload.toString(),
+        run,
     )
 }
 

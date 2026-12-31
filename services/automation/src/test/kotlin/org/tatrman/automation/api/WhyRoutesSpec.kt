@@ -53,7 +53,7 @@ class WhyRoutesSpec :
         val why = mockk<WhyNot>()
         beforeEach {
             clearMocks(ledger, why)
-            every { ledger.isProtocolGetExpired(run) } returns false
+            every { ledger.protocolExpiry(run) } returns null
             every { why.of(run, "decide", key) } returns JsonObject(emptyMap())
         }
 
@@ -101,7 +101,7 @@ class WhyRoutesSpec :
         "inside the protocol's window the decision is explained" {
             ask() shouldBe "200"
             verifyOrder {
-                ledger.isProtocolGetExpired(run)
+                ledger.protocolExpiry(run)
                 why.of(run, "decide", key)
             }
         }
@@ -122,7 +122,7 @@ class WhyRoutesSpec :
         }
 
         "outside of it nothing is, and the decision is not looked up" {
-            every { ledger.isProtocolGetExpired(run) } returns true
+            every { ledger.protocolExpiry(run) } returns protocolExpired()
             ask() shouldBe "410 \"protocol-expired\""
             verify { why wasNot Called }
         }
@@ -133,7 +133,7 @@ class WhyRoutesSpec :
             every { why.isTrialOf(any(), any(), any()) } returns false
             every { why.isTrialOf(run, "chat", PreviewPerson(TestRealm.ISSUER, "sub-maya")) } returns true
             ask(token = chat, user = maya) shouldBe "200"
-            every { ledger.isProtocolGetExpired(run) } returns true
+            every { ledger.protocolExpiry(run) } returns protocolExpired()
             ask(token = chat, user = maya) shouldBe "410 \"protocol-expired\""
 
             clearMocks(ledger)
@@ -162,7 +162,7 @@ class WhyRoutesSpec :
             ask(token = realm.person("maya", listOf("other"))) shouldBe "403 \"identity\""
             verify { listOf(ledger, why) wasNot Called }
             val unknown = UUID.randomUUID()
-            every { ledger.isProtocolGetExpired(unknown) } throws NoSuchRun(unknown)
+            every { ledger.protocolExpiry(unknown) } throws NoSuchRun(unknown)
             ask(unknown) shouldBe "403 \"identity\""
             verify { why wasNot Called }
         }

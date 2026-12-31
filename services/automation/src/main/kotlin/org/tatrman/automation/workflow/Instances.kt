@@ -182,7 +182,8 @@ class Instances(
     ): List<JsonObject> =
         c.query(
             "SELECT step_path, kind, operation, write, state, effect, held_by, attempt, started_at, finished_at, " +
-                "replica, CASE WHEN outcome IS DISTINCT FROM 'ok' THEN error END, failure_kind, failure_code " +
+                "replica, CASE WHEN outcome IS DISTINCT FROM 'ok' THEN error END, failure_kind, failure_code, " +
+                "outcome IS DISTINCT FROM 'ok' AND (failure_kind IS NOT NULL OR failure_code IS NOT NULL) " +
                 "FROM automation.effects WHERE run_id = ? ORDER BY started_at, step_path LIMIT ${mostSteps + 1}",
             run,
         ) { row ->
@@ -198,11 +199,13 @@ class Instances(
                 time("startedAt", row.instant(9))
                 time("finishedAt", row.instant(10))
                 put("replica", row.getString(11))
-                row.getString(12)?.let { error ->
+                val error = row.getString(12)
+                // The error goes with the run's protocol, and what kind it was stays.
+                if (error != null || row.getBoolean(15)) {
                     putJsonObject("failure") {
                         put("kind", row.getString(13) ?: "step")
                         // The text of a door or of a database stays in the journal.
-                        put("message", FailureTexts.read(error, FailureCode.stored(row.getString(14))))
+                        error?.let { put("message", FailureTexts.read(it, FailureCode.stored(row.getString(14)))) }
                     }
                 }
             }

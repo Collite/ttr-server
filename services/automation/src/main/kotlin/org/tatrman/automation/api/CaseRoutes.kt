@@ -22,9 +22,7 @@ fun Route.caseRoutes(
     get("/automation/requests/{id}/case") {
         val run = call.runId()
         readers.require(call, run, cases::isTrialOf)
-        if (protocol.isGetExpired(run)) {
-            throw AutomationException(ErrorCode.PROTOCOL_EXPIRED, "the protocol is outside the historical read window")
-        }
+        protocol.expiry(run)?.let { throw it }
         val case = withContext(Dispatchers.IO) { cases.of(run) } ?: throw protocolNotAvailable()
         // As text: the JSON plugin would pass the decimals through Double.
         call.respondText(case, ContentType.Application.Json)

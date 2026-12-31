@@ -22,9 +22,7 @@ fun Route.whyRoutes(
     get("/automation/runs/{id}/steps/{path}/why") {
         val run = call.runId()
         readers.require(call, run, why::isTrialOf)
-        if (protocol.isGetExpired(run)) {
-            throw AutomationException(ErrorCode.PROTOCOL_EXPIRED, "the protocol is outside the historical read window")
-        }
+        protocol.expiry(run)?.let { throw it }
         val key = call.request.queryParameters["key"] ?: throw BadRequestException("key is required")
         val path = call.parameters["path"].orEmpty()
         val answer = withContext(Dispatchers.IO) { why.of(run, path, key) } ?: throw protocolNotAvailable()

@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.json.JsonElement
+import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.protocolNotAvailable
 import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
@@ -42,7 +43,8 @@ class ProtocolRecorder(
     /** The protocol of any run: the route asks the caller's role before it comes here. */
     suspend fun read(run: UUID): ProtocolDocument = readKnown { ledger.readProtocol(run) }
 
-    internal suspend fun isGetExpired(run: UUID): Boolean = readKnown { ledger.isProtocolGetExpired(run) }
+    /** The refusal when the run's protocol may no longer be handed out, else null. */
+    internal suspend fun expiry(run: UUID): AutomationException? = readKnown { ledger.protocolExpiry(run) }
 
     private suspend fun <T> readKnown(read: () -> T): T =
         withContext(Dispatchers.IO) {

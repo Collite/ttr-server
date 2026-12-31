@@ -364,7 +364,7 @@ class GoldenSetChecksSpec :
                 val id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
                 val fresh = rig.done(id).scores().single()
                 fresh.getValue("wrong").jsonArray shouldHaveSize 1
-                rig.checks.forget(Instant.now().plusSeconds(1))
+                rig.forget()
                 val later = checkNotNull(rig.read(id)).scores().single()
                 later - "wrong" shouldBe fresh - "wrong"
                 later["wrong"]?.jsonArray.orEmpty().shouldBeEmpty()

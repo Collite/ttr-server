@@ -37,6 +37,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.updateReturning
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
+import org.tatrman.automation.api.protocolExpired
 import org.tatrman.automation.databaseError
 import org.tatrman.automation.runner.BatchRowStatus
 import org.tatrman.automation.runner.DryRunAction
@@ -63,7 +64,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -355,28 +355,6 @@ class Ledger(
                 UPDATE automation.runs SET refused_island = NULL FROM expired WHERE runs.id = expired.id
                 """.trimIndent(),
                 listOf(TextColumnType() to clock.instant().minus(protocolHistory).toString()),
-            )
-        }
-    }
-
-    /** Reads enforce the same cutoff before this bounded maintenance pass gets to a run. */
-    fun purgeExpiredRouteHistory() {
-        outermost("purgeExpiredRouteHistory")
-        val cutoff = clock.instant().minus(protocolHistory).truncatedTo(ChronoUnit.MICROS)
-        transaction {
-            exec(
-                """
-                WITH expired AS (
-                    SELECT id FROM automation.runs
-                    WHERE route_history = 'available' AND ended_at <= ?::timestamptz
-                    ORDER BY ended_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
-                ), marked AS (
-                    UPDATE automation.runs SET route_history = 'expired'
-                    FROM expired WHERE runs.id = expired.id RETURNING runs.id
-                )
-                DELETE FROM automation.run_route_rows WHERE run IN (SELECT id FROM marked)
-                """.trimIndent(),
-                listOf(TextColumnType() to cutoff.toString()),
             )
         }
     }
@@ -1152,8 +1130,14 @@ class Ledger(
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val run =
                 Runs
-                    .select(Runs.id, Runs.status, Runs.kind, Runs.routeHistory, Runs.endedAt)
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
+                    .select(
+                        Runs.id,
+                        Runs.status,
+                        Runs.kind,
+                        Runs.routeHistory,
+                        Runs.endedAt,
+                        Runs.protocolDeletedAt,
+                    ).where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
             if (!run.isSealedRecipeRun()) return@transaction null
             if (routeHistory(run) != RouteHistoryAvailability.AVAILABLE) throw ProtocolSealed(runId)
@@ -1187,8 +1171,12 @@ class Ledger(
         this[Runs.kind] == RUN_KIND_RECIPE &&
             when (RunStatus.of(this[Runs.status])) {
                 RunStatus.WAITING, RunStatus.CLOSED -> true
-                // A waiting run that [failWaitingRuns] ended was sealed by its close; any other failed run is not.
-                RunStatus.FAILED -> isSealed(this[Runs.id])
+                // A waiting run that [failWaitingRuns] ended was sealed by its close; any other failed run is not. The
+                // seal goes with the protocol, and that there were routes is still there.
+                RunStatus.FAILED -> {
+                    val deleted = this[Runs.protocolDeletedAt] != null
+                    if (deleted) this[Runs.routeHistory] != null else isSealed(this[Runs.id])
+                }
                 else -> false
             }
 
@@ -1221,24 +1209,34 @@ class Ledger(
         }
     }
 
-    /** Whether the GET may no longer hand the protocol out; read before it is loaded. The route has asked the role. */
-    internal fun isProtocolGetExpired(runId: UUID): Boolean {
-        outermost("isProtocolGetExpired")
+    /**
+     * The refusal when the GET may no longer hand the protocol out, else null; asked before it is loaded. The route has
+     * asked the role. What was deleted is gone by every clock and by every setting.
+     */
+    internal fun protocolExpiry(runId: UUID): AutomationException? {
+        outermost("protocolExpiry")
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val row =
                 Runs
-                    .select(Runs.status, Runs.endedAt)
+                    .select(Runs.status, Runs.endedAt, Runs.protocolDeletedAt)
                     .where { shown(runId) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
+            val deletedAt = row[Runs.protocolDeletedAt]?.toInstant()
             val endedAt = row[Runs.endedAt]?.toInstant()
             val now = clock.instant()
-            RunStatus.of(row[Runs.status]).terminal && endedAt != null && !now.isBefore(endedAt.plus(protocolHistory))
+            when {
+                deletedAt != null -> protocolExpired(deletedAt)
+                !RunStatus.of(row[Runs.status]).terminal || endedAt == null -> null
+                now.isBefore(endedAt.plus(protocolHistory)) -> null
+                else -> protocolExpired()
+            }
         }
     }
 
     /**
      * One consistent snapshot, including authorization. Unknown/other/legacy subjects answer the same failure;
-     * neither the current bundle nor a live executor is needed. Only the configured verifier supplies subject.
+     * neither the current bundle nor a live executor is needed. Only the configured verifier supplies subject. A
+     * protocol that was deleted is expired, and never a document without entries.
      */
     fun readProtocol(
         runId: UUID,
@@ -1263,9 +1261,10 @@ class Ledger(
         return transaction(transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ) {
             val run =
                 Runs
-                    .select(Runs.kind)
+                    .select(Runs.kind, Runs.protocolDeletedAt)
                     .where { readable }
                     .firstOrNull() ?: throw NoSuchRun(runId)
+            run[Runs.protocolDeletedAt]?.let { throw protocolExpired(it.toInstant()) }
             val workflow = run[Runs.kind] in ENGINE_RUN_KINDS
             val sections =
                 if (workflow) WorkflowSection.entries.map { it.wire } else ProtocolSection.entries.map { it.wire }
