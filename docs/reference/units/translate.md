@@ -47,14 +47,16 @@ small request, a new one is fetched once for all calls that wait for it, and a c
 its end.
 
 - **Without metadata there is no translation.** When metadata does not answer within 5 seconds, the call is refused with the gRPC
-  status `UNAVAILABLE`, and the model held so far is not used. The next call asks again. Before the first model is loaded it is the
-  same.
+  status `UNAVAILABLE`, and the model held so far is not used. The next call asks again. One request runs at a time, so while one
+  hangs, calls are refused until it ends, after `METADATA_SNAPSHOT_DEADLINE_SECONDS` at the latest. Before the first model is loaded
+  every call is refused in the same way.
 - **The statements of one write come from one model.** `UnparseFromRelNode` names its model in `model_name`. The worker sends that
   name with the other rows of the write, and metadata is asked once for all of them. When translate has another model by then, the
   answer is `UNAVAILABLE` and the write is refused before anything is sent to the database.
 - **While metadata still parses the stored queries of a new model,** translate goes on with the one it has (more below). A call is
   refused with `UNAVAILABLE` when the new model leads a table of its plan to another place, or when one of the two does not have the
-  table. The call may come again.
+  table. The call may come again. **A statement over a table that only the new model has** is answered as over any unknown table
+  until then, `METADATA_UNPARSED_LIMIT_SECONDS` at the longest: the model that is held cannot read it.
 
 **The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
 refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.
@@ -66,7 +68,7 @@ for a change of the model.
 waits for them: it keeps the model it has (at start, `/ready` stays 503 and every call is refused) and asks again every
 `METADATA_INITIAL_RETRY_SECONDS`. A query that fails to parse does not hold the model back. After
 `METADATA_UNPARSED_LIMIT_SECONDS` it takes the model as it is, logs a warning with the names of the unparsed queries,
-sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval. If Metadata cannot be reached in
+sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval; calls get the progress with it. If Metadata cannot be reached in
 between, that time starts anew. A question about an entity over a stored query without a plan is refused with
 `saved_query_not_parsed` and the query's name.
 

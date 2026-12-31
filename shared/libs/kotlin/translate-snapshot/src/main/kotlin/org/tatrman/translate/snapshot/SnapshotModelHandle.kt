@@ -88,21 +88,23 @@ class SnapshotModelHandle(
     /**
      * Where [table], a name in a plan, can lead; empty when the model has no such table. As in [tables], letter case
      * does not count and a real table comes before a placed one. A name without a schema can mean each of its name.
+     *
+     * The order belongs to the answer. Two packages can declare one table and bind it to two schemas; the SQL then goes
+     * where the last one in the model leads, which is the first one here.
      */
-    fun leadsOf(table: QualifiedName): Set<Lead> {
+    fun leadsOf(table: QualifiedName): List<Lead> {
         val real =
             tablesByQname.values.filter {
                 it.qname.schemaCode == SchemaCode.DB &&
                     it.qname.name.equals(table.name, ignoreCase = true) &&
                     (table.namespace.isBlank() || it.qname.namespace.equals(table.namespace, ignoreCase = true))
             }
-        val leads = real.mapTo(HashSet()) { Lead(it.qname.unpacked(), it.physicalSchema, placed = false) }
-        if (leads.isEmpty() || table.namespace.isBlank()) {
+        val leads = real.reversed().map { Lead(it.qname.unpacked(), it.physicalSchema, placed = false) }.distinct()
+        if (leads.isNotEmpty() && table.namespace.isNotBlank()) return leads
+        return leads +
             placedTables.values
                 .filter { it.qname.name.equals(table.name, ignoreCase = true) }
-                .mapTo(leads) { Lead(it.qname.unpacked(), null, placed = true) }
-        }
-        return leads
+                .map { Lead(it.qname.unpacked(), null, placed = true) }
     }
 
     /** A plan's names carry no package. */

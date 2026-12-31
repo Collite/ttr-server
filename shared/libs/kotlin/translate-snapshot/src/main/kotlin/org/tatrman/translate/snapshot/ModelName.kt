@@ -10,6 +10,9 @@ import java.security.MessageDigest
  * say that, for it names the sources and not how they were read: another setting or another release of the metadata
  * service makes another model of the same sources.
  *
+ * One thing the name does not say: where two packages declare one table and bind it to two schemas, their order in the
+ * model decides ([SnapshotModelHandle.leadsOf]). It follows from the sources, so from the version.
+ *
  * It is written as `<version>;<tables>;<settings>` and compared as a whole. The first two parts follow from the
  * snapshot alone, so whoever has the snapshot can make them. [settings] is what the translate service adds by its own.
  */

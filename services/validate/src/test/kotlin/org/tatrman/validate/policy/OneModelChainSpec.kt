@@ -9,17 +9,17 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
-import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.tatrman.meta.v1.DbColumnSummary
 import org.tatrman.meta.v1.DbTableDetail
 import org.tatrman.meta.v1.GetSnapshotResponse
@@ -49,6 +49,8 @@ import org.tatrman.validate.stages.SecurityApplier
 import org.tatrman.validate.v1.ValidateRequest
 import org.tatrman.validate.v1.ValidateResponse
 import org.tatrman.validate.v1.ValidationOptions
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.seconds
 
 /** One question, two services, one model: `translate` writes the SQL by the model of `validate` or by a later one. */
 class OneModelChainSpec :
@@ -204,31 +206,31 @@ class OneModelChainSpec :
 
         "many calls while the model changes all the time: none is written from a model older than its question" {
             val e = Estate(Model(1, "s1"))
-            val written =
-                withContext(Dispatchers.Default) {
-                    coroutineScope {
-                        val commits =
-                            launch {
-                                while (true) {
-                                    delay(3)
-                                    e.model = e.model.let { Model(it.number + 1, "s${it.number + 1}") }
-                                }
-                            }
-                        List(4) {
-                            async {
-                                List(50) {
-                                    val allowed = e.validated()
-                                    val known = e.model.number
-                                    val sql = e.sql(allowed.plan)
-                                    val used = checkNotNull(Regex("\"s(\\d+)\"").find(sql)) { sql }.groupValues[1].toInt()
-                                    withClue(sql) { used shouldBeGreaterThanOrEqual known }
-                                    used
-                                }
-                            }
-                        }.awaitAll().flatten().also { commits.cancel() }
-                    }
+            val used = ConcurrentHashMap.newKeySet<Int>()
+
+            suspend fun ask() {
+                val allowed = e.validated()
+                val known = e.model.number
+                val sql = e.sql(allowed.plan)
+                withClue(sql) {
+                    val written = Regex("\"s(\\d+)\"").find(sql).shouldNotBeNull().groupValues[1].toInt()
+                    written shouldBeGreaterThanOrEqual known
+                    used += written
                 }
-            // The model did change under them.
-            written.toSet().size shouldBeGreaterThan 5
+            }
+            withTimeout(60.seconds) {
+                withContext(Dispatchers.Default) {
+                    val commits =
+                        launch {
+                            while (true) {
+                                delay(3)
+                                e.model = e.model.let { Model(it.number + 1, "s${it.number + 1}") }
+                            }
+                        }
+                    // Until the calls have been written from many models, however fast they are.
+                    List(4) { async { while (used.size < 20) ask() } }.awaitAll()
+                    commits.cancel()
+                }
+            }
         }
     })

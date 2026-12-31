@@ -16,15 +16,6 @@ outside this repo could notice is in.
 
 ## Unreleased
 
-- **`translate` takes a new model with the next call, and no longer after an interval.** More in the
-  [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
-  - **`translate` needs `metadata` for each call,** as `validate` does. Without it, and before the first model is loaded, a call is refused
-    with `UNAVAILABLE`; before, it was answered from the model held so far, or from a built-in one.
-  - **The workers answer `translator_unavailable`** when `translate` is not reached or has no current model. It was
-    `worker_execution_failed`. Nothing has been sent to the database, so the request may come again.
-  - **All rows of one write are written from one model.** For this `UnparseRequest` and `UnparseResponse` have the new field `model_name`.
-  - **Update `worker-postgres` and `worker-mssql` first, or together with `translate`:** for an older worker `translate` asks `metadata` for
-    each row of a write.
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
@@ -40,6 +31,15 @@ outside this repo could notice is in.
   Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
+- **`translate` takes a new model with the next call, and no longer after an interval.** More in the
+  [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
+  - **`translate` needs `metadata` for each call,** as `validate` does. Without it, and before the first model is loaded, a call is refused
+    with `UNAVAILABLE`; before, it was answered from the model held so far, or from a built-in one.
+  - **The workers answer `translator_unavailable`** when `translate` is not reached or has no current model. It was
+    `worker_execution_failed`. Nothing has been sent to the database, so the request may come again.
+  - **All rows of one write are written from one model.** For this `UnparseRequest` and `UnparseResponse` have the new field `model_name`.
+  - **Update `worker-postgres` and `worker-mssql` first, or together with `translate`:** for an older worker `translate` asks `metadata` for
+    each row of a write.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).

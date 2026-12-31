@@ -73,6 +73,7 @@ class ModelPerCallSpec :
         class Metadata(
             var model: Model,
             callLimitMs: Long = 5_000,
+            unparsedLimitMs: Long = 120_000,
         ) {
             /** Every request answers with this instead. */
             var fails: StatusRuntimeException? = null
@@ -128,6 +129,7 @@ class ModelPerCallSpec :
                             .setQueriesPending(now.pending)
                             .build()
                     },
+                    unparsedLimitMs = unparsedLimitMs,
                     callLimitMs = callLimitMs,
                 )
 
@@ -249,6 +251,42 @@ class ModelPerCallSpec :
             m.provider.forCall().let {
                 it.handle.currentVersion() shouldBe "v2"
                 it.offered shouldBe null
+            }
+        }
+
+        "a model was taken unfinished: its identity moves with the loop, not with each query and call" {
+            val m = Metadata(Model("v2", pending = 6), unparsedLimitMs = 0)
+            val taken = m.provider.forCall()
+            taken.handle.currentVersion() shouldBe "v2"
+            m.provider.unparsedQueries().size shouldBe 6
+            val whole = m.whole.get()
+            for (pending in 5 downTo 2) {
+                m.model = Model("v2", pending)
+                repeat(3) { m.provider.forCall().identity shouldBe taken.identity }
+            }
+            m.whole.get() shouldBe whole
+            m.statuses.get() shouldBe 12
+
+            // The loop's look brings the progress.
+            m.provider.refreshOnce() shouldBe Outcome.TAKEN
+            m.provider.unparsedQueries().size shouldBe 2
+            m.provider.forCall().identity shouldBe m.model.etag
+
+            // With nothing left to parse the next call has the finished model.
+            m.model = Model("v2")
+            m.provider.forCall().identity shouldBe m.model.etag
+            m.provider.unparsedQueries().size shouldBe 0
+        }
+
+        "a model was taken unfinished: another one, or the same version loaded again, is there with the next call" {
+            for (next in listOf(
+                Model("v3", pending = 3, dbSchema = "x"),
+                Model("v2", pending = 3, loadedAt = "2027-01-01T00:05:00Z", dbSchema = "x"),
+            )) {
+                val m = Metadata(Model("v2", pending = 3), unparsedLimitMs = 0)
+                m.version() shouldBe "v2"
+                m.model = next
+                m.provider.forCall().identity shouldBe next.etag
             }
         }
 

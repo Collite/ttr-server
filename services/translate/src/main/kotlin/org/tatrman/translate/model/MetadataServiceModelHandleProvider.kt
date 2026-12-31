@@ -50,8 +50,11 @@ import java.util.concurrent.atomic.AtomicReference
  * the model is taken as it is ([unparsedQueries] names what is missing) and the short interval stays until Metadata
  * has finished: a parse that never ends must not leave Translate without a model.
  * While such a model is left aside, a call goes on with the one held, unless the two send a table of its plan to
- * different places ([ServedModel.requireSettled]). Its ETag moves with every query that is parsed, so a call asks
- * `GetStatus` instead, and only for a change of the model it already knows.
+ * different places ([ServedModel.requireSettled]).
+ *
+ * **While queries are being parsed** the ETag moves with each of them, though the model is the same. A call asks
+ * `GetStatus` then, and fetches only what is not the model known here already, left aside or taken unfinished. The
+ * progress comes with the loop, so the identity of the served model moves with the loop and not with each call.
  *
  * [getSnapshot] and [getStatus] are injected so tests can supply a canned response without a real channel; in
  * production they are thin wrappers over `MetadataServiceCoroutineStub`. A status that says nothing makes each call
@@ -84,6 +87,8 @@ class MetadataServiceModelHandleProvider(
         val refreshedAt: Long? = null,
         val unparsed: List<String> = emptyList(),
         val name: String = "",
+        /** When Metadata loaded it. The same version loaded again can be another model: see [ModelName]. */
+        val loadedAt: String = "",
         /** The newer model that is left aside until its stored queries are parsed. */
         val offered: Offered? = null,
     )
@@ -92,7 +97,6 @@ class MetadataServiceModelHandleProvider(
     private class Offered(
         val handle: SnapshotModelHandle,
         val name: String,
-        /** When Metadata loaded it. The same version loaded again can be another model: see [ModelName]. */
         val loadedAt: String,
     ) {
         val version: String get() = handle.currentVersion()
@@ -231,20 +235,33 @@ class MetadataServiceModelHandleProvider(
                                 next = null
                                 mine.whole
                             }
-                        if (all || !stillOffered()) fetch() else Outcome.WAITING
+                        (if (all) null else sameUnfinished()) ?: fetch()
                     }
                 }
             mine.outcome
         }
 
-    /** Whether Metadata still offers the model that is left aside, unfinished as before. */
-    private suspend fun stillOffered(): Boolean {
-        val offered = held.get().offered ?: return false
+    /**
+     * What a look comes to when Metadata still has the unfinished model that is known here, with queries to parse;
+     * null when it may have another one, or has finished.
+     */
+    private suspend fun sameUnfinished(): Outcome? {
+        val now = held.get()
+        val offered = now.offered
+        if (!now.unfinished()) return null
+        val version = offered?.version ?: now.handle.currentVersion()
+        val loadedAt = offered?.loadedAt ?: now.loadedAt
         val status = answered { getStatus() }
-        return status.queriesPending > 0 &&
-            status.modelVersion == offered.version &&
-            status.modelLoadedAt == offered.loadedAt &&
-            offered.loadedAt.isNotEmpty()
+        val same =
+            status.queriesPending > 0 &&
+                status.modelVersion == version &&
+                status.modelLoadedAt == loadedAt &&
+                loadedAt.isNotEmpty()
+        return when {
+            !same -> null
+            offered != null -> Outcome.WAITING
+            else -> Outcome.UNCHANGED
+        }
     }
 
     private suspend fun <T> answered(ask: suspend () -> T): T =
@@ -282,6 +299,7 @@ class MetadataServiceModelHandleProvider(
         resp: GetSnapshotResponse,
     ): Outcome {
         val version = resp.snapshot.model.version
+        val loadedAt = resp.snapshot.model.versionSwappedAt
         val unparsed = unparsedIn(resp.snapshot)
         // LQ (L-28): serve every parsed saved query under its obj name, so a query that reads another one —
         // sent as text by a pattern, the lattice or free SQL — parses with the body inlined from its stored plan.
@@ -299,7 +317,7 @@ class MetadataServiceModelHandleProvider(
                 ModelName.settingsOf(placedPackages, placedEntities, handle.placedNames),
             ).toString()
         if (unparsed.isNotEmpty() && mustWait(before, version, unparsed)) {
-            held.set(before.copy(offered = Offered(handle, name, resp.snapshot.model.versionSwappedAt)))
+            held.set(before.copy(offered = Offered(handle, name, loadedAt)))
             logger.info(
                 "Metadata model (version={}) from {} has {} stored queries still to parse; keeping the current " +
                     "model, next try in {} ms",
@@ -310,7 +328,7 @@ class MetadataServiceModelHandleProvider(
             )
             return Outcome.WAITING
         }
-        held.set(Held(handle, resp.etag, System.currentTimeMillis(), unparsed, name))
+        held.set(Held(handle, resp.etag, System.currentTimeMillis(), unparsed, name, loadedAt))
         waitingSince = null
         logger.info(
             "Metadata model {} from {} (version={})",

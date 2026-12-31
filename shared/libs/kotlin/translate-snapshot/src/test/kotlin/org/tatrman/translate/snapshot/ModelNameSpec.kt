@@ -61,8 +61,9 @@ class ModelNameSpec :
             table: String,
             dbSchema: String = "",
             database: String = "",
+            pack: String = "shop",
         ): ObjectEntry =
-            entry(db(namespace, table))
+            entry(db(namespace, table).toBuilder().setPackage(pack).build(), pack)
                 .setTable(DbTableDetail.newBuilder().setDbSchema(dbSchema).setDatabase(database))
                 .build()
 
@@ -140,10 +141,10 @@ class ModelNameSpec :
 
         "a table leads to the schema it is bound to; letter case does not count" {
             val handle = SnapshotModelHandle.from(model(table("dbo", "Note", "archive"), table("sales", "note")))
-            handle.leadsOf(db("DBO", "note")) shouldBe setOf(Lead(db("dbo", "Note"), "archive", placed = false))
-            handle.leadsOf(db("sales", "note")) shouldBe setOf(Lead(db("sales", "note"), null, placed = false))
+            handle.leadsOf(db("DBO", "note")) shouldBe listOf(Lead(db("dbo", "Note"), "archive", placed = false))
+            handle.leadsOf(db("sales", "note")) shouldBe listOf(Lead(db("sales", "note"), null, placed = false))
             handle.leadsOf(db("", "note")) shouldContainExactlyInAnyOrder
-                setOf(Lead(db("dbo", "Note"), "archive", false), Lead(db("sales", "note"), null, false))
+                listOf(Lead(db("dbo", "Note"), "archive", false), Lead(db("sales", "note"), null, false))
             handle.leadsOf(db("other", "note")).shouldBeEmpty()
             handle.leadsOf(db("dbo", "nothing")).shouldBeEmpty()
         }
@@ -155,8 +156,19 @@ class ModelNameSpec :
                     placedEntities = setOf("note"),
                 )
             val placed = Lead(db("", "note"), null, placed = true)
-            handle.leadsOf(db("anywhere", "note")) shouldBe setOf(placed)
-            handle.leadsOf(db("dbo", "note")) shouldBe setOf(Lead(db("dbo", "note"), "archive", placed = false))
+            handle.leadsOf(db("anywhere", "note")) shouldBe listOf(placed)
+            handle.leadsOf(db("dbo", "note")) shouldBe listOf(Lead(db("dbo", "note"), "archive", placed = false))
+        }
+
+        "two packages declare one table: the last one in the model leads, and the order is in the answer" {
+            val old = table("dbo", "note", "old", pack = "a")
+            val new = table("dbo", "note", "new", pack = "b")
+
+            fun leads(vararg entries: ObjectEntry) =
+                SnapshotModelHandle.from(model(*entries)).leadsOf(db("dbo", "note")).map { it.boundTo }
+            leads(old, new) shouldBe listOf("new", "old")
+            leads(new, old) shouldBe listOf("old", "new")
+            leads(old, table("dbo", "note", "old", pack = "b")) shouldBe listOf("old")
         }
 
         "the tables of a plan: read, written, and without a schema code" {

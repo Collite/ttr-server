@@ -23,8 +23,14 @@ import org.tatrman.meta.v1.ObjectEntry
 import org.tatrman.meta.v1.ParseStatus
 import org.tatrman.meta.v1.QueryDetail
 import org.tatrman.plan.v1.ColumnRef
+import org.tatrman.plan.v1.ColumnValue
+import org.tatrman.plan.v1.Expression
+import org.tatrman.plan.v1.Literal
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.QualifiedName
+import org.tatrman.plan.v1.RowWrite
+import org.tatrman.plan.v1.RowWriteOp
+import org.tatrman.plan.v1.RowWrites
 import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.plan.v1.TableScanNode
 import org.tatrman.translate.model.MetadataServiceModelHandleProvider
@@ -148,6 +154,30 @@ class ModelPerCallServiceSpec :
                 .setModelName(model)
                 .build()
 
+        fun write(
+            table: String,
+            model: String = "",
+        ): UnparseRequest =
+            unparse(table, model)
+                .toBuilder()
+                .setPlan(
+                    PlanNode.newBuilder().setRowWrites(
+                        RowWrites.newBuilder().addRows(
+                            RowWrite
+                                .newBuilder()
+                                .setTarget(db(table))
+                                .setOp(RowWriteOp.INSERT)
+                                .addValues(
+                                    ColumnValue.newBuilder().setName("id").setValue(
+                                        Expression
+                                            .newBuilder()
+                                            .setLiteral(Literal.newBuilder().setType("text").setStringValue("1")),
+                                    ),
+                                ),
+                        ),
+                    ),
+                ).build()
+
         fun parse(
             source: String,
             language: Language,
@@ -182,6 +212,7 @@ class ModelPerCallServiceSpec :
             val plan = parse(String(scan(table).toByteArray(), Charsets.ISO_8859_1), Language.REL_NODE)
             return buildMap {
                 put("unparse") { it.unparseFromRelNode(unparse(table)).messagesList }
+                put("unparse a row write") { it.unparseFromRelNode(write(table)).messagesList }
                 for ((what, source) in listOf("a statement" to sql, "a plan" to plan)) {
                     put("parse $what") { it.parseToRelNode(source).messagesList }
                     put("translate $what") { it.translate(translate(source)).messagesList }
@@ -239,6 +270,20 @@ class ModelPerCallServiceSpec :
             // Its queries are parsed.
             e.entries = listOf(table("note", "new"), table("task", "old"))
             e.answersAll("note")
+        }
+
+        "the rows of one write: an unfinished model is offered after the first one, and leads the table elsewhere" {
+            val e = Estate(table("note", "old"), table("task", "old"))
+            val model = e.service.unparseFromRelNode(write("note")).modelName
+            e.entries = listOf(table("note", "new"), table("task", "old"), unread)
+            // Another call finds the new model.
+            e.answersAll("task")
+            shouldThrow<StatusRuntimeException> { e.service.unparseFromRelNode(write("note", model)) }
+                .status.code shouldBe Status.Code.UNAVAILABLE
+            e.service.unparseFromRelNode(write("task", model)).let {
+                it.sql() shouldContain "\"old\".\"task\""
+                it.modelName shouldBe model
+            }
         }
 
         "a new model is unfinished and has the table no more" {
