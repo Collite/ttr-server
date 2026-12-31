@@ -34,7 +34,10 @@ private class OpsArtefact(
     val etag = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("", "\"", "\"") { "%02x".format(it) }
 }
 
-fun Route.opsRoutes(config: OpsConfig) {
+fun Route.opsRoutes(
+    config: OpsConfig,
+    gate: RoleGate,
+) {
     val model = OpsArtefact(opsModel(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
     val archive = OpsArtefact(opsArchive(model.bytes), archiveType)
     val policies =
@@ -43,7 +46,7 @@ fun Route.opsRoutes(config: OpsConfig) {
             ContentType.Text.Plain.withCharset(Charsets.UTF_8),
         )
     get(OPS_PACKAGE_PATH) {
-        call.requireOpsReader(config)
+        gate.requireOpsReader(call, config)
         call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
         val accept = call.request.headers[HttpHeaders.Accept]
         val wantsArchive =
@@ -53,16 +56,19 @@ fun Route.opsRoutes(config: OpsConfig) {
         call.respondArtefact(if (wantsArchive) archive else model)
     }
     get("/automation/ops/policies.conf") {
-        call.requireOpsReader(config)
+        gate.requireOpsReader(call, config)
         call.respondArtefact(policies)
     }
 }
 
-private fun ApplicationCall.requireOpsReader(config: OpsConfig) {
-    val caller = caller()
-    if (caller.roles.none(config.roles::contains) &&
-        !(caller.kind == TokenKind.SERVICE && caller.sub in config.readerSubjects)
-    ) {
+private suspend fun RoleGate.requireOpsReader(
+    call: ApplicationCall,
+    config: OpsConfig,
+) {
+    val caller = call.caller()
+    // A service that the installation names reads them as itself, whomever it asks for.
+    if (caller.kind == TokenKind.SERVICE && caller.sub in config.readerSubjects) return
+    if (holder(call, config.roles) == null) {
         throw AutomationException(ErrorCode.IDENTITY, "ops artefacts are not available to this caller")
     }
 }

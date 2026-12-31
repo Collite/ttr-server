@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.api.DecisionReaders
@@ -357,7 +358,7 @@ class SingleRecipeSpec :
                     routing {
                         authenticate(
                             AUTOMATION_AUTH,
-                        ) { whyRoutes(why, protocol, DecisionReaders(setOf("hartland-ops"), verifier)) }
+                        ) { whyRoutes(why, protocol, DecisionReaders(setOf("hartland-ops"), ownRoles(verifier))) }
                     }
                 }
                 val got =

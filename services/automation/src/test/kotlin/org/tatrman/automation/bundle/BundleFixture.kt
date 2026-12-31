@@ -4,6 +4,9 @@ package org.tatrman.automation.bundle
 import java.time.Duration
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.PersonIdent
+import org.tatrman.automation.identity.CallerVerifier
+import org.tatrman.automation.api.RoleGate
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.config.PreviewsConfig
 import org.tatrman.automation.engine.DeploymentDefinitions
@@ -129,6 +132,7 @@ object BundleFixture {
         deploymentDefinitions: DeploymentDefinitions? = null,
         refreshRoles: Set<String> = setOf("ops"),
         previewRefreshRoles: Set<String> = refreshRoles,
+        gate: RoleGate = ownRoles(CallerVerifier { error("no token of a person came with the call") }),
     ) = DescriptorSources(
         bundles = bundles,
         registry = Registry(ExecutorType.builtin()),
@@ -140,5 +144,6 @@ object BundleFixture {
         defaultDeadline = Duration.ofMinutes(2),
         deploymentDefinitions = deploymentDefinitions,
         previewRefreshRoles = previewRefreshRoles,
+        gate = gate,
     )
 }

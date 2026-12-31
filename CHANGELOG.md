@@ -49,6 +49,15 @@ outside this repo could notice is in.
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
   with the operation and the values. Both were refused with `501 workflow_not_supported` before. A client that reads `effects` has
   to know the new effect.
+- **`automation`: a workflow's graph and the running instances can be read.** `GET /automation/workflows/{name}/graph` answers the steps and
+  what leads from one to another, for what is served, for a preview, or for the bundle of a run. `GET /automation/instances` lists the runs with
+  the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
+  also sees the graph of their own preview. A migration builds two indexes on the table of runs.
+- **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
+  `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
+  sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing
+  changes. **Before the update:** a client that sends the header on these routes and relies on its own role needs
+  the role for the person, or leaves the header out.
 - **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
 - **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
