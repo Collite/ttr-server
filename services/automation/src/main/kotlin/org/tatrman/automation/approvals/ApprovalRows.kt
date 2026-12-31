@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.bundle.Approvable
+import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -27,6 +28,8 @@ class ApprovalRows(
     /** Every approval for which all that is given here holds. */
     data class Filter(
         val slot: String? = null,
+        /** The person whose preview it was. */
+        val person: PreviewPerson? = null,
         val obj: String? = null,
         val kind: String? = null,
         val fingerprint: String? = null,
@@ -64,6 +67,7 @@ class ApprovalRows(
             values.addAll(given)
         }
         filter.slot?.let { where("a.slot = ?", it) }
+        filter.person?.let { where("a.slot_issuer = ? AND a.slot_subject = ?", it.issuer, it.subject) }
         filter.obj?.let { where("a.object = ?", it) }
         filter.kind?.let { where("a.kind = ?", it) }
         filter.fingerprint?.let { where("$FINGERPRINT = ?", it) }

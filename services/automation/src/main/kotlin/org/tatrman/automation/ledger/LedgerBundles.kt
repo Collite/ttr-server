@@ -393,6 +393,8 @@ class LedgerBundles :
                 it[status] = "approved"
                 it[toolchain] = record.toolchain
                 it[slot] = record.slot
+                it[slotIssuer] = record.person?.issuer
+                it[slotSubject] = record.person?.subject
                 it[checks] = record.checks
                 it[scores] = record.scores
             }

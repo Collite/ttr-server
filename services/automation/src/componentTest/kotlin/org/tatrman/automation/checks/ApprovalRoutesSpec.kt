@@ -559,6 +559,20 @@ class ApprovalRoutesSpec :
             }
         }
 
+        "a rule set is refused when one of its recipes failed, also when another one passed" {
+            changed.withCases("recipe", "still_blocked", active("still_blocked", STATE))
+            changed.withCases("recipe", "block_before", active("block_before", STATE_BEFORE, route = "released"))
+            one { rig ->
+                val rules = rig.used("rule_set", "block_state", "still_blocked")
+                rig.checked("recipe:still_blocked", "recipe:block_before", slot = CheckRig.SLOT)
+                approve(rules).let {
+                    it.said shouldBe (409 to "check_failed")
+                    it.detail.pieces("failed") shouldBe listOf("recipe:block_before")
+                }
+                rig.rows().shouldBeEmpty()
+            }
+        }
+
         "a rule set and a context ask the verdicts of those that use them and have a case, and nothing without such" {
             changed.withCases("recipe", FITS, fits("as it was"))
             one { rig ->
@@ -720,6 +734,15 @@ class ApprovalRoutesSpec :
                     for (token in listOf(petra, olga)) get(path, token).status shouldBe 200
                     get(path, maya).said shouldBe (403 to "identity")
                 }
+                // The branch was somebody else's when this was approved.
+                suspend fun seen(token: String): Int {
+                    val list = get("$APPROVALS?slot=${CheckRig.SLOT}", token).json
+                    return list.getValue("approvals").jsonArray.size
+                }
+                seen(maya) shouldBe 1
+                rig.replica.rig.execute("UPDATE automation.approvals SET slot_subject = 'karel'")
+                seen(maya) shouldBe 0
+                for (token in listOf(petra, olga)) seen(token) shouldBe 1
             }
         }
 
@@ -880,15 +903,16 @@ class ApprovalRoutesSpec :
         }
     })
 
-/** A block that [recipe] finds active, with the [reads] it makes. */
+/** A block that [recipe] finds active, with the [reads] it makes; [route] is what is expected. */
 private fun active(
     recipe: String,
     reads: String,
+    route: String = "active",
 ) = goldenCase(
     "an active block",
     """{"recipe": "$recipe", "key": {"block_id": 7}}""",
     """{"decide": {"reads": {$reads}}}""",
-    """{"status": "done", "decisions": [{"step": "decide", "candidate": {"block_id": 7}, "route": "active"}]}""",
+    """{"status": "done", "decisions": [{"step": "decide", "candidate": {"block_id": 7}, "route": "$route"}]}""",
 )
 
 /** The routes of [rig] that a client, an approver and an operator meet, as the service mounts them. */

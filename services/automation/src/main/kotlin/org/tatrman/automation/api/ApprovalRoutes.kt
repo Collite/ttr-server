@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.tatrman.automation.approvals.ApprovalRows
 import org.tatrman.automation.approvals.PieceApprovals
 import org.tatrman.automation.bundle.Approver
+import org.tatrman.automation.bundle.previewPerson
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.workflow.RunRequest
@@ -61,8 +62,17 @@ fun Route.approvalRoutes(
         call.knows(FILTERS)
         val slot = call.one("slot")
         // Whoever sees every slot may ask for one that is gone; its approvals are still there.
-        if (!readers.seesAll(asker)) readers.at(asker, slot ?: RunRequest.MAIN)
-        val filter = ApprovalRows.Filter(slot, call.one("object"), call.one("kind"), call.one("fingerprint"))
+        val all = readers.seesAll(asker)
+        if (!all) readers.at(asker, slot ?: RunRequest.MAIN)
+        val filter =
+            ApprovalRows.Filter(
+                slot,
+                // The branch can have been somebody else's before.
+                asker.takeUnless { all }?.previewPerson(),
+                call.one("object"),
+                call.one("kind"),
+                call.one("fingerprint"),
+            )
         val (after, size) = call.after() to call.pageSize()
         call.respondJson(withContext(Dispatchers.IO) { rows.page(filter, after, size) })
     }

@@ -40,6 +40,8 @@ data class ApprovalRecord(
     val toolchain: String? = null,
     /** The slot whose bundle had the piece; null for an approval of the seeding route. */
     val slot: String? = null,
+    /** Of a preview the person it is of. */
+    val person: PreviewPerson? = null,
     /** The checks that it rests on, each with its `id` and its `slot`. */
     val checks: JsonArray = JsonArray(emptyList()),
     /** Of an LLM call how it did on each of its golden sets. */

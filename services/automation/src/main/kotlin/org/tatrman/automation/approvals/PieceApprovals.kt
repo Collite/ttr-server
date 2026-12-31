@@ -62,7 +62,8 @@ class PieceApprovals(
         by: String,
     ): Given {
         // Taken once: a preview can move while the check is looked up.
-        val bundle = slotted(asked.slot)
+        val at = slotted(asked.slot)
+        val bundle = at.bundle
         val piece = served(asked, bundle)
         rows.standing(piece)?.let { return Given(it, created = false) }
         val standing = checks.verdicts.standing(bundle, asked.slot)
@@ -80,6 +81,7 @@ class PieceApprovals(
                     note = asked.note,
                     toolchain = Approvables.toolchain(piece.kind, piece.name, piece.fingerprint, bundle),
                     slot = asked.slot,
+                    person = at.owner,
                     checks = JsonArray(passed.map(::json)),
                     scores =
                         passed.takeIf { piece.kind == CaseFile.LLM_CALL }?.single()?.let {
@@ -123,12 +125,12 @@ class PieceApprovals(
         }
     }
 
-    private fun slotted(slot: String): Bundle =
+    private fun slotted(slot: String): Bundles.Slotted =
         if (slot == RunRequest.MAIN) {
-            bundles.served
+            bundles.served?.let { Bundles.Slotted(it, null) }
                 ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
         } else {
-            bundles.previewOf(slot)?.bundle
+            bundles.previewOf(slot)
                 ?: throw RequestRefused(RequestErrorCode.SLOT_UNKNOWN, "there is no preview at this slot")
         }
 

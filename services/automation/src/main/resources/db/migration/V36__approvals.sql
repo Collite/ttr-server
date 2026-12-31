@@ -3,8 +3,13 @@
 -- nothing any more. Rows that are `superseded` already stay so.
 
 -- The slot whose bundle had the piece: `main` or a preview's branch. Null for an approval of the seeding route, and for one
--- of an earlier version.
+-- of an earlier version. Of a preview also the person it was of, who may read the approval: somebody else can have a branch
+-- of that name later.
 ALTER TABLE automation.approvals ADD COLUMN slot text;
+ALTER TABLE automation.approvals ADD COLUMN slot_issuer text;
+ALTER TABLE automation.approvals ADD COLUMN slot_subject text;
+ALTER TABLE automation.approvals ADD CONSTRAINT approvals_slot_person CHECK (
+    (slot_issuer IS NULL) = (slot_subject IS NULL) AND (slot_issuer IS NULL OR slot IS NOT NULL));
 -- The checks that it rests on, each with its slot: `[{"id": "…", "slot": "…"}]`. A rule set can rest on those of several
 -- recipes; a deployment rests on none.
 ALTER TABLE automation.approvals ADD COLUMN checks jsonb NOT NULL DEFAULT '[]'::jsonb;

@@ -185,6 +185,8 @@ object Approvals : Table("automation.approvals") {
 
     /** V36: what it was given on. */
     val slot = text("slot").nullable()
+    val slotIssuer = text("slot_issuer").nullable()
+    val slotSubject = text("slot_subject").nullable()
     val checks = json("checks")
     val scores = json("scores").nullable()
 
