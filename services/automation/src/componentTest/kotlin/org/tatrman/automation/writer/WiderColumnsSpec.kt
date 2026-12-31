@@ -2,11 +2,14 @@
 package org.tatrman.automation.writer
 
 import ch.qos.logback.classic.Level
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -22,6 +25,8 @@ import org.tatrman.automation.bundle.Checkout
 import org.tatrman.automation.bundle.RecipeLoader
 import org.tatrman.automation.bundle.completeWriterCatalogs
 import org.tatrman.automation.identity.AuthorMap
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.workflow.await
 import org.tatrman.ttr.metadata.model.ErSchema
 import java.sql.SQLException
 import java.time.Duration
@@ -69,13 +74,14 @@ class WiderColumnsSpec :
             RecipeLoader(AuthorMap(emptyMap()))
                 .load(Checkout(root, "master", "0123456789abcdef", "po", "po@example.org"), BundleKind.SERVED)
 
-        /** The bundle whose entity [name] has these types for its key `order_number` and for a new column `pieces`. */
+        /** [of], but its entity [name] has these types for its key `order_number` and for a new column `pieces`. */
         fun shaped(
             key: String,
             pieces: String,
             name: String = VERDICT,
+            of: Bundle = bundle,
         ): Bundle {
-            val er = bundle.model.schemas.getValue("er") as ErSchema
+            val er = of.model.schemas.getValue("er") as ErSchema
             val entity = er.entities.values.single { it.qname.name == name }
             val added =
                 entity.attributes.first().copy(
@@ -88,9 +94,12 @@ class WiderColumnsSpec :
             val attributes =
                 entity.attributes.map { if (it.qname.name.endsWith(".order_number")) it.copy(type = key) else it }
             val changed = entity.copy(attributes = attributes + added)
-            val schemas = bundle.model.schemas + ("er" to er.copy(entities = er.entities + (entity.qname to changed)))
-            return bundle.copy(model = bundle.model.copy(schemas = schemas))
+            val schemas = of.model.schemas + ("er" to er.copy(entities = er.entities + (entity.qname to changed)))
+            return of.copy(model = of.model.copy(schemas = schemas))
         }
+
+        /** The tables of two recipes, both with `pieces`. */
+        fun two(type: String) = shaped("int", type, OTHER, shaped("int", type))
 
         val us = Ddl(ds, { listOf("us") }, inUse = Duration.ofMillis(300))
 
@@ -101,6 +110,39 @@ class WiderColumnsSpec :
             "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = '$schema.$table'::regclass " +
                 "AND attname IN ('order_number', 'pieces') ORDER BY attname",
         )
+
+        /** Runs [block], and counts the tables that were written anew meanwhile. No rollback takes a count back. */
+        fun rewritten(block: () -> Unit): Int {
+            admin("CREATE SCHEMA counted")
+            admin("CREATE SEQUENCE counted.rewrites MINVALUE 0")
+            admin(
+                "CREATE FUNCTION counted.one() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS " +
+                    "'BEGIN PERFORM nextval(''counted.rewrites''); END'",
+            )
+            admin("CREATE EVENT TRIGGER counted ON table_rewrite EXECUTE FUNCTION counted.one()")
+            try {
+                block()
+                return LedgerTestDb.db.getDataSource().connection.use { c ->
+                    c.query("SELECT nextval('counted.rewrites')") { it.getInt(1) }.single()
+                }
+            } finally {
+                admin("DROP SCHEMA counted CASCADE")
+            }
+        }
+
+        fun waits(on: String) =
+            strings("SELECT 1 FROM pg_locks WHERE NOT granted AND $on").isNotEmpty().takeIf { it }
+
+        /** As the service has it: what is not said otherwise runs in REPEATABLE READ. */
+        fun servicePool() =
+            HikariDataSource(
+                HikariConfig().apply {
+                    dataSource = ds
+                    maximumPoolSize = 3
+                    isAutoCommit = false
+                    transactionIsolation = "TRANSACTION_REPEATABLE_READ"
+                },
+            )
 
         fun row(
             number: Any,
@@ -137,6 +179,10 @@ class WiderColumnsSpec :
                         }
                     types() shouldBe listOf(to.second, to.second)
                     rows() shouldBe before
+                    strings(
+                        "SELECT attname FROM pg_stats WHERE schemaname = 'us' AND tablename = '$VERDICT' " +
+                            "AND attname IN ('order_number', 'pieces') ORDER BY attname",
+                    ) shouldBe listOf("order_number", "pieces")
                     said shouldBe
                         listOf("order_number", "pieces").map {
                             "automation: us.$VERDICT.$it is ${to.second} now and was ${from.second}"
@@ -210,9 +256,9 @@ class WiderColumnsSpec :
             sql("CREATE MATERIALIZED VIEW reports.a_day AS SELECT as_of, pieces FROM us.$VERDICT")
             val e = shouldThrow<AutomationException> { us.refresh(shaped("bigint", "bigint")) }
             e.code shouldBe ErrorCode.BUNDLE_INVALID
-            e.message!! shouldContain
-                "the column us.$VERDICT.pieces has to become bigint and is integer, and the view reports.a_day, " +
-                "reports.pieces reads it"
+            e.message!! shouldBe
+                "the column us.$VERDICT.pieces has to become bigint and is integer, and is used by: " +
+                "materialized view reports.a_day, view reports.pieces. Drop that, refresh, and create it again"
             types() shouldBe listOf("integer", "integer")
             sql("DROP VIEW reports.pieces")
             sql("DROP MATERIALIZED VIEW reports.a_day")
@@ -221,18 +267,79 @@ class WiderColumnsSpec :
             strings("SELECT count::text FROM reports.by_route") shouldBe listOf("1")
         }
 
-        "a trigger that reads the column refuses the refresh as well" {
+        "a trigger and a policy that read the column refuse the refresh as well" {
             us.refresh(shaped("int", "int"))
             sql(
                 "CREATE TRIGGER told BEFORE INSERT ON us.$VERDICT FOR EACH ROW WHEN (NEW.pieces > 5) " +
                     "EXECUTE FUNCTION us.automation_verdict_immutable()",
             )
-            val e = shouldThrow<AutomationException> { us.refresh(shaped("int", "bigint")) }
+            sql("CREATE POLICY few ON us.$VERDICT USING (pieces < 5)")
+            val e = shouldThrow<AutomationException> { us.refresh(shaped("bigint", "bigint")) }
             e.code shouldBe ErrorCode.BUNDLE_INVALID
-            e.message!! shouldContain "the column us.$VERDICT.pieces has to become bigint"
-            e.message!! shouldContain "trigger told"
+            // The key becomes wider too, and nothing uses it.
+            e.message!! shouldBe
+                "the column us.$VERDICT.pieces has to become bigint and is integer, and is used by: " +
+                "policy few on table us.$VERDICT, trigger told on table us.$VERDICT. Drop that, refresh, " +
+                "and create it again"
+            types() shouldBe listOf("integer", "integer")
+        }
+
+        "what only the database knows of refuses the refresh with the database's own words" {
+            us.refresh(shaped("int", "int"))
+            sql("CREATE SCHEMA reports")
+            sql("CREATE TABLE reports.kept (of us.$VERDICT)")
+            val (e, said) =
+                Logged(Level.INFO).use {
+                    shouldThrow<AutomationException> { us.refresh(shaped("int", "bigint")) } to it.of(Ddl::class.java)
+                }
+            said.shouldBeEmpty()
+            e.code shouldBe ErrorCode.BUNDLE_INVALID
+            e.message!! shouldContain "the table us.$VERDICT has to become wider, and the database does not change it"
+            e.message!! shouldContain "kept.of"
             e.message!! shouldNotContain "\n"
             types() shouldBe listOf("integer", "integer")
+        }
+
+        "whatever is in the way of one table is found before another is written anew, and all of it is named" {
+            for ((free, viewed) in listOf(VERDICT to OTHER, OTHER to VERDICT)) {
+                withClue("a view over $viewed") {
+                    for (schema in listOf("us", "reports")) admin("DROP SCHEMA IF EXISTS $schema CASCADE")
+                    us.refresh(two("int"))
+                    sql("CREATE SCHEMA reports")
+                    sql("CREATE VIEW reports.first AS SELECT pieces FROM us.$viewed")
+                    rewritten {
+                        shouldThrow<AutomationException> { us.refresh(two("bigint")) }
+                            .message!! shouldContain "us.$viewed.pieces"
+                    } shouldBe 0
+                    sql("CREATE VIEW reports.second AS SELECT pieces FROM us.$free")
+                    val both = shouldThrow<AutomationException> { us.refresh(two("bigint")) }.message!!
+                    for (name in listOf("us.$viewed.pieces", "reports.first", "us.$free.pieces", "reports.second")) {
+                        both shouldContain name
+                    }
+                    sql("DROP SCHEMA reports CASCADE")
+                    rewritten { us.refresh(two("bigint")) } shouldBe 2
+                    for (table in listOf(free, viewed)) types(table = table).last() shouldBe "bigint"
+                }
+            }
+        }
+
+        "whatever is in use costs no work: another table that grows, and the view of the approvals" {
+            us.refresh(two("int"))
+            for (used in listOf(VERDICT, OTHER, "approvals")) {
+                withClue(used) {
+                    ds.connection.use { reader ->
+                        reader.autoCommit = false
+                        reader.createStatement().use { it.executeQuery("SELECT * FROM us.$used").close() }
+                        rewritten {
+                            val e = shouldThrow<AutomationException> { us.refresh(two("bigint")) }
+                            e.code shouldBe ErrorCode.REFRESH_IN_PROGRESS
+                            e.message!! shouldContain "us.$used has to change and is in use"
+                        } shouldBe 0
+                        reader.rollback()
+                    }
+                }
+            }
+            rewritten { us.refresh(two("bigint")) } shouldBe 2
         }
 
         "a table that is in use refuses the refresh for now, and nothing of it has changed" {
@@ -241,7 +348,11 @@ class WiderColumnsSpec :
             ds.connection.use { reader ->
                 reader.autoCommit = false
                 reader.createStatement().use { it.executeQuery("SELECT * FROM us.$VERDICT").close() }
+                val began = System.nanoTime()
                 val e = shouldThrow<AutomationException> { us.refresh(shaped("bigint", "bigint")) }
+                withClue("it waits as long as it is told") {
+                    Duration.ofNanos(System.nanoTime() - began) shouldBeLessThan Duration.ofSeconds(5)
+                }
                 e.code shouldBe ErrorCode.REFRESH_IN_PROGRESS
                 e.message!! shouldContain "us.$VERDICT"
                 e.message!! shouldNotContain "ALTER"
@@ -249,6 +360,103 @@ class WiderColumnsSpec :
             }
             types() shouldBe listOf("integer", "integer")
             us.refresh(shaped("bigint", "bigint"))
+            types() shouldBe listOf("bigint", "bigint")
+        }
+
+        "a refresh and a report that wait for each other: the refresh is refused for now" {
+            us.refresh(two("int"))
+            val patient = Ddl(ds, { listOf("us") }, inUse = Duration.ofSeconds(20))
+            // The refresh is to find out first, so the report does not look for a while; only a superuser may set it.
+            LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { report ->
+                report.autoCommit = false
+                report.createStatement().use { sql ->
+                    sql.execute("SET deadlock_timeout = '15s'")
+                    val (first, second) =
+                        bundle.recipes.values
+                            .mapNotNull { it.recipe.verdictSchema?.entity }
+                            .filter { it == VERDICT || it == OTHER }
+                    sql.executeQuery("SELECT * FROM us.$second").close()
+                    val refresh =
+                        CompletableFuture.supplyAsync {
+                            shouldThrow<AutomationException> { patient.refresh(two("bigint")) }
+                        }
+                    await("the refresh waits for us.$second") { waits("relation = 'us.$second'::regclass") }
+                    sql.executeQuery("SELECT * FROM us.$first").close()
+                    val e = refresh.get(20, TimeUnit.SECONDS)
+                    e.code shouldBe ErrorCode.REFRESH_IN_PROGRESS
+                    e.message!! shouldContain "us.$second has to change and is in use"
+                }
+                report.rollback()
+            }
+            us.refresh(two("bigint"))
+        }
+
+        "a refresh that waited behind another one sees what that one changed, on the service's kind of pool" {
+            for ((was, wanted) in listOf("int" to "bigint", "smallint" to "int")) {
+                withClue("$was, which the other one makes bigint, and $wanted is wanted") {
+                    admin("DROP SCHEMA IF EXISTS us CASCADE")
+                    us.refresh(shaped(was, was))
+                    row(1, 2)
+                    servicePool().use { pool ->
+                        ds.connection.use { other ->
+                            other.autoCommit = false
+                            other.createStatement().use { it.execute("SELECT pg_advisory_xact_lock(1096107092)") }
+                            Logged(Level.INFO).use { logged ->
+                                val refresh =
+                                    CompletableFuture.runAsync {
+                                        Ddl(pool, { listOf("us") }).refresh(shaped(wanted, wanted))
+                                    }
+                                await("the refresh waits") { waits("locktype = 'advisory'") }
+                                other.createStatement().use {
+                                    it.execute(
+                                        "ALTER TABLE us.$VERDICT ALTER COLUMN order_number TYPE bigint, " +
+                                            "ALTER COLUMN pieces TYPE bigint",
+                                    )
+                                }
+                                other.commit()
+                                refresh.get(20, TimeUnit.SECONDS)
+                                logged.of(Ddl::class.java).shouldBeEmpty()
+                            }
+                        }
+                    }
+                    types() shouldBe listOf("bigint", "bigint")
+                    rows() shouldBe listOf("1 2 release")
+                }
+            }
+        }
+
+        "statistics that cannot be made anew are told, and the refresh is done" {
+            us.refresh(shaped("int", "int"))
+            row(1, 2)
+            ds.connection.use { reader ->
+                reader.autoCommit = false
+                reader.createStatement().use { it.executeQuery("SELECT * FROM us.$VERDICT").close() }
+                ds.connection.use { next ->
+                    next.autoCommit = false
+                    Logged().use { logged ->
+                        val refresh =
+                            CompletableFuture.runAsync {
+                                Ddl(ds, { listOf("us") }, inUse = Duration.ofSeconds(4))
+                                    .refresh(shaped("bigint", "bigint"))
+                            }
+                        val table = "relation = 'us.$VERDICT'::regclass"
+                        await("the refresh waits") { waits(table) }
+                        // Gets the table right behind the refresh, keeps it, and lets everybody read and write.
+                        val taken =
+                            CompletableFuture.runAsync {
+                                next.createStatement().use {
+                                    it.execute("LOCK TABLE us.$VERDICT IN SHARE UPDATE EXCLUSIVE MODE")
+                                }
+                            }
+                        await("the next one waits") { waits("$table AND mode = 'ShareUpdateExclusiveLock'") }
+                        reader.rollback()
+                        taken.get(20, TimeUnit.SECONDS)
+                        refresh.get(20, TimeUnit.SECONDS)
+                        logged.of(Ddl::class.java).single() shouldContain "us.$VERDICT has no statistics"
+                    }
+                    next.rollback()
+                }
+            }
             types() shouldBe listOf("bigint", "bigint")
         }
 
@@ -300,3 +508,6 @@ class WiderColumnsSpec :
     })
 
 private const val VERDICT = "release_order_verdict"
+
+/** Another recipe's table. */
+private const val OTHER = "settle_verdict"

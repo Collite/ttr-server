@@ -18,8 +18,10 @@ outside this repo could notice is in.
 
 - **`automation`: a column of whole numbers in a verdict table can become wider.** When the entity has `bigint` where the table has
   `integer`, the refresh changes the table, and all rows stay. Before, such a commit was `422 bundle-invalid`. The table is
-  written anew and is locked meanwhile; a view over the column has to be dropped first. **Update `automation` to this version before you
-  compile with a compiler that writes such a type.** More in the [reference](docs/reference/units/automation.md#the-verdict-table).
+  written anew and is locked meanwhile, so do not restart the service before the refresh is answered; a view over the column has to be
+  dropped first. A commit that does not fit the tables is refused with all that is in the way, not with the first of it. **Update
+  `automation` to this version before you compile with a compiler that writes such a type.** More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
   connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
   exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**

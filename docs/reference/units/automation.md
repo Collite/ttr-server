@@ -1010,18 +1010,27 @@ a rule set loses a named value or changes its type. Drop or rename the table the
 bundle of an older compiler loads too.
 
 - **The whole table is written anew, in one transaction, and until it ends that table is locked:** for every reader and writer, also
-  outside this service. A `decide` of its recipe waits, within its own time, and so does a view or a report over the table. The tables of
-  other recipes that the same refresh has changed already are locked as well; everything else goes on. The new copy needs its space on
-  the disk beside the old one.
-- **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. Another refresh is
-  `409 refresh-in-progress` meanwhile, and on another replica it waits. The service answers its probes all the while and serves the bundle of
-  before. A replica that has no bundle yet, at the very first start against tables that are there, takes no request until it is done.
-- **When the table is in use** for more than five seconds, the refresh is `409 refresh-in-progress` and names the table. The bundle that was
-  served stays served. Send the refresh again.
+  outside this service. A `decide` of its recipe waits, within its own time, and so does a view or a report over the table. All tables that
+  one refresh makes wider are locked together, and so is the view `approvals` of their schemas. Everything else goes on while the worker
+  has a connection free: each read that waits holds one, and it has 10 for a connection id by default. The new copy needs its space on the
+  disk beside the old one.
+- **Before the first table is written, the refresh looks at all of them and takes every lock.** So a refusal comes before the
+  work, and it names all that is in the way.
+- **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. A client or a gateway with a
+  shorter time-out gets no answer, and the refresh goes on. The service answers its probes all the while and serves the bundle of before.
+  Another refresh is `409 refresh-in-progress` meanwhile. On another replica it waits, for `engine.longestStepSeconds` and 30 seconds
+  (150 seconds by default), and then fails with a `500`; send it again when the first one is done.
+- **Do not restart the service meanwhile.** A replica that starts waits for the change before it serves a bundle, and so does every request
+  to it, although `/ready` says that it is ready. The database does not notice at once that a replica is gone, and goes on with its change.
+- **When a table is in use** for more than five seconds, the refresh is `409 refresh-in-progress` and names the table. The bundle that was
+  served stays served. Send the refresh again. During these seconds whoever asks for the table after the refresh waits too.
 - **A view over the column refuses the refresh** with `422 bundle-invalid`, which names the column and the view: drop the view, refresh, and
-  create it again. A trigger or a policy that uses the column does the same.
-- **A connection that has read the column often** can get one error for its next read of it (`cached plan must not change result type`),
-  and then reads on.
+  create it again. A trigger, a policy, a function or a publication that uses the column does the same.
+- **A connection of the worker that has read the column often** can get one error for its next read of it (`cached plan must not change
+  result type`), and then reads on. When the key's column became wider, that read can be the one of a `decide`, which then fails: once for
+  each such connection at the most. To avoid it, start the worker again after the change.
+- **After the change** the service has the database count the statistics of these tables anew (`ANALYZE`). When that fails, the refresh is
+  done all the same, and the log has a line at `WARN`: run it by hand.
 
 | Column | |
 |---|---|
