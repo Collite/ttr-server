@@ -7,8 +7,11 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.runner.Table
+import org.tatrman.automation.workflow.RecordedDecision
 import org.tatrman.ttrp.cases.CaseFile
 import org.tatrman.ttrp.cases.CaseValue
 import java.math.BigDecimal
@@ -16,7 +19,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
-/** The values of a case in the types of the columns they answer for, the same types as a recorded decision is read with. */
+/** The values of a case in the types of the columns they answer for, as a recorded decision is read. */
 class CaseValuesSpec :
     StringSpec({
         /** `v:` of a case's request; the value stands in line 6. */
@@ -57,13 +60,19 @@ class CaseValuesSpec :
                 Triple("\"Infinity\"", "real", Double.POSITIVE_INFINITY),
                 Triple("\"-Infinity\"", "double", Double.NEGATIVE_INFINITY),
                 Triple("\"NaN\"", "float", Double.NaN),
+                Triple("NaN", "double", Double.NaN),
+                Triple("-1.5e2", "decimal", BigDecimal("-150")),
                 Triple("true", "bool", true),
                 Triple("false", "boolean", false),
                 Triple("2026-12-30", "date", LocalDate.of(2026, 12, 30)),
                 Triple("\"2026-12-30\"", "date", LocalDate.of(2026, 12, 30)),
                 Triple("\"2026-12-30T08:00:00\"", "timestamp", LocalDateTime.of(2026, 12, 30, 8, 0)),
                 Triple("\"2026-12-30T08:00:00Z\"", "datetime", LocalDateTime.of(2026, 12, 30, 8, 0)),
+                Triple("\"2026-12-30T08:00:00+01:00\"", "timestamp", LocalDateTime.of(2026, 12, 30, 7, 0)),
                 Triple("\"2026-12-30T08:00:00Z\"", "timestamptz", OffsetDateTime.parse("2026-12-30T08:00:00Z")),
+                // The same instant is the same value.
+                Triple("\"2026-12-30T09:00:00+01:00\"", "timestamptz", OffsetDateTime.parse("2026-12-30T08:00:00Z")),
+                Triple("\"2026-12-30T08:00:00\"", "timestamptz", OffsetDateTime.parse("2026-12-30T08:00:00Z")),
                 // A text stays what is written, quoted or not.
                 Triple("007", "text", "007"),
                 Triple("40.10", "text", "40.10"),
@@ -90,6 +99,14 @@ class CaseValuesSpec :
                 "7.5" to "bigint",
                 "9223372036854775808" to "bigint",
                 "zq-1" to "decimal",
+                // No numbers of JSON, which an answer is.
+                "0771" to "int",
+                "+77.1" to "decimal",
+                ".771" to "float",
+                "0x771" to "bigint",
+                // The database's driver would bind it as a null, without a word.
+                "7${"1".repeat(38)}" to "decimal",
+                "771e400" to "float",
                 "zq-half" to "float",
                 "yes" to "bool",
                 "TRUE!" to "boolean",
@@ -100,6 +117,7 @@ class CaseValuesSpec :
                 "[zq-list]" to "text",
                 "{ zq: map }" to "text",
                 "[7]" to "bigint",
+                "\"zq\\0\"" to "text",
             )) {
                 val refused =
                     withClue("$written as $type") {
@@ -113,6 +131,25 @@ class CaseValuesSpec :
                     refused.message shouldNotContain "zq"
                     // The parser's own message has the value.
                     refused.cause shouldBe null
+                }
+            }
+        }
+
+        "a type is read as in a recorded decision, under each of its names" {
+            for ((json, types) in listOf(
+                "7" to listOf("int", "integer", "bigint", "decimal", "numeric", "float", "double", "real"),
+                "40.10" to listOf("decimal", "numeric", "float", "double", "real"),
+                "true" to listOf("bool", "boolean"),
+                "\"2026-12-30\"" to listOf("date", "text"),
+                "\"2026-12-30T08:00:00Z\"" to listOf("timestamp", "datetime", "timestamptz", "varchar"),
+                "\"BIGINT\"" to listOf("text", "uuid", "char"),
+            )) {
+                for (type in types.flatMap { listOf(it, it.uppercase()) }) {
+                    withClue("$json as $type") {
+                        val row = Json.parseToJsonElement("[$json]").jsonArray
+                        val recorded = RecordedDecision.row(columns("it" to type), row).single()
+                        CaseValues.of(value(json), type) shouldBe recorded
+                    }
                 }
             }
         }
@@ -151,6 +188,16 @@ class CaseValuesSpec :
         "an answer without rows lacks no column" {
             val read = columns("id" to "bigint", "said" to "text")
             CaseValues.table(rows("[]"), read) shouldBe Table(read, emptyList())
+        }
+
+        "a column that the read does not have fails by its name, and its value is not told" {
+            shouldThrow<CaseValueException> {
+                CaseValues.table(rows("[{ id: 1 }, { id: 2, sayd: zq-text }]"), columns("id" to "bigint"))
+            }.let {
+                it.message shouldContain "`sayd`"
+                it.message shouldNotContain "zq"
+                it.line shouldBe 6
+            }
         }
 
         "a value of a row that does not fit names its column too" {
