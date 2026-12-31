@@ -248,9 +248,9 @@ class Checks(
     }
 
     /**
-     * The last score that a finished check has of the golden set [item] of a call that is to be measured: of the same
-     * text, the same set and the same schema, in whatever slot. It has the id of the check that measured it. Which
-     * cases were wrong is there alone, and goes with its protocols. Null without one, or when nobody asks for the call.
+     * The last score that a finished check has measured of the golden set [item] of a call that is to be measured: of
+     * the same text, the same set and the same schema, in whatever slot. It has the id of that check. Which cases were
+     * wrong is there alone, and goes with its protocols. Null without one, or when nobody asks for the call.
      */
     private fun scored(
         c: Connection,
@@ -267,15 +267,16 @@ class Checks(
                     "AND i.piece = p.name AND i.fingerprint = p.fingerprint " +
                     "WHERE p.kind = ? AND p.name = ? AND p.fingerprint = ? AND k.state = 'done' " +
                     "AND i.kind = 'golden_set' AND i.sha256 = ? AND i.form = ? AND i.passed " +
-                    "ORDER BY k.ended_at DESC, k.id LIMIT 1",
+                    // One that was itself taken over is older than its check. Sets are measured in the order in which
+                    // their checks began, and a check can end late by its other cases.
+                    "AND i.outcome -> '$MEASURED_BY' IS NULL ORDER BY k.started_at DESC, k.id LIMIT 1",
                 CaseFile.LLM_CALL,
                 item.piece.name.name,
                 item.piece.fingerprint,
                 item.sha256,
                 form,
             ) { row ->
-                // One that was itself taken over has the first check's id already.
-                JsonObject(mapOf(MEASURED_BY to JsonPrimitive(row.getString(1))) + json(row.getString(2)) as JsonObject)
+                JsonObject(json(row.getString(2)) as JsonObject + (MEASURED_BY to JsonPrimitive(row.getString(1))))
             }.singleOrNull()
     }
 

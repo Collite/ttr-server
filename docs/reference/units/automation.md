@@ -1790,7 +1790,7 @@ expected. It travels with the piece, in the `tests/` of its bundle. A check runs
   until each has one. When nothing differs, the check is `done` with empty lists.
 - **`measure`** names LLM calls whose [golden sets](#the-golden-set-of-an-llm-call) are to be measured beside the pieces that the service
   finds, changed or not: `{"slot": "model/pricing/12", "measure": [{"llmCall": "order_remark_type", "model": "small-7"}]}`. It goes only
-  without `pieces`. An entry lets the texts go to its model and to no other, and what is measured already is not sent again, so a
+  without `pieces`. An entry lets the texts go to its model, and what is measured already is not sent again, so a
   pipeline can send the same entries each time. While a change of the model is on its way, name the call twice, once with each. An entry for
   a call that the slot does not have is `404 piece_unknown`: take it out with the change that removes the call.
 - **While no `main` is served,** no preview is checked: `503 bundle_not_loaded`.
@@ -1878,10 +1878,11 @@ sends as the call declares, and counts the texts that were answered as expected:
   bundle asks. For any other the entry has a `reason`, and nothing is sent. Whoever names the call in `pieces` lets its texts go to that
   model, approved or not. An entry of `measure` does so for the model that it names: when the call asks another one, nothing is sent and
   `reason` has both. It takes nothing away: a model that an approved call asks is asked as without the entry.
-- **What is measured already.** For a call of `measure` the last score that a finished check of any slot has is taken over, for each set
-  by itself, when the text of the call, the set and the `form` are the same. Then nothing is sent, whatever model the entry names, and the score has
-  `checkId`, the check that measured it. Which texts were `wrong` is in that check's answer. A score that is taken over counts for
-  `passed` and for an approval like any other. A call in `pieces`, and a changed one that no entry names, is measured each time; so name
+- **What is measured already.** For a call of `measure` the last score that a finished check of any slot has measured itself is taken over, for
+  each set by itself, when the text of the call, the set and the `form` are the same. The last is that of the check that began last, and
+  a score that was taken over is never the source of another. Then nothing is sent, whatever model the entry names, and the score has
+  `checkId`, the check that measured it. Which texts were `wrong` is in that check's answer, for whoever may read that check. A score that
+  is taken over counts for `passed` and for an approval like any other. A call in `pieces`, and a changed one that no entry names, is measured each time; so name
   it in `pieces` when you want a new number, for instance after the provider has changed the model behind its name.
 - **`passed` for an LLM call** is a finished measurement of each of its sets, whatever the number is. Whether it is enough says the person
   who [approves](#an-approval) the call.

@@ -197,6 +197,29 @@ class MeasuredCallsSpec :
             }
         }
 
+        "a score that was taken over hides no later measurement, whichever of the checks ended last" {
+            alike(wait("one"))
+            rig { rig ->
+                rig.named()
+                val copy = rig.begun(ENTRY, slot = "main").also { rig.done(it) }
+                rig.gateway.says("""{"remark_type": "no_request"}""")
+                val second = rig.named()
+
+                // As when the other two still had cases to run while the second one measured.
+                fun later(
+                    time: String,
+                    of: String,
+                ) = rig.replica.rig.execute("UPDATE automation.checks SET $time = $time + interval '1 hour' WHERE $of")
+                later("ended_at", "id <> '$second'") shouldBe 2
+                later("started_at", "id = '$copy'") shouldBe 1
+                val score = rig.measured(ENTRY).scores().single()
+                withClue("$score") {
+                    score.right() shouldBe 0
+                    score.text("checkId") shouldBe "$second"
+                }
+            }
+        }
+
         "of two sets the changed one alone is sent, and only to the model that the entry names" {
             changed.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
             changed.withCases(CALL, REMARK_TYPE, wait("two"), of = WORKFLOW)
