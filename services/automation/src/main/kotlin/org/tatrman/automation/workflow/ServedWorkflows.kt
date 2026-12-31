@@ -15,6 +15,7 @@ import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.query
+import org.tatrman.automation.ledger.RUN_KIND_CHECK
 import org.tatrman.automation.staging.StagingStore
 import java.sql.Connection
 import java.util.UUID
@@ -88,7 +89,15 @@ object NotBuilt : Performers {
 class ServedWorkflows(
     private val bundles: Bundles,
     private val performers: Performers,
+    /** For the runs of a check, which a golden case answers: they reach nothing outside. */
+    private val checking: Performers = NotBuilt,
 ) : Workflows {
+    /** What a run is performed from. */
+    private class Pinned(
+        val bundle: Bundle,
+        val performers: Performers,
+    )
+
     /** With the service's own processes, which are there before any bundle is. */
     override fun all(): List<Workflow> =
         listOf(SingleRecipe.workflow(null), DirectProcess.workflow(null)) + bundles.served?.workflows().orEmpty()
@@ -104,14 +113,15 @@ class ServedWorkflows(
         val direct = if (processKey == DirectProcess.PROCESS) direct(run) else null
         // It is of no bundle, and is pinned to none.
         direct?.raw?.let { return if (activity == DirectProcess.STEP) raw(it) else null }
-        val bundle = pinned(run)
+        val pinned = pinned(run)
+        val bundle = pinned.bundle
         val (piece, step) =
             when {
                 direct != null -> call(bundle, direct, activity)
                 processKey == SingleRecipe.PROCESS -> recipe(run, bundle, activity)
                 else -> bundle.stepAt(processKey, activity)
             } ?: return null
-        val bound = performers.within(bundle)
+        val bound = pinned.performers.within(bundle)
         val performer = bound.of(step.kind)
         // The load refuses a call that does not say it; should one come here, it is not repeated.
         val write = step.writes ?: (step.kind == WorkflowStep.CALL)
@@ -124,7 +134,7 @@ class ServedWorkflows(
             evaluates = bound.evaluates(run, piece, step),
             awaitsApproval = write && step.needsApproval,
             name = step.name,
-        ) { performer.perform(place(run, bundle, piece, it.path), step, it) }
+        ) { performer.perform(place(run, pinned, piece, it.path), step, it) }
     }
 
     override fun end(
@@ -135,12 +145,13 @@ class ServedWorkflows(
     ): WorkflowEnd? {
         // A direct call returns nothing.
         if (processKey == DirectProcess.PROCESS) return null
-        val bundle = pinned(run)
+        val pinned = pinned(run)
         val (piece, end) =
-            bundle.pieces.values.firstNotNullOfOrNull { piece -> piece.endAt(processKey, event)?.let { piece to it } }
-                ?: return null
+            pinned.bundle.pieces.values.firstNotNullOfOrNull { piece ->
+                piece.endAt(processKey, event)?.let { piece to it }
+            } ?: return null
         if (end.kind != WorkflowStep.RETURN) return WorkflowEnd.Fail(end.message.orEmpty())
-        val place = place(run, bundle, piece, path)
+        val place = place(run, pinned, piece, path)
         return WorkflowEnd.Return { c -> returned(c, run, place, end, path) }
     }
 
@@ -195,27 +206,29 @@ class ServedWorkflows(
         activity: String,
         path: String,
     ): Int {
-        val bundle = pinned(run)
+        val pinned = pinned(run)
         val (piece, loop) =
-            checkNotNull(bundle.stepAt(processKey, activity)) { "process $processKey has no loop at $activity" }
-        val place = place(run, bundle, piece, path)
-        return Loops.rounds(EngineInternals.connection(), run, place, loop, performers.within(bundle).maxRounds)
+            checkNotNull(pinned.bundle.stepAt(processKey, activity)) { "process $processKey has no loop at $activity" }
+        val place = place(run, pinned, piece, path)
+        val most = pinned.performers.within(pinned.bundle).maxRounds
+        return Loops.rounds(EngineInternals.connection(), run, place, loop, most)
     }
 
     /** Of the step or the end at [path] of [piece]; that one need not be of the bundle when it is the run's own. */
     private fun place(
         run: UUID,
-        bundle: Bundle,
+        pinned: Pinned,
         piece: LoadedPiece?,
         path: String,
     ): Place {
-        if ('/' !in path) return Place(checkNotNull(piece), performers.sets)
+        val sets = pinned.performers.sets
+        if ('/' !in path) return Place(checkNotNull(piece), sets)
         val root =
             EngineInternals
                 .connection()
                 .query("SELECT workflow FROM automation.runs WHERE id = ?", run) { it.getString(1) }
                 .single()
-        return Place.of(bundle, root, path, performers.sets)
+        return Place.of(pinned.bundle, root, path, sets)
     }
 
     override fun called(
@@ -224,6 +237,7 @@ class ServedWorkflows(
         activity: String,
     ): String? =
         pinned(run)
+            .bundle
             .stepAt(processKey, activity)
             ?.second
             ?.workflow
@@ -282,14 +296,16 @@ class ServedWorkflows(
     }
 
     /** Read on the engine's connection: the run's row may not have been committed yet. */
-    private fun pinned(run: UUID): Bundle {
-        val id =
+    private fun pinned(run: UUID): Pinned {
+        val (id, kind) =
             EngineInternals
                 .connection()
-                .query("SELECT bundle_id FROM automation.runs WHERE id = ?", run) { it.getString(1) }
-                .singleOrNull()
+                .query("SELECT bundle_id, kind FROM automation.runs WHERE id = ?", run) {
+                    it.getString(1) to it.getString(2)
+                }.single()
         checkNotNull(id) { "the run $run is pinned to no bundle" }
-        return checkNotNull(bundles.bundle(id)) { "the bundle $id has no stored files" }
+        val bundle = checkNotNull(bundles.bundle(id)) { "the bundle $id has no stored files" }
+        return Pinned(bundle, if (kind == RUN_KIND_CHECK) checking else performers)
     }
 
     private fun Bundle.stepAt(

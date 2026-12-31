@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
+  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts or in their cases, and `GET
+  /automation/checks/{checkId}` says which passed and how the others differ. Every read, write and question to an LLM is answered from
+  the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
+  is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and
+  `checks.maxFileBytes`. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would take a check's run for one
+  that nobody ends. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
@@ -103,6 +110,10 @@ outside this repo could notice is in.
   the service does not start. It is at least 65,536: an installation with a smaller message size has to raise that one first.
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
+- **`automation`: a decision keeps the rows that only an LLM was asked about,** and the golden case of its run has them. A run of 0.14.0 or
+  0.15.0 did not keep them, so a case of it cannot be checked, also when a later version makes the case: make a new run and take its case.
+  The rows are kept with those that the rule set read, in the run's protocol or in the staging store, and count towards
+  `staging.maxOutputBytes` as they do. The prompts were in the protocol already.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
   row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
   rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.
@@ -122,6 +133,18 @@ outside this repo could notice is in.
   Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
   `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
   and they have no effect. No table changes.
+- **`automation`, `metadata`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.4.** Bundles that 0.23.3 compiled still load,
+  with one exception. If a binding, a relation or a foreign key of your model names something with a package of several parts, such as
+  `shop.model.db.dbo.orders`, an operation whose query reads it has another fingerprint, and a new commit with its workflow is
+  `422 bundle-invalid` until the workflow is compiled and approved again. A recipe and a shared query that read it still load, and
+  need a new approval after their next build.
+  **Before the update look in your model for two things that are errors now:**
+  - **A file that declares a package whose second or later part is the name of a schema** (`db`, `er`, `cnc`, `ws`, `obj` or `world`),
+    such as `shop.db`. `metadata` does not take such a model, unless `METADATA_STRICT_SWAP` is `false`: a refresh keeps the one
+    before, and after a start the service is not ready. `automation` warns, and refuses the commit with `422 bundle-invalid` where the
+    package stands in `automation/` or in a file with a world. Give that part another name.
+  - **A parameter of a `def template_list` that is not `int`, `decimal`, `date`, `timestamp` or `bool`.** `metadata` does not take such
+    a model either, and `automation` refuses the commit.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every

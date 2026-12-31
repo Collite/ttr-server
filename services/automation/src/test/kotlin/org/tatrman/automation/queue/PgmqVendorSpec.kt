@@ -85,6 +85,7 @@ class PgmqVendorSpec :
                     "V32__instances.sql",
                     "V33__operators_views.sql",
                     "V34__review_items.sql",
+                    "V35__checks.sql",
                     "V36__protocol_retention.sql",
                 )
         }

@@ -24,6 +24,7 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -149,11 +150,24 @@ const val RUN_KIND_WORKFLOW = "workflow"
 const val RUN_KIND_CALL = "call"
 const val RUN_KIND_RAW = "raw"
 
-/** The runs that the workflow engine takes through their steps. Each ends by its own deadline, there. */
-val ENGINE_RUN_KINDS = listOf(RUN_KIND_WORKFLOW, RUN_KIND_CALL, RUN_KIND_RAW)
+/** One golden case of a check. Whoever asked for the check reads that one, and nobody the run. */
+const val RUN_KIND_CHECK = "check"
+
+/** The runs that somebody asked for and that the workflow engine takes through their steps; these are shown. */
+val REQUESTED_RUN_KINDS = listOf(RUN_KIND_WORKFLOW, RUN_KIND_CALL, RUN_KIND_RAW)
+
+/** All that the workflow engine takes through their steps. Each ends by its own deadline, there. */
+val ENGINE_RUN_KINDS = REQUESTED_RUN_KINDS + RUN_KIND_CHECK
+
+/** The runs of a workflow or a recipe, whose text has an author; a direct call has none. */
+val PIECE_RUN_KINDS = listOf(RUN_KIND_WORKFLOW, RUN_KIND_CHECK)
 
 /** The same as SQL. */
-val ENGINE_RUN_KINDS_SQL = ENGINE_RUN_KINDS.joinToString(", ", "(", ")") { "'$it'" }
+val REQUESTED_RUN_KINDS_SQL = kindsSql(REQUESTED_RUN_KINDS)
+val ENGINE_RUN_KINDS_SQL = kindsSql(ENGINE_RUN_KINDS)
+val PIECE_RUN_KINDS_SQL = kindsSql(PIECE_RUN_KINDS)
+
+private fun kindsSql(kinds: List<String>) = kinds.joinToString(", ", "(", ")") { "'$it'" }
 
 internal data class OfflineRunImport(
     val recipe: String,
@@ -1205,7 +1219,7 @@ class Ledger(
             val row =
                 Runs
                     .select(Runs.status, Runs.endedAt, Runs.protocolDeletedAt)
-                    .where { Runs.id eq runId }
+                    .where { shown(runId) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
             val deletedAt = row[Runs.protocolDeletedAt]?.toInstant()
             val endedAt = row[Runs.endedAt]?.toInstant()
@@ -1233,7 +1247,10 @@ class Ledger(
     }
 
     /** The protocol of any run, whoever started it. It asks nobody's right: the caller of this function has. */
-    fun readProtocol(runId: UUID): ProtocolDocument = protocol(Runs.id eq runId, runId)
+    fun readProtocol(runId: UUID): ProtocolDocument = protocol(shown(runId), runId)
+
+    /** The run of a check has the rows of a golden case; to everybody it is a run that is not there. */
+    private fun shown(runId: UUID): Op<Boolean> = (Runs.id eq runId) and (Runs.kind neq RUN_KIND_CHECK)
 
     /** The run's kind says which sections there are. */
     private fun protocol(

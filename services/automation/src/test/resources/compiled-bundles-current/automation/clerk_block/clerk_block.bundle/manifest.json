@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -300,7 +300,44 @@
       "ruleSets": [
         {
           "name": "clerk_state",
-          "fingerprint": "sha256:f180ddc014f560a9aebee1a5473cda0d72a6e1799157df82ffc9c9c922c2d8cf"
+          "fingerprint": "sha256:f180ddc014f560a9aebee1a5473cda0d72a6e1799157df82ffc9c9c922c2d8cf",
+          "table": {
+            "inputs": [
+              {
+                "name": "state",
+                "type": "text",
+                "set": false
+              },
+              {
+                "name": "clerk",
+                "type": "text",
+                "set": false
+              },
+              {
+                "name": "since",
+                "type": "date",
+                "set": false
+              }
+            ],
+            "columns": [
+              "state"
+            ],
+            "mode": "exclusive",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "\"active\""
+                ],
+                "route": "active",
+                "because": "{clerk} since {since}"
+              }
+            ],
+            "otherwise": {
+              "route": "not_active",
+              "because": "not for {clerk}"
+            }
+          }
         }
       ],
       "engine": "duckdb",

@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -283,7 +283,50 @@
       "ruleSets": [
         {
           "name": "block_state",
-          "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae"
+          "fingerprint": "sha256:0f557089b9d156fc2cfe22d8ccf51c22c36a15f1bdaf2e2aca95663f967430ae",
+          "table": {
+            "inputs": [
+              {
+                "name": "state",
+                "type": "text",
+                "set": false
+              }
+            ],
+            "columns": [
+              "state"
+            ],
+            "mode": "exclusive",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "\"active\""
+                ],
+                "route": "active",
+                "because": "the block is active"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "\"removed\", \"expired\""
+                ],
+                "route": "not_active",
+                "because": "the block is already {state}"
+              },
+              {
+                "row": 3,
+                "cells": [
+                  "null"
+                ],
+                "route": "hand_over",
+                "because": "the block has no state"
+              }
+            ],
+            "otherwise": {
+              "route": "hand_over",
+              "because": "the block is in the state {state}, which no rule covers"
+            }
+          }
         }
       ],
       "engine": "duckdb",

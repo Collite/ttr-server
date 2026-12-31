@@ -13,8 +13,8 @@ def entity release_stock_block_verdict {
         def attribute refused { type: text, optional: true },
         def attribute as_of { type: timestamp },
         def attribute verdict_reason { type: text, optional: true },
-        def attribute lines_missing { type: int, optional: true },
-        def attribute pieces_short { type: int, optional: true },
+        def attribute lines_missing { type: bigint, optional: true },
+        def attribute pieces_short { type: bigint, optional: true },
         def attribute parameters_fp { type: text },
         def attribute run_as { type: text },
         def attribute written_at { type: timestamp }

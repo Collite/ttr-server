@@ -24,6 +24,7 @@ import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.graphRoutes
 import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
+import org.tatrman.automation.api.checkRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.directCallsClosed
 import org.tatrman.automation.api.directRoutes
@@ -41,6 +42,8 @@ import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
+import org.tatrman.automation.checks.CasePerformers
+import org.tatrman.automation.checks.Checks
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.config.VerdictSink
 import org.tatrman.automation.delivery.Callbacks
@@ -149,7 +152,7 @@ fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
-    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles, Performers, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
 ) {
     // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
@@ -210,7 +213,7 @@ val Draining = EventDefinition<Application>()
  */
 fun Application.module(
     config: Config,
-    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles, Performers, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
     loaderOf: (AutomationConfig, Clock, List<HeldFiles>) -> BundleLoader = ::bundleLoader,
 ) {
@@ -356,7 +359,15 @@ fun Application.module(
             automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
             typist,
         )
-    val workflows = workflowsOf(bundles, performers)
+    val checking =
+        CasePerformers(
+            staging,
+            CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
+            automation.checks,
+            automation.workflow.maxRounds,
+            automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
+        )
+    val workflows = workflowsOf(bundles, performers, checking)
     // It stops the start when the database does not suit it.
     workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
     val callbacks =
@@ -367,6 +378,8 @@ fun Application.module(
             automation.callbacks,
         )
     val callbacksRead = telemetry.callbacks(callbacks::open)
+    val checks =
+        Checks(db.getDataSource(), bundles, workflowEngine, checking, automation.checks, automation.version)
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         // Before the database goes: a request that still comes is refused, not answered with its failure.
@@ -390,13 +403,17 @@ fun Application.module(
     monitor.subscribe(Draining) {
         draining.set(true)
         callbacks.stopTaking()
+        // First: a case that it started now would wait for another replica.
+        checks.close()
         workflowEngine.drain()
     }
     workflowEngine.start()
+    checks.start()
     callbacks.start(this)
     // Before the database closes; the calls under way end first.
     monitor.subscribe(ApplicationStopping) {
         callbacksRead.close()
+        checks.close()
         runBlocking(Dispatchers.Default) { callbacks.stop() }
     }
     val served = { bundles.served }
@@ -451,6 +468,9 @@ fun Application.module(
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
                 "refused requests" to { protocols.whenItStands(refusals::purge) },
+                "runs of checks" to {
+                    checks.forget(clock.instant().minus(Duration.ofDays(automation.retention.protocolDays)))
+                },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
                 // The last one: it may take seconds.
                 "protocols" to { protocols.pass() },
@@ -507,6 +527,7 @@ fun Application.module(
             )
             graphRoutes(PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders))
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
+            checkRoutes(checks, automation.checks.roles, gate)
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
             reviewRoutes(Reviews(db.getDataSource()), automation.ops.reviewRoles, gate)
             pauseRoutes(pause, automation.ops.pauseRoles, gate)

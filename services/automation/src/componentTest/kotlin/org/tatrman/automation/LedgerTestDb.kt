@@ -143,7 +143,7 @@ object LedgerTestDb {
                 "TRUNCATE automation.bundles, automation.runs, automation.run_outputs, automation.run_evaluations, " +
                     "automation.program_windows, automation.approvals, automation.batches, automation.batch_rows, " +
                     "automation.run_protocol, automation.admission_refusals, automation.switches, " +
-                    "automation.protocol_retention CASCADE",
+                    "automation.checks, automation.protocol_retention CASCADE",
             )
         }
     }

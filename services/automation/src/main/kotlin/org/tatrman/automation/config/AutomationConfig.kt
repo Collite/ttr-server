@@ -3,6 +3,7 @@ package org.tatrman.automation.config
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigValueFactory
+import org.tatrman.automation.checks.ChecksConfig
 import org.tatrman.automation.identity.ClientCredential
 import org.tatrman.automation.llm.LlmConfig
 import org.tatrman.automation.runner.ProcedureRoute
@@ -489,6 +490,7 @@ data class AutomationConfig(
     val query: QueryConfig = QueryConfig(),
     val engine: EngineConfig = EngineConfig(),
     val ops: OpsConfig = OpsConfig(),
+    val checks: ChecksConfig = ChecksConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
     val calls: CallsConfig = CallsConfig(),
     val callbacks: CallbacksConfig = CallbacksConfig(),
@@ -521,7 +523,9 @@ data class AutomationConfig(
             "automation.staging.expiryHours (${staging.expiryHours}) must be longer than " +
                 "automation.retention.stagingHours (${retention.stagingHours})"
         }
-        require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
+        require(auth.audience != null || (ops == OpsConfig() && checks.roles.isEmpty())) {
+            "automation.ops requires automation.auth.audience"
+        }
     }
 
     companion object {
@@ -695,6 +699,7 @@ data class AutomationConfig(
                         ) { "automation config: invalid engine.timeout" }
                     },
                 ops = OpsConfig.load(c),
+                checks = ChecksConfig.load(c),
                 workflow = WorkflowConfig.load(c),
                 replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
                 maxMessageBytes = if (root.hasPath(MAX_MESSAGE_SIZE)) root.getInt(MAX_MESSAGE_SIZE) else 33_554_432,
