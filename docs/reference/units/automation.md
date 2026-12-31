@@ -1671,7 +1671,8 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 - **A case runs the piece that the top of its file names.** One whose request names another piece fails, and so does a file that this version cannot read.
 - **`scores`** is empty in this version, and an LLM call stands under `withoutCases`.
 - **How long it takes.** `checks.parallel` cases run at once, in all replicas together, beside the live runs. When a replica ends, the others go on.
-- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end. What passed stays,
+- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end, by the same number as
+  [a protocol](#when-a-protocol-is-deleted): a new one deletes nothing for seven days. What passed stays,
   and a case that did not says that its differences were deleted.
 
 | Status, code | When |
@@ -1748,7 +1749,8 @@ When `retention.protocolDays` are over since a run's end, the service deletes th
   day, and a larger number does not bring it back.
 - **What is not deleted yet.** A run that has not ended, however old it is, and one whose [callback](#the-callback) is still to be sent, for
   each attempt is noted there. A run of an older version of which no end is stored keeps its protocol too.
-- **A new number stands for seven days before it deletes anything,** a refused request too, so that a wrong one can be put right. The
+- **Of a [check](#a-check-of-golden-cases) the runs go whole,** when the time is over since the check's end. The check and its verdicts stay.
+- **A new number stands for seven days before it deletes anything,** a refused request and the runs of a check too, so that a wrong one can be put right. The
   first start with a version that deletes counts as a new number. The days are those on which a replica with that number ran: when none
   did for longer than about a day, the seven days are longer by that time. **Where a law or a contract says after how many days a
   protocol has to be gone, set the number at least seven days lower.** The way to the protocol closes at once by the new number.

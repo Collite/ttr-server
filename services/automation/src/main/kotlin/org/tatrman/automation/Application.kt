@@ -468,9 +468,7 @@ fun Application.module(
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
                 "refused requests" to { protocols.whenItStands(refusals::purge) },
-                "runs of checks" to {
-                    checks.forget(clock.instant().minus(Duration.ofDays(automation.retention.protocolDays)))
-                },
+                "runs of checks" to { checks.forget(protocols::whenItStands) },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
                 // The last one: it may take seconds.
                 "protocols" to { protocols.pass() },

@@ -23,14 +23,14 @@ import java.util.UUID
 /** A ledger with the runs of both generations, when a version that deletes protocols comes to it. */
 class RetentionMigrationSpec :
     StringSpec({
-        "from V34 every row stays as it was, and a week later the protocols that are over their time go" {
+        "from V35 every row stays as it was, and a week later the protocols that are over their time go" {
             LedgerTestDb.asSuperuser { it.execute("CREATE DATABASE retention_upgrade") }
             val source = LedgerTestDb.dataSource("retention_upgrade", "automation", "automation")
             Flyway
                 .configure()
                 .dataSource(source)
                 .schemas("automation")
-                .target("34")
+                .target("35")
                 .load()
                 .migrate()
 
@@ -88,6 +88,22 @@ class RetentionMigrationSpec :
                 return id
             }
 
+            /** The run of a golden case. */
+            fun check(end: Instant): UUID {
+                val id = UUID.randomUUID()
+                execute(
+                    "INSERT INTO automation.runs (id, recipe, caller_principal, status, kind, key, workflow, " +
+                        "deadline, as_of, world, dry_run, ended_at, sealed_at, result) " +
+                        "SELECT ?, 'release', 'maya', 'closed', 'check', '{\"order\": 1}'::jsonb, 'release', now(), " +
+                        "e.at, 'check', true, e.at, e.at, '{\"status\": \"done\"}'::jsonb " +
+                        "FROM (SELECT ?::timestamptz AS at) e",
+                    id,
+                    end.atOffset(ZoneOffset.UTC),
+                )
+                execute(ENTRY, id, "step")
+                return id
+            }
+
             val over =
                 listOf(
                     recipe("closed", ended),
@@ -95,8 +111,16 @@ class RetentionMigrationSpec :
                     recipe("failed", ended, "expired"),
                     recipe("abandoned", ended, null),
                     workflow(ended),
+                    check(ended),
                 )
-            val stay = listOf(recipe("waiting", null), recipe("closed", update), workflow(null), workflow(update))
+            val stay =
+                listOf(
+                    recipe("waiting", null),
+                    recipe("closed", update),
+                    workflow(null),
+                    workflow(update),
+                    check(update),
+                )
 
             fun ledger() = LedgerTestDb.everything(source) - "flyway_schema_history"
             val before =
@@ -133,9 +157,9 @@ class RetentionMigrationSpec :
 
             fun histories(of: List<UUID>) = of.map { "${runs.getValue("$it").getValue("route_history")}" }
             withClue("a run that had no routes says nothing of them") {
-                histories(over) shouldBe listOf("\"expired\"", "\"expired\"", "null", "null")
+                histories(over) shouldBe listOf("\"expired\"", "\"expired\"", "null", "null", "null")
             }
-            histories(stay) shouldBe listOf("\"available\"", "\"available\"", "null", "null")
+            histories(stay) shouldBe listOf("\"available\"", "\"available\"", "null", "null", "null")
         }
     }) {
     private companion object {

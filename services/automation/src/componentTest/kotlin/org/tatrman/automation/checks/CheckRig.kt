@@ -22,6 +22,8 @@ import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorCall
 import org.tatrman.automation.runner.DoorQuery
@@ -44,7 +46,6 @@ import org.tatrman.automation.workflow.QueryCall
 import org.tatrman.automation.workflow.RunCases
 import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.ServicePerformers
-import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.workflow.Typist
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.asCaller
@@ -53,6 +54,7 @@ import org.tatrman.automation.workflow.text
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createDirectories
@@ -227,6 +229,10 @@ class CheckRig(
         await("the check is done", Duration.ofSeconds(60)) { read(id).takeIf { it.text("state") == "done" } }
 
     fun read(id: UUID): JsonObject = checkNotNull(checks.read(id))
+
+    /** Lets the runs of all checks go that have ended by now, as if the ledger's number stood and their time was over. */
+    fun forget(): Int =
+        checks.forget { delete -> replica.rig.db.readCommitted { delete(it, Instant.now().plusSeconds(1)) } }
 
     /** The runs of kind `check`, in the order they were started. */
     fun runs(): List<UUID> =

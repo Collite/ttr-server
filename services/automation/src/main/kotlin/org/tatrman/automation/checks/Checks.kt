@@ -383,38 +383,40 @@ class Checks(
     }
 
     /**
-     * Deletes the runs and the differences of the checks that ended before [until]; they have rows of the cases. A check
-     * stays with its pieces and its verdicts, for an approval points to it. A run that cannot be deleted stays for the next
-     * pass, and holds up no other. How many went is answered.
+     * Deletes the runs and the differences of the checks that are as old as a protocol that goes; they have rows of the
+     * cases. Each transaction is one of [whenItStands], which says from which time on, and calls nobody while nothing may
+     * go. A check stays with its pieces and its verdicts, for an approval points to it. A run that cannot be deleted stays
+     * for the next pass, and holds up no other. How many went is answered.
      */
-    fun forget(until: Instant): Int {
-        val before = until.atOffset(ZoneOffset.UTC)
-        val old =
-            db.readCommitted { c ->
+    fun forget(whenItStands: (delete: (Connection, Instant) -> Int) -> Int): Int {
+        var old = emptyList<UUID>()
+        whenItStands { c, until ->
+            old =
                 c.query(
                     "SELECT i.run_id FROM automation.check_items i JOIN automation.checks k ON k.id = i.check_id " +
                         "WHERE k.state = 'done' AND k.ended_at < ? AND i.run_id IS NOT NULL " +
                         "ORDER BY k.ended_at, i.seq LIMIT $FORGOTTEN_AT_ONCE",
-                    before,
+                    until.atOffset(ZoneOffset.UTC),
                 ) { it.getObject(1, UUID::class.java) }
-            }
+            0
+        }
         val gone =
             old.count { run ->
                 try {
-                    db.readCommitted { forget(it, run) }
+                    whenItStands { c, _ -> if (forget(c, run)) 1 else 0 } == 1
                 } catch (e: Exception) {
                     EndOfMemory.tell(e)
                     log.warn("the run {} of a check stays until the next pass{}", run, e.databaseError(), e)
                     false
                 }
             }
-        db.readCommitted { c ->
+        whenItStands { c, until ->
             c.exec(
                 "UPDATE automation.check_items i SET detail = NULL, reason = coalesce(i.reason, ?) " +
                     "FROM automation.checks k " +
                     "WHERE k.id = i.check_id AND k.state = 'done' AND k.ended_at < ? AND i.detail IS NOT NULL",
                 "it came out differently, and the differences were deleted after retention.protocolDays",
-                before,
+                until.atOffset(ZoneOffset.UTC),
             )
         }
         return gone
