@@ -274,7 +274,7 @@ of an LLM call covers its prompt, its model, its form and the lists it answers f
 a new approval, and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
-client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
+client, the caller, the code, and the request id, the name asked for and the key as far as they could be read. It is deleted after
 `retention.protocolDays`. A `401`, `503 draining` and `503 paused` leave none.
 
 **A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
@@ -761,7 +761,7 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   numbers per route, and `refused` numbers per reason.
 - **What is kept.** A row per verdict in `automation.verdict_rows`: the candidate, the route, the `because` and why it was refused. With
   `verdicts.sink: door`, the default, the whole verdict is in the model's verdict table too, and the ledger's row has no values. The
-  service never removes the rows of a run. The protocol has the reads, each
+  service never removes the rows of a run; [who has to](#where-a-candidates-key-is-kept) does it in the database. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
   were read. Without a key those rows are one object in the staging store, `inputsRef` in the protocol: they are there
   [as long as the run's staging](#how-long-staged-rows-are-kept). Rows larger than `staging.maxOutputBytes` are not kept, nor are those of a
@@ -860,9 +860,7 @@ The service adds missing columns and removes nothing. It refuses a commit, under
 key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
 changes its type. Drop or rename the table then.
 
-**To delete what was decided for a candidate,** look for its key in this table, in `automation.verdict_rows` and in the step's own record in
-`automation.effects`, which lists up to 500 candidates. When the run was asked for by that key, `automation.runs` and the run's protocol
-have it too. The service deletes none of them.
+The table is one of the places [where a candidate's key is kept](#where-a-candidates-key-is-kept).
 
 | Column | |
 |---|---|
@@ -929,6 +927,29 @@ have it too. The service deletes none of them.
 - **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
+
+### Where a candidate's key is kept
+
+Whoever has to delete what is known of a person or an order looks for its key in all of these places. The service deletes only
+what the table says.
+
+| Place | What can have the key |
+|---|---|
+| `automation.runs` | `key`, `result`, and `raw_call` of a [raw call](#a-direct-call). `port` and `business_key` of a run that is not a workflow's: what it was opened with. What the client chose itself: `request_id`, `origin`, `callback_correlation` |
+| `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates |
+| `automation.verdict_rows` | a row for each verdict, with its candidate |
+| `automation.run_protocol` | what each step was given and what it read. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
+| `automation.outbox` | `address` and `correlation`, as the client gave them |
+| `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
+| `automation.batch_rows` | the rows that the run of a recipe wrote or would have written |
+| `automation.run_route_rows` | the rows of each route of a recipe's run. Deleted `retention.protocolDays` after the run's end |
+| the staging store | rows that were read, [for a time](#how-long-staged-rows-are-kept) |
+| the model's verdict table | [every verdict](#the-verdict-table), and in the same database what the operations wrote |
+| the LLM gateway | the prompt and the answer, in its prompt log when it has a database. A prompt has the values of the row it asks about |
+| the client | the result that it fetched or was sent |
+| the model repository | [a run that was taken as a golden case](#a-run-as-a-golden-case) |
+
+A backup of any of them has it too.
 
 ### The size of a message
 
