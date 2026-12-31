@@ -181,4 +181,16 @@ dependencies {
     "componentTestImplementation"(libs.ktor.server.test.host)
     "componentTestImplementation"(libs.ktor.server.core)
     "componentTestImplementation"(libs.typesafe.config)
+    // One entity through the real translate and validate to PostgreSQL. Their classes only: their resources
+    // (application.conf) would merge into metadata's.
+    "componentTestImplementation"(libs.tatrman.ttr.translator)
+    "componentTestImplementation"(project(":shared:libs:kotlin:translate-snapshot"))
+    for (service in listOf("translate", "validate")) {
+        val classes =
+            rootProject
+                .project(":services:$service")
+                .layout.buildDirectory
+                .dir("classes/kotlin/main")
+        "componentTestImplementation"(files(classes).builtBy(":services:$service:compileKotlin"))
+    }
 }
