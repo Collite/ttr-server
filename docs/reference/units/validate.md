@@ -80,7 +80,7 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
 |---|---|
 | `unknown_table` | a rule on tables is loaded, and the name is not that of exactly one relation of the model. Without such a rule it is a warning, and the plan goes on |
 | `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, has its name in another schema too, or leads its schema to the rule's in the database. It is no missing right on the relation |
-| `plan_part_unknown` | the caller is under a rule on tables, and the plan has a part that this `validate` does not know: a newer `translate` made it. Update `validate` to its release. **Or a column of the table or entity is masked, and the question is in TransDSL or DataFrame DSL:** ask it in SQL. A plan made by hand has to name the table's columns too |
+| `plan_part_unknown` | the caller is under a rule on tables, and the plan has a part that this `validate` does not know: a newer `translate` made it. Update `validate` to its release. **Or a column of the table or entity is masked, and its scan names no columns:** a plan made by hand has to name them, and for a question in TransDSL or DataFrame DSL `translate` is too old: update it, or ask in SQL |
 
 Where a rule on tables is loaded and metadata does not give the model, the call fails with gRPC `UNAVAILABLE`, as it does
 without the model's version. That says nothing about the caller's rights.
@@ -100,9 +100,6 @@ value: the answer, and also every filter, join, sort, group and aggregate.
 - **What a caller under the rule sees:** a sort by the column gives no order, a group by it gives one group, and a join by it
   finds the rows whose other side has the rule's value. Where a relation names no attributes, a masked key gives no condition:
   `join` is refused with `join_unconditioned`, and a comma gives every pair. Another table with a column of that name is not masked.
-- **Ask in SQL.** A question in TransDSL or DataFrame DSL that names the table is refused with `plan_part_unknown`, also one that
-  does not ask for the column. So is one that names an entity with a rule on its own column. On an entity whose table has the rule
-  it goes on.
 - **What an entity leaves out goes by the value too.** With a rule on the table's column, a filter in the entity's binding or in
   its stored query reads the rule's value. Such an entity can be empty, or show rows that it leaves out otherwise.
 - **The rule's own `predicate` reads the stored value.** So one rule can leave out rows by a column and mask it for the rest.
@@ -120,9 +117,9 @@ value: the answer, and also every filter, join, sort, group and aggregate.
 `column_denied`, also one that does not ask for the column. To leave the other columns open, use `mask`.
 
 **A rule on a column of an entity is about the questions that name this entity.** It does not hold for its table, and not in
-another entity that is made from it by a stored query. Where a rule on rows has to hold for every question, put it on the table
-too. A rule on a column of the table holds for every question that reads the table, also through an entity in which the column
-has another name.
+another entity that is made from it by a stored query. A rule on rows of the entity does hold there, in each language of a
+question, but not for the table. A rule on the table, on its rows or on a column, holds for every question that reads the table,
+also through an entity in which the column has another name.
 
 **Update `validate` before `translate`, or both together,** where a rule on tables is loaded. A plan can have a part that an older
 `validate` does not know. A caller under a rule is refused such a plan with `plan_part_unknown`.

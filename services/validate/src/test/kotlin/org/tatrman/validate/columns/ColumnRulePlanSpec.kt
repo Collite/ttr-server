@@ -12,6 +12,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import org.tatrman.plan.v1.NamedExpression
 import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.translate.v1.SqlDialect
 import org.tatrman.validate.columns.Plans.underFilters
 import org.tatrman.validate.columns.SmallShop.KEEPER
@@ -194,44 +195,21 @@ class ColumnRulePlanSpec :
             }
         }
 
-        // Translate gives the plan of these two languages back as it is written, and there a scan names no columns.
-        "a question in TransDSL or DataFrame DSL is refused under a mask" {
-            val service = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount")))
-            val onRows = SmallShop.validateWith(Rules.rule(salary))
-            for (question in listOf(
-                Questions.inTransDsl(salary, "id", "person"),
-                Questions.inDataFrameDsl(salary, "id", "person"),
-            )) {
-                withClue(question) {
-                    val refused = service.ask(question)
-                    refused.plan shouldBe null
-                    refused.codes shouldContain "plan_part_unknown"
-                    service.ask(question, KEEPER).plan shouldNotBe null
-                    withClue("a rule on rows alone") { onRows.ask(question).plan shouldNotBe null }
+        "a question that does not name the masked column is answered, in each language" {
+            val onEntities = Questions.withoutTheAmount.filter { it.lane == SchemaCode.ER }
+            onEntities.shouldNotBeEmpty()
+            val wrong =
+                Rules.onTheTable.flatMap { wrongs(it, Questions.withoutTheAmount) } +
+                    Rules.onTheEntity.flatMap { wrongs(it, onEntities) }
+            wrong.shouldBeEmpty()
+            for (rules in Rules.onTheTable) {
+                for (question in Questions.withoutTheAmount) {
+                    withClue("$rules | $question") { rules.answer(question).plan shouldNotBe null }
                 }
             }
         }
 
-        "on an entity these languages go on under a rule on the table, and are refused under one on the entity" {
-            for (question in listOf(
-                Questions.inTransDsl(SmallShop.staffPay, "id", "wage"),
-                Questions.inDataFrameDsl(SmallShop.staffPay, "id", "wage"),
-            )) {
-                withClue(question) {
-                    val onTable = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount"))).ask(question)
-                    Plans.scans(checkNotNull(onTable.plan) { onTable.codes }).single().masks("amount") shouldBe true
-                    val onEntity =
-                        SmallShop
-                            .validateWith(
-                                Rules.rule(SmallShop.staffPay, Rules.mask("wage")),
-                            ).ask(question)
-                    onEntity.plan shouldBe null
-                    onEntity.codes shouldContain "plan_part_unknown"
-                }
-            }
-        }
-
-        // Translate names every column at a scan, but for the two languages above. Another such plan was made by hand.
+        // Translate names every column at a scan. A plan that does not was made by hand.
         "a scan that does not name its columns is refused under a mask" {
             val service = SmallShop.validateWith(Rules.rule(salary, Rules.mask("amount")))
             val bare = Questions.tableScan(salary)

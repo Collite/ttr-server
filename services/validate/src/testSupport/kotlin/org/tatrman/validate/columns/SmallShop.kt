@@ -154,12 +154,18 @@ object SmallShop {
     /** An entity over the stored query [allPay]. */
     val payView = entityName("pay_view")
     private val allPay = name(SchemaCode.ER, "query", "all_pay")
+
+    /** The stored query over `staff_pay`, as a question reads it by its own name. */
+    val allPayByName = name(SchemaCode.OBJ, "query", "all_pay")
     private val payViewColumns =
         listOf(Column("id", "int"), Column("who", "varchar(20)"), Column("wage", "int", "pay"))
 
     /** An entity whose binding has a filter: metadata serves that as a stored query on the table. */
     val goodPay = entityName("good_pay")
     private val goodPayFilter = name(SchemaCode.DB, "query", "good_pay__filter")
+
+    /** The same for the stored query over a table. */
+    val goodPayByName = name(SchemaCode.OBJ, "query", "good_pay__filter")
 
     /** An entity over a stored query that leaves rows out. */
     val highPay = entityName("high_pay")

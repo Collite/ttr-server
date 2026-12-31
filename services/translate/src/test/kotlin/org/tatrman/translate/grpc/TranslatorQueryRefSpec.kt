@@ -13,6 +13,7 @@ import org.tatrman.translate.v1.ParseRequest
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.tatrman.translate.model.BootFixtureModel
 import org.tatrman.translate.model.StaticModelHandleProvider
 
@@ -51,22 +52,22 @@ class TranslatorQueryRefSpec :
                     .build(),
             )
 
-        "TransDSL query_ref resolves to the stored canonical form" {
-            val resp =
-                parseTransDsl(
-                    serviceWith(
-                        GetQueryResponse
-                            .newBuilder()
-                            .setParseStatus(MetadataParseStatus.PARSE_STATUS_PARSED)
-                            .setCanonicalForm(storedPlan)
-                            .build(),
-                    ),
-                )
-            resp.messagesList shouldHaveSize 0
-            resp.hasPlan() shouldBe true
-            resp.plan.hasSubquery() shouldBe true
-            resp.plan.subquery.alias shouldBe "fc"
-            resp.plan.subquery.subquery shouldBe storedPlan
+        // The codec gives a subquery for it, which the workers cannot write as SQL either.
+        "TransDSL query_ref to a stored query that has a plan, or without a metadata client, is refused" {
+            val stored =
+                GetQueryResponse
+                    .newBuilder()
+                    .setParseStatus(MetadataParseStatus.PARSE_STATUS_PARSED)
+                    .setCanonicalForm(storedPlan)
+                    .build()
+            val alone = TranslatorServiceImpl(StaticModelHandleProvider(BootFixtureModel.handle())) // getQuery = null
+            for (service in listOf(serviceWith(stored), alone)) {
+                val resp = parseTransDsl(service)
+                resp.hasPlan() shouldBe false
+                val refusal = resp.messagesList.single()
+                refusal.code shouldBe "rel_node_schema_resolution_failed"
+                refusal.humanMessage shouldContain "SUBQUERY"
+            }
         }
 
         "TransDSL query_ref still pending → query_ref_pending message, no plan" {
@@ -129,15 +130,5 @@ class TranslatorQueryRefSpec :
             resp.hasPlan() shouldBe false
             resp.messagesList[0].code shouldBe "query_ref_logical_query"
             asked shouldBe false
-        }
-
-        "without a metadata client, query_ref falls back to the placeholder subquery (no error)" {
-            val svc = TranslatorServiceImpl(StaticModelHandleProvider(BootFixtureModel.handle())) // getQuery = null
-            val resp = parseTransDsl(svc)
-            resp.messagesList shouldHaveSize 0
-            resp.hasPlan() shouldBe true
-            resp.plan.hasSubquery() shouldBe true
-            resp.plan.subquery.alias shouldBe "fc"
-            resp.plan.subquery.hasSubquery() shouldBe false // placeholder, not resolved
         }
     })
