@@ -1482,8 +1482,8 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 }
 ```
 
-- **Nothing leaves the service.** A case is carried out by the same engine and the same steps as any run, but every read, every write and
-  every question to an LLM is answered from the case. No client is told, and no route shows the run, not to an operator either.
+- **Nothing leaves the service** for a case. It is carried out by the same engine and the same steps as any run, but every read, every
+  write and every question to an LLM is answered from the case. Only the texts of a golden set go to the LLM gateway, see below. No client is told, and no route shows the run, not to an operator either.
 - **`passed`** is `true` when the result is the expected one, and `false` when it differs or the case has no answer for a step that the
   run came to; then `reason` says which. It is `null`, with a `reason`, when something else than the piece ended the run: its deadline, the
   pause, a lack of memory, or the staging store. Such a case has not passed.
@@ -1494,7 +1494,7 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 - **`readsByColumns`** is there when a changed statement gave a read another name. The case's read with exactly the same
   columns was taken then, `{"step", "read", "from"}`: such a case says what the rules do with those rows, and nothing about the changed statement.
 - **A case runs the piece that the top of its file names.** One whose request names another piece fails, and so does a file that this version cannot read.
-- **`scores`** is empty in this version, and an LLM call stands under `withoutCases`.
+- **`scores`** has how an LLM call did on [its golden set](#the-golden-set-of-an-llm-call). A call without one stands under `withoutCases`.
 - **How long it takes.** `checks.parallel` cases run at once, in all replicas together, beside the live runs. When a replica ends, the others go on.
 - **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end. What passed stays.
 
@@ -1505,6 +1505,43 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 | `404 slot_unknown`, `404 piece_unknown` | there is no such preview, or the slot does not have this piece |
 | `409 check_running` | another check of the slot runs |
 | `404 check_unknown` | there is no such check, or it is not for this caller |
+
+#### The golden set of an LLM call
+
+A golden set is a list of texts, each with the records that the call should answer. It travels in the `tests/` of a recipe or a workflow
+that asks the call. A check asks an LLM about every text of it, with the prompt, the model, the schema and the sends that a run has,
+and counts the texts that were answered as expected:
+
+```json
+{"llmCall": "order_remark_type", "fingerprint": "sha256:…", "goldenSet": "sha256:…", "form": "sha256:…",
+ "cases": 10, "right": 8, "score": 0.8, "models": ["small-7"],
+ "wrong": [
+   {"case": "asks to wait", "missing": [{"remark_type": "hold"}], "surplus": [{"remark_type": "no_request"}]},
+   {"case": "two wishes at once", "missing": [{"remark_type": "change_order"}], "unfit": true}
+ ]}
+```
+
+- **When a text is right.** The records are the expected ones, in any order and each as often. Numbers count by their value, so `5.00` is
+  `5`, and in a free text one blank is as good as several. An answer that does not fit the schema is wrong (`unfit`), and so is a text
+  that the gateway or a provider refuses with `400` (`refused`): a run would fail at both. A blank text is not sent, as in a run, and its
+  answer is `unknown`.
+- **What it says of a wrong one.** `missing` has the records that were expected and did not come, `surplus` those that came instead. A free text is
+  a part of the set's own text, so it is left out, and `textsDiffer` says that it was another one.
+- **Without a score** `score` is `null`, and `reason` says why: the gateway did not answer or its budget is used up, every text was
+  refused, the set was not finished in `checks.scoreTimeout`, or a case can never be right. Such a case is found before anything is sent.
+- **Which model the texts go to.** Without being asked the service sends them only to a model that an approved LLM call of the served
+  bundle asks. For any other the entry has a `reason`, and nothing is sent. Whoever names the call in `pieces` lets its texts go to that
+  model, approved or not.
+- **`passed` for an LLM call** is a finished measurement of each of its sets, whatever the number is. Whether it is enough a person says.
+- **One entry for each set and each `form`.** The form is the checksum of the schema that is sent. A recipe's is as old as its bundle and
+  a workflow's as old as the service, so one call can have two.
+- **A second measurement can give another number,** for the service sets no temperature. What the gateway keeps is passed by
+  (`X-Gateway-Cache: bypass`); a gateway that does not know this header can answer from it.
+- **How fast it goes.** Every replica measures one set at a time and sends at most `checks.scorePerMinute` texts in a minute, for the
+  gateway's limit is the team's and the live runs have it too. Two replicas together send twice as many. After a `429` it waits as long as the gateway says.
+- **When a replica ends** another one measures the set again from its beginning, three times at most.
+- **At the gateway** the calls have `X-Call-Purpose: automation-check` and the check's id in `X-Turn-Ref`. If the gateway keeps a log of prompts, the texts of the set are in it.
+- **How long it is kept.** `wrong` goes with the `diff` of the cases, `retention.protocolDays` after the check's end. The score stays.
 
 ### How long staged rows are kept
 
@@ -1801,7 +1838,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_OPS_CHECK_ROLES` (`ops.checkRoles`) | empty | Realm roles that may start [a check of golden cases](#a-check-of-golden-cases) and read every one, comma-separated; empty: nobody. It needs `AUTOMATION_AUTH_AUDIENCE` too. |
 | `AUTOMATION_CHECKS_PARALLEL` / `_CASE_TIMEOUT` (`checks.parallel` / `caseTimeout`) | `2` / `2 minutes` | How many cases run at once, in all replicas together, and the longest that one may take. A shorter deadline of the piece's deployment holds. |
 | `AUTOMATION_CHECKS_MAX_CASE_BYTES` / `_MAX_FILE_BYTES` (`checks.maxCaseBytes` / `maxFileBytes`) | `1048576` / `8388608` | The largest case and the largest file of cases. A larger one is not run and has not passed. |
-| `AUTOMATION_CHECKS_MAX_SCORE_CASES` (`checks.maxScoreCases`) | `500` | Loaded, not used by the current code. |
+| `AUTOMATION_CHECKS_MAX_SCORE_CASES` / `_SCORE_TIMEOUT` (`checks.maxScoreCases` / `scoreTimeout`) | `500` / `25 minutes` | The largest [golden set](#the-golden-set-of-an-llm-call) that is measured, and the longest that this may take. |
+| `AUTOMATION_CHECKS_SCORE_PER_MINUTE` (`checks.scorePerMinute`) | `120` | How many texts of golden sets a replica sends to the LLM gateway in a minute, a repeated one again. |
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` | empty | Realm roles whose callers read the protocols of runs, also of runs that others opened, and the ops artefacts. Empty: nobody reads a protocol by the route. Names are compared exactly, upper and lower case too: a misspelt one opens nothing, and nothing says so. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.ops.roles = ["<operator role>"]`, with the name its own realm gives that role. It needs `AUTOMATION_AUTH_AUDIENCE`, or the service does not start. |

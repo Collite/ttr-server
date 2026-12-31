@@ -161,7 +161,7 @@ internal class TypingAsk(
         }
 
     /** The one record of a row that nobody is asked about. Without it a rule about every text would hold for a blank one. */
-    private fun unasked(row: List<Any?>): List<Map<String, String>> {
+    fun unasked(row: List<Any?>): List<Map<String, String>> {
         val blank = texts.firstOrNull()?.let { text(row, it.column) }
         return listOf(
             buildMap {

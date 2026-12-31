@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory
 import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleInvalidException
 import org.tatrman.automation.bundle.Bundles
@@ -27,6 +28,7 @@ import org.tatrman.automation.workflow.RunRequest
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.holdFiles
 import org.tatrman.automation.workflow.workflows
+import org.tatrman.ttrp.cases.CaseFile
 import java.sql.Connection
 import java.sql.ResultSet
 import java.time.Instant
@@ -53,10 +55,13 @@ class Checks(
     private val engine: WorkflowEngine,
     private val performers: CasePerformers,
     private val config: ChecksConfig,
+    private val approvals: ApprovalReader,
+    /** Null without an LLM gateway: no golden set is measured then. */
+    private val golden: GoldenScore?,
     /** The release of this service. */
     version: String = "dev",
 ) : AutoCloseable {
-    private val runs = CheckRuns(db, bundles, engine, performers, config, version)
+    private val runs = CheckRuns(db, bundles, engine, performers, config, golden, version)
 
     /** Begins to run the cases of all checks, of the other replicas' too. */
     fun start() = runs.start()
@@ -136,7 +141,8 @@ class Checks(
         val pieces = CheckedPieces(at.bundle)
         val chosen = chosen(pieces, named)
         // Read before the slot is taken: it can take a while, and a file that cannot be read is an item too.
-        val items = db.readCommitted { CheckItems(pieces, config, performers).all(it) }
+        val unmeasured = unmeasured(named)
+        val items = db.readCommitted { CheckItems(pieces, config, performers, unmeasured).all(it) }
         give(at.bundle)
         val id = UUID.randomUUID()
         val inserted =
@@ -166,6 +172,14 @@ class Checks(
                 first
             }
         return id.takeIf { inserted }
+    }
+
+    /** Why the golden set of a call is not measured; null when it is. */
+    private fun unmeasured(named: List<PieceName>?): (AskedLlmCall) -> String? {
+        if (golden == null) return { ScoreRuns.NO_GATEWAY }
+        val models = bundles.served?.let { ScoredModels.of(it, approvals) }.orEmpty()
+        val calls = named.orEmpty().filter { it.kind == CaseFile.LLM_CALL }.map { it.name }
+        return { call -> ScoredModels.refusal(call, call.name in calls, models) }
     }
 
     private fun chosen(
@@ -218,18 +232,23 @@ class Checks(
         item: CheckItem,
     ) = c.exec(
         "INSERT INTO automation.check_items (check_id, seq, kind, piece_kind, piece, fingerprint, case_name, file, " +
-            "sha256, state, passed, reason) VALUES (?, ?, 'case', ?, ?, ?, ?, ?, ?, ?, ?::boolean, ?)",
+            "sha256, form, state, passed, reason, outcome) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::boolean, ?, ?::jsonb)",
         check,
         seq,
+        if (item.set == null) "case" else "golden_set",
         item.piece.name.kind,
         item.piece.name.name,
         item.piece.fingerprint,
         item.case,
         item.file,
         item.sha256,
+        item.set?.form,
         if (item.problem == null) "waiting" else "done",
-        if (item.problem == null) null else false,
+        // Without a score a call has neither passed nor failed.
+        if (item.problem == null || item.set != null) null else false,
         item.problem,
+        item.set?.cases?.takeIf { item.problem != null }?.let { "${ScoreRuns.cases(it)}" },
     )
 
     /** What the check [id] has come to; null when there is none. For whoever may read every check. */
@@ -293,7 +312,17 @@ class Checks(
                         .map { JsonPrimitive("$it") },
                 ),
             )
-            put("scores", JsonArray(emptyList()))
+            put(
+                "scores",
+                JsonArray(
+                    c.query(
+                        "SELECT piece, fingerprint, sha256, form, outcome::text, reason, detail::text " +
+                            "FROM automation.check_items WHERE check_id = ? AND kind = 'golden_set' ORDER BY seq",
+                        id,
+                        read = ::score,
+                    ),
+                ),
+            )
         }
 
     private fun case(row: ResultSet): JsonObject =
@@ -307,6 +336,21 @@ class Checks(
             put("diff", row.getString(7)?.let(::json) ?: JsonObject(emptyMap()))
             row.getString(8)?.let { put(CaseAnswers.BY_COLUMNS, json(it)) }
         }
+
+    /** How a call did on one golden set; without a score the reason why there is none. */
+    private fun score(row: ResultSet): JsonObject {
+        val head =
+            mapOf(
+                "llmCall" to row.getString(1),
+                "fingerprint" to row.getString(2),
+                "goldenSet" to row.getString(3),
+                "form" to row.getString(4),
+                "reason" to row.getString(6),
+            ).filterValues { it != null }.mapValues { JsonPrimitive(it.value) }
+        // The second is gone when the protocols are: which cases were wrong.
+        val (kept, detail) = listOf(5, 7).map { at -> (row.getString(at)?.let(::json) as? JsonObject).orEmpty() }
+        return JsonObject(head + ("score" to JsonNull) + kept + detail)
+    }
 
     /**
      * What an approval of [fingerprint] asks: whether the last finished check that decided it passed every case of the piece

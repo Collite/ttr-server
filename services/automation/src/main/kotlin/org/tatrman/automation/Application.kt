@@ -43,6 +43,7 @@ import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
 import org.tatrman.automation.checks.CasePerformers
 import org.tatrman.automation.checks.Checks
+import org.tatrman.automation.checks.GoldenScore
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.config.VerdictSink
 import org.tatrman.automation.delivery.Callbacks
@@ -308,14 +309,10 @@ fun Application.module(
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val opened = OpenedDoor(automation, tokens)
     val door = opened.door
+    val llm = automation.llm?.let { it to LlmGateway(it) }
     val typist =
-        automation.llm?.let {
-            Typist(
-                LlmGateway(it),
-                it.callsAtOnce,
-                it.maxCallsPerStep,
-                automation.calls.defaultRetry,
-            )
+        llm?.let { (asks, gateway) ->
+            Typist(gateway, asks.callsAtOnce, asks.maxCallsPerStep, automation.calls.defaultRetry)
         }
     val decisions =
         Decisions(
@@ -375,7 +372,18 @@ fun Application.module(
         )
     val callbacksRead = telemetry.callbacks(callbacks::open)
     val checks =
-        Checks(db.getDataSource(), bundles, workflowEngine, checking, automation.checks, automation.version)
+        Checks(
+            db.getDataSource(),
+            bundles,
+            workflowEngine,
+            checking,
+            automation.checks,
+            ledgerBundles,
+            llm?.let { (asks, gateway) ->
+                GoldenScore(gateway, asks.callsAtOnce, automation.calls.defaultRetry, automation.checks)
+            },
+            automation.version,
+        )
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         // Before the database goes: a request that still comes is refused, not answered with its failure.

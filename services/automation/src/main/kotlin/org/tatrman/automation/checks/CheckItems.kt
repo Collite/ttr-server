@@ -16,6 +16,7 @@ import org.tatrman.automation.workflow.Performers
 import org.tatrman.automation.workflow.RequestKey
 import org.tatrman.automation.workflow.RunRequest
 import org.tatrman.automation.workflow.SingleRecipe
+import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.Workflow
 import org.tatrman.automation.workflow.WorkflowPieces
 import org.tatrman.automation.workflow.workflow
@@ -26,17 +27,26 @@ import org.tatrman.ttrp.cases.RunCase
 import java.sql.Connection
 import java.time.Duration
 
-/** One golden case of a check, or a file whose cases cannot be known. */
+/** One golden case of a check, a golden set, or a file whose cases cannot be known. */
 internal class CheckItem(
     val piece: CheckedPiece,
     /** The path in the bundle. */
     val file: String,
     val sha256: String,
-    /** Null for a file that cannot be read. */
+    /** Null for a golden set, and for a file that cannot be read. */
     val case: String?,
-    /** Why it has failed without a run; null for a case that is to be run. */
+    /** Why it has failed without a run, or is not measured; null for one that is to be. */
     val problem: String?,
-)
+    /** Null for what is no golden set. */
+    val set: GoldenSet? = null,
+) {
+    class GoldenSet(
+        /** The form in which the pieces of the bundle send the call: each is measured. Null when that is not known. */
+        val form: String?,
+        /** Null for a file that cannot be read. */
+        val cases: Int?,
+    )
+}
 
 /** The case cannot be run as it is written; the message is for whoever reads the check, and has no value of the case. */
 internal class CaseRefused(
@@ -48,6 +58,8 @@ internal class CheckItems(
     private val pieces: CheckedPieces,
     private val config: ChecksConfig,
     private val performers: Performers,
+    /** Why the golden set of a call is not measured; null when it is. */
+    private val unmeasured: (AskedLlmCall) -> String?,
 ) {
     private val bundle = pieces.bundle
 
@@ -98,26 +110,78 @@ internal class CheckItems(
             piece: CheckedPiece = file.holder,
         ) = listOf(CheckItem(piece, file.path, file.sha256, null, why))
 
+        /** Null when [named] is no LLM call of the bundle, whose set the file could have. */
+        fun unreadSet(
+            why: String,
+            named: PieceName?,
+        ): List<CheckItem>? =
+            named
+                ?.takeIf { it.kind == CaseFile.LLM_CALL }
+                ?.let(pieces::named)
+                ?.map { CheckItem(it, file.path, file.sha256, null, why, CheckItem.GoldenSet(null, null)) }
+                ?.ifEmpty { null }
+
         // A file of a rule set's cases is the compiler's.
         if (!CaseFile.isCase(file.text)) return emptyList()
         if (file.size > config.maxFileBytes) {
-            return unread("${file.path} has ${file.size} bytes, more than checks.maxFileBytes, ${config.maxFileBytes}")
+            val why = "${file.path} has ${file.size} bytes, more than checks.maxFileBytes, ${config.maxFileBytes}"
+            return unreadSet(why, top(file.text)) ?: unread(why)
         }
         val read =
             try {
-                CaseFile.parse(file.text)
+                CaseFile.parse(file.text) ?: return emptyList()
             } catch (e: CaseFileException) {
                 val named = e.piece?.let { PieceName(it.kind, it.name) }
+                // The reader's own words name what it has met, and in a set that can be a part of a text.
+                val noSet = "${file.path}, line ${e.line}: it is no golden set; `ttrp build` says what is wrong there"
+                unreadSet(noSet, named ?: top(file.text))?.let { return it }
                 val piece = named?.let { pieces.named(it).firstOrNull() } ?: file.holder
                 return unread("${file.path}, line ${e.line}: ${e.detail}", piece)
             }
-        // A golden set is measured, and is no case of the recipe that it travels with.
-        if (read !is CaseFile.Runs) return emptyList()
         val named = PieceName(read.piece.kind, read.piece.name)
-        val piece =
-            pieces.named(named).singleOrNull()
-                ?: return unread("${file.path} is for the ${named.kind} `${named.name}`, and the bundle has none")
-        return read.cases.map { CheckItem(piece, file.path, file.sha256, it.name, problem(piece, it)) }
+        val none = "${file.path} is for the ${named.kind} `${named.name}`, and the bundle has none"
+        return when (read) {
+            is CaseFile.GoldenSet -> sets(file, named, read.cases.size).ifEmpty { unread(none) }
+            is CaseFile.Runs -> {
+                val piece = pieces.named(named).singleOrNull() ?: return unread(none)
+                read.cases.map { CheckItem(piece, file.path, file.sha256, it.name, problem(piece, it)) }
+            }
+        }
+    }
+
+    /** One for each form in which a call of this name is sent. It is no case of the recipe that it travels with. */
+    private fun sets(
+        file: Held,
+        named: PieceName,
+        cases: Int,
+    ): List<CheckItem> {
+        val calls = pieces.named(named)
+
+        fun set(
+            of: CheckedPiece,
+            form: String?,
+            why: String?,
+        ) = CheckItem(of, file.path, file.sha256, null, why, CheckItem.GoldenSet(form, cases))
+        val asked =
+            try {
+                AskedLlmCall.of(bundle, named.name)
+            } catch (e: ValueException) {
+                return calls.map { set(it, null, e.message) }
+            }
+        return calls.flatMap { call ->
+            asked.filter { it.fingerprint == call.fingerprint }.map { set(call, it.form, unmeasured(it)) }
+        }
+    }
+
+    /** The piece that the top of a file names which cannot be read as a whole. */
+    private fun top(text: String): PieceName? {
+        val at = TOP.find(text)?.range?.last ?: return null
+
+        fun said(name: String): String? {
+            val value = Regex("\\b$name[\"']?\\s*:\\s*[\"']?([^\"'\\s,}]+)").find(text, at)
+            return value?.groupValues?.get(1)
+        }
+        return PieceName(said("kind") ?: return null, said("name") ?: return null)
     }
 
     private fun problem(
@@ -149,6 +213,7 @@ internal class CheckItems(
     private companion object {
         /** Enough to see that a file has cases. */
         const val HEAD = 65_536
+        val TOP = Regex("\\bpiece[\"']?\\s*:")
 
         fun name(piece: LoadedPiece) = PieceName(piece.manifest.kind, piece.name)
     }

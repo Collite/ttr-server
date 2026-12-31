@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package org.tatrman.automation.workflow
+package org.tatrman.automation.checks
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -22,7 +22,6 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -40,6 +39,7 @@ import org.tatrman.automation.bundle.RecipePiece
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.workflow.Typist
 import org.tatrman.ttrp.cases.CaseFile
 import org.tatrman.ttrp.cases.LlmCase
 import java.time.Duration
@@ -68,7 +68,14 @@ class GoldenScoreSpec :
             perMinute: Int = 60_000,
         ): Score =
             runBlocking {
-                GoldenScore(client, atOnce, 3, ScoreLimits(most, question, whole, perMinute)).measure(of, set, CHECK)
+                val config =
+                    ChecksConfig(
+                        caseTimeout = question,
+                        maxScoreCases = most,
+                        scoreTimeout = whole,
+                        scorePerMinute = perMinute,
+                    )
+                GoldenScore(client, atOnce, 3, config).measure(of, set, CHECK)
             }
 
         fun Score.measured() = shouldBeInstanceOf<Score.Measured>()
@@ -118,7 +125,7 @@ class GoldenScoreSpec :
                 score.right shouldBe 7
                 score.value shouldBe 0.7
                 // In the order of the set, whatever was answered first.
-                score.wrong.map { it.json() } shouldBe
+                score.wrong shouldBe
                     listOf(
                         """{"case": "6", "missing": [{"remark_type": "change_order"}],
                             "surplus": [{"remark_type": "hold"}]}""",
@@ -262,7 +269,7 @@ class GoldenScoreSpec :
                         golden("type", "y", listOf(other)),
                     )
                 val wrong = gateway.score(set, call(SPLIT), atOnce = 1).measured().wrong
-                wrong.map { it.json() } shouldBe
+                wrong shouldBe
                     listOf(
                         """{"case": "text", "missing": [{"remark_type": "hold"}], "surplus": [{"remark_type": "hold"}],
                             "textsDiffer": true}""",
@@ -324,7 +331,7 @@ class GoldenScoreSpec :
 
                 fun change(quantity: Int) =
                     """[{"change": {"template": "change_quantity", "params": {"quantity": $quantity}}}]"""
-                wrong.map { it.json() } shouldBe
+                wrong shouldBe
                     listOf(json("""{"case": "a", "missing": ${change(5)}, "surplus": ${change(6)}}"""))
             }
         }
@@ -412,7 +419,7 @@ class GoldenScoreSpec :
                 val score = gateway.score(set, atOnce = 1).measured()
                 score.right shouldBe 1
                 score.cases shouldBe 3
-                score.wrong.map { it.json() } shouldBe
+                score.wrong shouldBe
                     listOf(
                         """{"case": "two", "missing": [{"remark_type": "hold"}], "refused": true}""",
                         """{"case": "three", "missing": [{"remark_type": "hold"}],
@@ -619,27 +626,14 @@ class GoldenScoreSpec :
             }
         }
 
-        "the entry of an answer has the score with all that it is a score of, or the reason why there is none" {
+        "what is kept of a score is all that it is a score of" {
             StandInGateway().use { gateway ->
                 gateway.says(type("hold"), "X-Gateway-Model" to "small-7")
-                gateway.says(type("no_request"), "X-Gateway-Model" to "small-7")
-                gateway.answers(404, "")
-                val asked = call()
+                // It is the model's answer also when it does not fit.
+                repeat(2) { gateway.says("no", "X-Gateway-Model" to "large-1") }
                 val set = listOf(remark("a", "wait", "hold"), remark("b", "later", "hold"))
-                val head =
-                    """"llmCall": "$REMARK_TYPE", "fingerprint": "${asked.fingerprint}", "goldenSet": "$SET",
-                       "form": "${asked.form}", "cases": 2"""
-                gateway.score(set, atOnce = 1).entry(asked, SET, set.size) shouldBe
-                    json(
-                        """{$head, "right": 1, "score": 0.5, "models": ["small-7"],
-                            "wrong": [{"case": "b", "missing": [{"remark_type": "hold"}],
-                                       "surplus": [{"remark_type": "no_request"}]}]}""",
-                    )
-                val none = gateway.score(set, atOnce = 1).missing()
-                val entry = none.entry(asked, SET, set.size)
-                entry["score"] shouldBe JsonNull
-                entry shouldBe json("""{$head, "score": null, "reason": ${entry["reason"]}}""")
-                "${entry["reason"]}" shouldContain "the case a"
+                gateway.score(set, atOnce = 1).measured().outcome shouldBe
+                    json("""{"cases": 2, "right": 1, "score": 0.5, "models": ["large-1", "small-7"]}""")
             }
         }
 
@@ -656,10 +650,10 @@ class GoldenScoreSpec :
                     logged {
                         val score = gateway.score(set, asked, atOnce = 1).measured()
                         score.right shouldBe 0
-                        "${score.entry(asked, SET, 4)} $score ${score.wrong}" shouldNotContain MARKED
+                        "${score.outcome} ${score.wrong}" shouldNotContain MARKED
                         repeat(3) { gateway.answers(500, MARKED) }
                         val none = gateway.score(set, asked, atOnce = 1).missing()
-                        "${none.entry(asked, SET, 4)} $none" shouldNotContain MARKED
+                        "$none" shouldNotContain MARKED
                     }
                 lines.forEach { it.formattedMessage shouldNotContain MARKED }
                 gateway.asked.first().body shouldContain MARKED
@@ -684,7 +678,6 @@ private const val SPLIT = "remark_split"
 private const val WISH = "block_wish"
 private const val MARKED = "PLEASE-WAIT-4711"
 private val CHECK = UUID.fromString("3b0f9f0e-51f7-4f5a-8a51-0b0e0a4d6f10")
-private val SET = "sha256:" + "5".repeat(64)
 private val OTHER = "sha256:" + "6".repeat(64)
 private val QUICK: Duration = Duration.ofMillis(400)
 private const val BLOCK = """{"block": 1}"""

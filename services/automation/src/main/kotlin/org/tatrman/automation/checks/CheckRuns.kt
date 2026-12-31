@@ -36,6 +36,8 @@ internal class CheckRuns(
     private val engine: WorkflowEngine,
     private val performers: CasePerformers,
     private val config: ChecksConfig,
+    /** Null without an LLM gateway. */
+    golden: GoldenScore?,
     private val version: String,
 ) : AutoCloseable {
     private val more = Semaphore(0)
@@ -43,6 +45,7 @@ internal class CheckRuns(
     @Volatile
     private var closed = false
     private var blind = false
+    private val scores = ScoreRuns(db, bundles, golden, ::wake)
     private val thread = Thread(::work, "checks").apply { isDaemon = true }
 
     fun start() = thread.start()
@@ -54,6 +57,7 @@ internal class CheckRuns(
         closed = true
         wake()
         thread.join(CLOSE.toMillis())
+        scores.close()
     }
 
     private fun work() {
@@ -89,6 +93,7 @@ internal class CheckRuns(
             // Another replica has it, or has filled the last place. The next turn sees what is so.
             if (!started) break
         }
+        if (!closed) scores.turn()
         db.readCommitted(::whole).forEach { check -> db.readCommitted { end(it, check) } }
         return if (failed) AFTER_FAILURE else BUSY
     }
@@ -295,14 +300,26 @@ internal class CheckRuns(
                     "WHERE check_id = ? AND kind = 'case'",
                 check,
             ) { Judged("${PieceName(it.getString(1), it.getString(2))}", it.getString(3)?.toBooleanStrict()) }
+        val sets =
+            c.query(
+                "SELECT piece, fingerprint, passed IS TRUE FROM automation.check_items " +
+                    "WHERE check_id = ? AND kind = 'golden_set'",
+                check,
+            ) { (it.getString(1) to it.getString(2)) to it.getBoolean(3) }
         val names = pieces.map { "${it.name}" }.toSet()
         for (piece in pieces) {
-            // A call passes by its measurement, not by the cases of who uses it.
-            if (piece.name.kind == CaseFile.LLM_CALL) continue
+            // A call passes by its measurement, not by the cases of who uses it: when every one of its sets has a score.
+            val passed =
+                if (piece.name.kind == CaseFile.LLM_CALL) {
+                    val own = sets.filter { it.first == piece.name.name to piece.fingerprint }
+                    true.takeIf { own.isNotEmpty() && own.all { it.second } }
+                } else {
+                    passed(piece, cases, names)
+                }
             c.exec(
                 "UPDATE automation.check_pieces SET passed = ?::boolean " +
                     "WHERE check_id = ? AND kind = ? AND name = ? AND fingerprint = ?",
-                passed(piece, cases, names),
+                passed,
                 check,
                 piece.name.kind,
                 piece.name.name,

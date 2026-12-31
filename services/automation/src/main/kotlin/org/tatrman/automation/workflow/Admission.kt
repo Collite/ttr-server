@@ -304,9 +304,7 @@ class ServedAdmission(
             val same = if (decides === bundle) asked.toSet() else NeededApprovals.ofAll(bundle) + asked.last()
             val calls = if (decides === bundle) emptyList() else same.filter { it.kind == NeededApprovals.LLM_CALL }
             val given = approvals.snapshot((asked + calls).map { it.name }.distinct())
-            val models by lazy {
-                calls.filter { given.approved(it.kind, it.name, it.fingerprint) }.mapNotNull(bundle::modelOf)
-            }
+            val models by lazy { bundle.approvedModels(calls, given) }
 
             fun needed(piece: NeededApproval) =
                 piece in same || (piece.kind == NeededApprovals.LLM_CALL && decides.modelOf(piece) !in models)
@@ -485,6 +483,16 @@ internal object WorkflowPieces {
         return null
     }
 }
+
+/** The models that those of the LLM [calls] of this bundle ask which are [approved]: they get live texts already. */
+internal fun Bundle.approvedModels(
+    calls: Collection<NeededApproval>,
+    approved: ApprovalReader,
+): Set<String> =
+    calls
+        .filter { approved.approved(it.kind, it.name, it.fingerprint) }
+        .mapNotNull { modelOf(it) }
+        .toSet()
 
 /** The model that [call] asks; null when nothing here says it. Its fingerprint covers it, so there is one at most. */
 private fun Bundle.modelOf(call: NeededApproval): String? =
