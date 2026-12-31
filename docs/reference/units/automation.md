@@ -178,9 +178,10 @@ in one of two ways: it binds the entities in its model, or it sets `ops.onlyByNa
 - **Either way opens the view `approvals` too,** to every caller without a rule against it.
 
 In the schema that `AUTOMATION_PG_SCHEMAS` names for a world, the service makes a view `approvals` onto its own table. It
-shows who approved what, and their notes. The ops policies do not cover the view, because the workflows read it under
-their own identity. An estate that wants it closed to others names it in a rule of its own, with that identity and the ops
-roles exempt: `exact` with `db..approvals`, for the model gives it no schema.
+shows who approved what, and their notes. The view is read-only in the database, whichever user reads it. The ops
+policies do not cover the view, because the workflows read it under their own identity. An estate that wants it closed to
+others names it in a rule of its own, with that identity and the ops roles exempt: `exact` with `db..approvals`, for the
+model gives it no schema.
 
 **The pause**
 
@@ -1540,7 +1541,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
-| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
+| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. An estate in which anything is `writable` gives the door a database user of its own and names it here. |
 | `AUTOMATION_AUTH_JWKS_URL` (`auth.jwksUrl`) | required | The realm's JWKS URL. |
 | `AUTOMATION_AUTH_ISSUER` (`auth.issuer`) | required | Required `iss`. |
 | `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |

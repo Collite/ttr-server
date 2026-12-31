@@ -34,6 +34,7 @@ outside this repo could notice is in.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
+- **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
