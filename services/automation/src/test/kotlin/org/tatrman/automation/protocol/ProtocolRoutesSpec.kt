@@ -19,6 +19,7 @@ import io.mockk.*
 import kotlinx.serialization.json.*
 import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.protocolExpired
 import org.tatrman.automation.api.protocolRoutes
 import org.tatrman.automation.identity.*
 import org.tatrman.automation.ledger.Ledger
@@ -63,9 +64,9 @@ class ProtocolRoutesSpec :
         val ledger = mockk<Ledger>()
         beforeEach {
             clearMocks(ledger)
-            every { ledger.isProtocolGetExpired(any()) } answers {
+            every { ledger.protocolExpiry(any()) } answers {
                 if (firstArg<UUID>() !in setOf(id, workflow)) throw NoSuchRun(firstArg())
-                false
+                null
             }
             every { ledger.readProtocol(any()) } answers {
                 when (firstArg<UUID>()) {
@@ -108,7 +109,7 @@ class ProtocolRoutesSpec :
                     response.bodyAsText().contains(token) shouldBe false
                 }
             }
-            verify(exactly = 2) { ledger.isProtocolGetExpired(id) }
+            verify(exactly = 2) { ledger.protocolExpiry(id) }
             verify(exactly = 2) { ledger.readProtocol(id) }
             confirmVerified(ledger)
         }
@@ -192,7 +193,7 @@ class ProtocolRoutesSpec :
         }
 
         "expired raw reads return the standard refusal without loading the protocol document" {
-            every { ledger.isProtocolGetExpired(id) } returns true
+            every { ledger.protocolExpiry(id) } returns protocolExpired()
             api {
                 val response = client.get("/automation/runs/$id/protocol?render=raw") { bearerAuth(token) }
                 response.status shouldBe HttpStatusCode.Gone

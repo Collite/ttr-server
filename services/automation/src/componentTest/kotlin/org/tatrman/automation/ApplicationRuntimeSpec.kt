@@ -725,7 +725,7 @@ class ApplicationRuntimeSpec :
             }
         }
 
-        "the upkeep ends the runs an older version left open or waiting, sweeps staging and purges old route rows" {
+        "the upkeep ends the runs an older version left open or waiting, and purges old route rows after a week" {
             val f = fixture()
             try {
                 val old = Ledger(Duration.ofMinutes(30), Clock.offset(appClock, Duration.ofHours(-2)))
@@ -741,11 +741,20 @@ class ApplicationRuntimeSpec :
                 }
                 f.api { _ ->
                     withTimeout(25_000) {
-                        while (Files.exists(staged) || routeRows(history) > 0) delay(25)
+                        while (Files.exists(staged)) delay(25)
                     }
                     runStatus(open) shouldBe RunStatus.ABANDONED
                     runStatus(waiting) shouldBe RunStatus.FAILED
                     Files.readString(sibling) shouldBe "rows"
+                }
+                // The first start keeps the number of days, and nothing goes before that has stood for seven days.
+                routeRows(history) shouldBe 1L
+                LedgerTestDb.ranUntil(Instant.now().minus(Duration.ofHours(528)))
+                f.api(extraConfig = "automation.clock.skew = -528h") { _ ->
+                    withTimeout(25_000) {
+                        while (routeRows(history) > 0) delay(25)
+                    }
+                    runStatus(history) shouldBe RunStatus.CLOSED
                     routeRows(closed) shouldBe 1L
                 }
             } finally {

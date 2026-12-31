@@ -96,6 +96,7 @@ import org.tatrman.automation.api.queryRoutes
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.protocol.ProtocolRetention
 import org.tatrman.automation.query.IrisGolem
 import org.tatrman.automation.query.NoGolem
 import org.tatrman.automation.query.QueryLimits
@@ -445,7 +446,6 @@ fun Application.module(
             automation.version,
         )
     val refusals = AdmissionRefusals(db.getDataSource())
-    val protocolHistory = Duration.ofDays(automation.retention.protocolDays)
     val queryStep =
         QueryStep(
             served,
@@ -465,6 +465,9 @@ fun Application.module(
             attempts = AdHocTelemetry(telemetry.tracer),
         )
     val sweeper = StagingSweeper(StagingRetention(automation.retention, clock), staging)
+    val protocols = ProtocolRetention(db.getDataSource(), clock, automation.retention.protocolDays)
+    protocols.begin()
+    val protocolsRead = telemetry.protocolsDue(protocols::due)
     val upkeep =
         Upkeep(
             UPKEEP_EVERY,
@@ -473,14 +476,18 @@ fun Application.module(
                 "waiting runs" to { ledger.failWaitingRuns() },
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
-                "route history" to { ledger.purgeExpiredRouteHistory() },
-                "refused requests" to { refusals.purge(clock.instant().minus(protocolHistory)) },
-                "runs of checks" to { checks.forget(clock.instant().minus(protocolHistory)) },
+                "refused requests" to { protocols.whenItStands(refusals::purge) },
+                "runs of checks" to { checks.forget(protocols::whenItStands) },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
+                // The last one: it may take seconds.
+                "protocols" to { protocols.pass() },
             ),
         ).start(this)
     // Before the database closes; a pass in hand ends first.
-    monitor.subscribe(ApplicationStopping) { runBlocking(Dispatchers.Default) { upkeep.cancelAndJoin() } }
+    monitor.subscribe(ApplicationStopping) {
+        protocolsRead.close()
+        runBlocking(Dispatchers.Default) { upkeep.cancelAndJoin() }
+    }
 
     // One for both routes: what either loads is in the same memory.
     val keptRows = KeptRows(workflowEngine::tryLargePlace)

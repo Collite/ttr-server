@@ -114,6 +114,9 @@ object Runs : Table("automation.runs") {
     val refusedIsland = text("refused_island").nullable()
     val routeHistory = text("route_history").nullable()
 
+    /** When the run's protocol and its route rows were deleted; null while they are there. */
+    val protocolDeletedAt = timestampWithTimeZone("protocol_deleted_at").nullable()
+
     /** D-150/D-159 (V11, S3.2): what an engine-run open carries; null on every other run. */
     val engineInstanceId = text("engine_instance_id").nullable()
     val businessKey = text("business_key").nullable()

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -36,10 +38,14 @@ import org.tatrman.automation.ledger.OldBatch
 import org.tatrman.automation.ledger.OldRuns
 import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.automation.ledger.RunOutput
+import org.tatrman.automation.ledger.RunProtocol
 import org.tatrman.automation.ledger.RunRouteRows
 import org.tatrman.automation.ledger.Runs
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.protocol.ProtocolRetention
+import org.tatrman.automation.protocol.compared
+import org.tatrman.automation.protocol.withoutProtocolOf
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingSweeper
 import org.tatrman.automation.writer.ApplyRow
@@ -65,6 +71,9 @@ class RouteHistorySpec :
             clock.now = opened
         }
         afterSpec { realm.close() }
+
+        /** The deletion of protocols, whose number begins to stand now. */
+        fun begun() = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400).also { it.begin() }
 
         fun order(
             number: String,
@@ -205,8 +214,9 @@ class RouteHistorySpec :
             }
         }
 
-        "terminal time gates route history before maintenance purges only expired keys" {
+        "terminal time gates route history before the deletion takes only what is over its time" {
             val routes = mapOf("hold_sales" to listOf(order("219990304", "price difference")))
+            val retention = begun()
             val id = closed(routes)
             clock.now = opened.plusSeconds(2)
             val fresh = closed(routes)
@@ -224,24 +234,69 @@ class RouteHistorySpec :
                 page("$base/batch", token) shouldBe batchBefore
                 unavailablePage("$base/routes/hold_sales", token)
                 checkDenied(base, realm, "hold_sales")
-                ledger.purgeExpiredRouteHistory()
-                ledger.purgeExpiredRouteHistory()
+                LedgerTestDb.ranUntil(clock.now)
+                retention.pass() shouldBe 1
+                retention.pass() shouldBe 0
                 routeRows(id) shouldBe 0L
                 routeRows(fresh) shouldBe 1L
                 page("/automation/runs/$fresh/routes/hold_sales", token)["rowCount"] shouldBe JsonPrimitive(1)
+                // How many rows a route had was read from the protocol, so it is gone too.
                 val expired = page(base, token)
                 expired["routeHistory"] shouldBe JsonPrimitive("expired")
-                expired
-                    .getValue("verdict")
-                    .jsonObject
-                    .getValue("routes")
-                    .jsonObject
-                    .getValue("hold_sales")
-                    .jsonObject["rowCount"] shouldBe JsonPrimitive(1)
+                expired - "verdict" shouldBe statusBefore - "verdict"
+                unavailablePage("$base/routes/hold_sales", token)
             }
         }
 
-        "the pages of a failed waiting run stay readable until their retention ends, then the purge takes them" {
+        "the route rows go together with the protocol, and what is left of the run is still answered" {
+            val routes = mapOf("hold_sales" to listOf(order("219990304", "price difference")))
+            val id = closed(routes)
+            val retention = begun()
+            clock.now = opened.plus(Duration.ofDays(400))
+            LedgerTestDb.ranUntil(clock.now)
+            val base = "/automation/runs/$id"
+            readApi(ledger, realm) {
+                retention.pass() shouldBe 1
+                routeRows(id) shouldBe 0L
+                transaction { RunProtocol.selectAll().where { RunProtocol.run eq id }.count() } shouldBe 0L
+                page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                unavailablePage("$base/routes/hold_sales", token)
+            }
+        }
+
+        "with the protocol of a failed waiting run its route rows go, and nothing else of any run" {
+            val order = buildJsonObject { put("order_number", "219990304") }
+            val set = buildJsonObject { put("held_for", "Sales") }
+            val held = ApplyRow(1, "er.entity.order", "update", order, set = set, group = order)
+
+            fun failed(): UUID {
+                val run = evaluated(mapOf("hold_sales" to listOf(order)), batch = OldBatch(listOf(held)))
+                OldRuns.close(run, "held", clock.now)
+                ledger.failWaitingRuns() shouldBe listOf(run)
+                return run
+            }
+
+            val id = failed()
+            clock.now = opened.plusSeconds(1)
+            val fresh = failed()
+            val before = LedgerTestDb.everything()
+            for (table in listOf("batches", "batch_rows", "run_route_rows", "run_protocol")) {
+                withClue(table) { before.getValue(table).size shouldBeGreaterThan 1 }
+            }
+            val retention = begun()
+            clock.now = opened.plus(Duration.ofDays(400))
+            LedgerTestDb.ranUntil(clock.now)
+            retention.pass() shouldBe 1
+            LedgerTestDb.everything().compared(id) shouldBe before.withoutProtocolOf(id).compared(id)
+            readApi(ledger, realm) {
+                page("/automation/runs/$id", token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                unavailablePage("/automation/runs/$id/routes/hold_sales", token)
+                page("/automation/runs/$fresh", token)["routeHistory"] shouldBe JsonPrimitive("available")
+            }
+        }
+
+        "the pages of a failed waiting run stay readable until their retention ends, then the deletion takes them" {
+            val retention = begun()
             val order = buildJsonObject { put("order_number", "219990304") }
             val held =
                 ApplyRow(
@@ -271,7 +326,8 @@ class RouteHistorySpec :
                 clock.now = opened.plus(Duration.ofDays(400)).plusSeconds(1)
                 page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
                 unavailablePage("$base/routes/hold_sales", token)
-                ledger.purgeExpiredRouteHistory()
+                LedgerTestDb.ranUntil(clock.now)
+                retention.pass() shouldBe 1
                 routeRows(id) shouldBe 0L
             }
         }

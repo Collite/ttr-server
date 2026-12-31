@@ -213,7 +213,7 @@ table of the deployments. And it has twelve stored queries, `db.automation.<name
 |---|---|
 | `writes_not_confirmed` | the writes that may or may not have happened, with the reason |
 | `runs_failed`, `runs_partial` | the runs that failed, and those that ended with a part of their work undone; with the step and the kind of the failure |
-| `approvals_needed` | the writes that wait for a person's approval, with the operation and the run's key. The values are in the run's protocol |
+| `approvals_needed` | the writes that wait for a person's approval, with the operation and the run's key. The values are in the run's protocol, until [it is deleted](#when-a-protocol-is-deleted) |
 | `callbacks_undelivered` | the results that their client did not take, the newest 1,000 |
 | `runs_unsealed_old` | the runs past their deadline without an end, at most 1,000: there should be none |
 | `runs_by_origin` | the runs of one `origin` |
@@ -1287,22 +1287,22 @@ what the table says.
 | Place | What can have the key |
 |---|---|
 | `automation.runs` | `key`, `result`, and `raw_call` of a [raw call](#a-direct-call). `port` and `business_key` of a run that is not a workflow's: what it was opened with. What the client chose itself: `request_id`, `origin`, `callback_address`, `callback_correlation` |
-| `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates. `error` and `sends`: what a target said, in its own words, and a database names the key of a row that it refused |
+| `automation.effects` | `effect_detail`, and `verdicts`, which names up to 500 candidates. `output`, `error` and `sends`: what a step gave back, and what a target said, in its own words; a database names the key of a row that it refused. These three are emptied [with the run's protocol](#when-a-protocol-is-deleted) |
 | `automation.verdict_rows` | a row for each verdict, with its candidate |
 | `automation.review_items` | `candidate` of each decision that was [drawn for a person](#the-review-of-decisions), and `note`, a person's own text. An item whose time is over is not shown, and is still there |
-| `automation.run_protocol` | what each step was given and what it read, the texts that an LLM was asked about among it, and the `note` of a review. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
+| `automation.run_protocol` | what each step was given and what it read, the texts that an LLM was asked about among it, and the `note` of a review. [Deleted](#when-a-protocol-is-deleted) `retention.protocolDays` after the run's end. The table refuses any other deletion, unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |
-| `automation.check_items` | `detail`: how a result differs from its [golden case](#a-check-of-golden-cases), with the values. Emptied `retention.protocolDays` after the check's end; the runs of its cases go whole then |
+| `automation.check_items` | `detail`: how a result differs from its [golden case](#a-check-of-golden-cases), with the values, and which records of a [golden set](#the-golden-set-of-an-llm-call) did not come or were too many, without their free texts. Emptied `retention.protocolDays` after the check's end; the runs of its cases go whole then |
 | `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
 | `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
-| `automation.run_route_rows` | only from an older version: the rows of each route of a recipe's run. Deleted `retention.protocolDays` after the run's end |
+| `automation.run_route_rows` | only from an older version: the rows of each route of a recipe's run. Deleted with the run's protocol |
 | the staging store | rows that were read, [for a time](#how-long-staged-rows-are-kept) |
 | the model's verdict table | [every verdict](#the-verdict-table), and in the same database what the operations wrote |
 | the LLM gateway | the prompt and the answer, in its prompt log when it has a database. A prompt has the values of the row it asks about |
 | the client | the result that it fetched or was sent |
 | the model repository | [a run that was taken as a golden case](#a-run-as-a-golden-case) |
 
-A backup of any of them has it too.
+A backup of any of them has it too, also of what the service has deleted since.
 
 ### The size of a message
 
@@ -1593,7 +1593,8 @@ changes by it.**
 - **A person gives it,** with their own token or through a client that may ask for them. A client that asks for nobody reads the list, and
   its verdict is `403 identity`.
 - **How long.** Until `keptUntil`, which is the end of the run and `retention.protocolDays` as they were then. After it the item is in no
-  list and its verdict is `404 request_unknown`, as for an id that nobody has. The service does not delete it.
+  list and its verdict is `404 request_unknown`, as for an id that nobody has. The service does not delete it, nor its `note`; the
+  `note` in the run's protocol goes [with the protocol](#when-a-protocol-is-deleted).
 - **Who reads what.** An item shows the candidate's key and `because`. The values behind a decision are in the protocol and in
   [why not](#why-not), which need a role in `ops.roles`: give the reviewers that role too when they are to look there. The other way
   round, whoever has `ops.roles` reads the verdicts with their notes in the protocol.
@@ -1625,7 +1626,7 @@ decision that was made, and not one on the data of today.
 | `400 bad-request` | `key` is missing or is no JSON object |
 | `404 step_unknown` | the run has no decision at this path |
 | `404 candidate_unknown` | the step decided for another key, or found no candidate with this one. A key is compared by value: a time is the same with another offset, and a text with the blanks of a fixed width |
-| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer. The role is asked first; a run that has not ended does not expire |
+| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer, or [its protocol is deleted](#when-a-protocol-is-deleted). The role is asked first; a run that has not ended does not expire |
 | `503 why_busy` | the replica answers another such question at this moment, or [a golden case](#a-run-as-a-golden-case); or the rows are more than 1 MiB as they are stored, and the [place of a large decision](#large-decisions) is taken. `Retry-After` says when to ask again; a large decision can take minutes |
 | `409 inputs_not_kept` | the rows were not kept: they were larger than `staging.maxOutputBytes`, or by a key more than 500,000 values; the staging store did not take them, or the service had no memory left to write them; or the decision had no key and was made by a version that did not keep them. So it is too for a decision that read nothing: its key had no value, or the step was held, by the deadline, a cancel or the pause, before it began |
 | `410 staging-released` | the decision had no key, and its rows [are no longer there](#how-long-staged-rows-are-kept) |
@@ -1685,7 +1686,7 @@ check the same piece again without a database:
 | `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed, also in a round of a loop; a step of it has no answer; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
 | `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not), or what an LLM was asked for it was too large to be kept |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
-| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
+| `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer, or [its protocol is deleted](#when-a-protocol-is-deleted) |
 | `503 connector-unavailable` | the staging store cannot be reached; with `Retry-After` |
 
 ### A check of golden cases
@@ -1745,7 +1746,12 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 - **A case runs the piece that the top of its file names.** One whose request names another piece fails, and so does a file that this version cannot read.
 - **`scores`** has how an LLM call did on [its golden set](#the-golden-set-of-an-llm-call). A call without one stands under `withoutCases`.
 - **How long it takes.** `checks.parallel` cases run at once, in all replicas together, beside the live runs. When a replica ends, the others go on.
-- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end. What passed stays,
+  One thing holds all checks up: a machine that vanishes without closing its connections, in the few milliseconds in which it starts a
+  case. PostgreSQL notices the dead connection by its `tcp_keepalives_idle`, with the defaults of Linux after about two hours. A lower
+  `tcp_keepalives_idle` shortens that. Meanwhile each start of a case fails after 150 seconds with a warning in the log, and after three of
+  them the case ends without a verdict. Live runs go on.
+- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end, by the same number as
+  [a protocol](#when-a-protocol-is-deleted): a new one deletes nothing for seven days. What passed stays,
   and a case that did not says that its differences were deleted.
 
 | Status, code | When |
@@ -1848,8 +1854,42 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
   the role that follows it gets the `403`.
 - **The times.** `at` is when the entry was written, with the run locked, so the times tell what came first across the sections, and
   nothing in `addendum` is earlier than the run's end. In entries written before this version `at` is when their transaction began.
-- **How long.** Until `retention.protocolDays` after the run's end, then `410 protocol-expired`. What is noted after the end does
-  not prolong it. A run that has not ended is answered with what is there so far.
+- **How long.** Until `retention.protocolDays` after the run's end, then `410 protocol-expired`, and the service
+  [deletes it](#when-a-protocol-is-deleted). What is noted after the end does not prolong it. A run that has not ended is answered with
+  what is there so far.
+
+### When a protocol is deleted
+
+When `retention.protocolDays` are over since a run's end, the service deletes the run's protocol. Each replica looks every
+15 seconds and deletes in small portions, the runs that ended first in front.
+
+| Goes | Stays |
+|---|---|
+| the protocol, `automation.run_protocol` | the run, `automation.runs`, with its key and its `result` |
+| what each step gave back, and what a target said: `output`, `error` and `sends` of `automation.effects` | every step with its effect, its times and the kind and code of a failure |
+| the rows of the routes of an older version, `automation.run_route_rows` | the verdicts, the reviews with their notes, the callbacks |
+
+- **What still answers.** A request that is repeated gets its run and its result as before, [the operator's lists](#the-operators-lists)
+  are the same, and so is the view of one run, but for the sentence of a step that failed: `failure` has its `kind` only, and a step
+  that failed under a version before 0.13.0 has no `failure` any more. The status of a run of an older version no longer says how many
+  rows each route had.
+- **What is `410 protocol-expired`:** the protocol, [the golden case](#a-run-as-a-golden-case) and [why not](#why-not), and a
+  `POST /automation/query` that is repeated with its `idempotencyKey`: take a new one. Once the protocol is deleted the message has the
+  day, and a larger number does not bring it back.
+- **What is not deleted yet.** A run that has not ended, however old it is, and one whose [callback](#the-callback) is still to be sent, for
+  each attempt is noted there. A run of an older version of which no end is stored keeps its protocol too.
+- **Of a [check](#a-check-of-golden-cases) the runs go whole,** when the time is over since the check's end. The check and its verdicts stay.
+- **A new number stands for seven days before it deletes anything,** a refused request and the runs of a check too, so that a wrong
+  one can be put right. The first start with a version that deletes counts as a new number. The days are those on which a replica with that number ran: when none
+  did for longer than about a day, the seven days are longer by that time. **Where a law or a contract says after how many days a
+  protocol has to be gone, set the number at least seven days lower.** The way to the protocol closes at once by the new number.
+- **All replicas have to have one number.** The one that was started last with a number of its own puts it into the ledger. A replica with
+  another number deletes nothing and says so in its log each day, with both numbers. If its own is the right one, start it again.
+- **What the log says.** Each start says how many days hold, how many protocols are due, and before which time none goes; in the
+  seven days one line each day says it too. The gauge `automation_protocols_due` is the number of protocols that are over their time and
+  still there. In the seven days it can be more than 0, and after them it should come back to 0.
+- **There is no way back but a backup,** and a backup has what was deleted for as long as it is kept itself. The database's files
+  do not get smaller: PostgreSQL uses the space again for new rows.
 
 ## The served bundle
 
@@ -2095,7 +2135,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written whole: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). The ledger has a row for each under both. Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
-| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
+| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). After `protocolDays` from a run's end [its protocol is deleted](#when-a-protocol-is-deleted), and so is a refused request that long after it came. 1 to 36500; a new number deletes nothing for seven days. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.retention.protocolDays = 90`. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` | `60s` / `30m` / `200` | Default sync wait, default run budget, page size cap. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
@@ -2115,8 +2155,8 @@ Five keys have no default and the service stops at start naming every missing on
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
 
 The protocol GET window ends at the stored end plus `retention.protocolDays`, inclusive. Imports use the end recorded at
-first successful ingest. An unfinished run or a run without a stored end remains readable. Expired GETs leave
-stored evidence available to internal recovery paths.
+first successful ingest. An unfinished run or a run without a stored end remains readable. After it
+[the protocol is deleted](#when-a-protocol-is-deleted).
 
 ## Terminal run metrics
 
