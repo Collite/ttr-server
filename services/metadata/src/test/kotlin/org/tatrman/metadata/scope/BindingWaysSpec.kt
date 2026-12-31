@@ -11,6 +11,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotStartWith
 import io.kotest.matchers.string.shouldStartWith
 import org.slf4j.LoggerFactory
 import org.tatrman.meta.v1.GetSnapshotRequest
@@ -239,7 +240,7 @@ class BindingWaysSpec :
             }
         }
 
-        "an entity bound to two tables is not read, the others are, and the load names both bindings" {
+        "an entity bound to two tables is not read, the others are, and the load names both tables" {
             val files = sales(shop).toMutableMap()
             files["shop/more.ttrm"] =
                 """
@@ -265,7 +266,9 @@ class BindingWaysSpec :
                 snapshot.sql("SELECT id, note FROM sale WHERE id > 10", dialect) shouldStartWith "entity_unmapped"
             }
             val warning = served.bindingWarnings().single().message
-            for (part in listOf("sale", "sale_map", "sale_again")) warning shouldContain part
+            for (part in listOf("er.entity.sale", "sale_map", "sale_again", "t_sale", "t_other")) {
+                warning shouldContain part
+            }
         }
 
         "two bindings that lead to one table are one, however they write it" {
@@ -279,6 +282,65 @@ class BindingWaysSpec :
                 """
             val served = served(false, files)
             SnapshotModelHandle.from(served.snapshot()).entityMapping(sale) shouldBe EntityMapping.ToTable(table)
+            served.bindingWarnings().shouldBeEmpty()
+        }
+
+        "an attribute bound to two columns is not read, the others are, and the load names both columns" {
+            val again = "attribute: er.entity.sale.note, target: { column: db.dbo.t_sale.note }"
+            val files = sales(shop).toMutableMap()
+            files["shop/more.ttrm"] =
+                """
+                package shop
+                model binding
+
+                def er2db_attribute note_again { $again }
+                """
+            val served = served(false, files)
+            val snapshot = served.snapshot()
+            for (dialect in golden.keys) {
+                withClue(dialect.name) {
+                    snapshot.sql("SELECT note FROM sale WHERE id > 10", dialect) shouldNotStartWith "SELECT"
+                    snapshot.sql("SELECT id FROM sale WHERE note = 'x'", dialect) shouldNotStartWith "SELECT"
+                    val others = snapshot.sql("SELECT id FROM sale WHERE id > 10", dialect)
+                    others shouldStartWith "SELECT"
+                    others shouldContain "o_id"
+                }
+            }
+            val warning = served.bindingWarnings().single().message
+            for (part in listOf("er.entity.sale.note", "sale_note", "note_again", "t_sale.o_note", "t_sale.note")) {
+                warning shouldContain part
+            }
+        }
+
+        "an attribute bound to two columns has no indexed column and no list, and the log says why" {
+            val again = "attribute: er.entity.sale.note, target: { column: db.dbo.t_sale.note }"
+            val files = sales(shop).toMutableMap()
+            files["shop/more.ttrm"] =
+                """
+                package shop
+                model binding
+
+                def er2db_attribute note_again { $again }
+                """
+            val served = served(false, files)
+            val (columns, log) = served.indexedColumns()
+            columns.shouldBeEmpty()
+            log.single() shouldContain "er.entity.sale.note is bound to more than one"
+            served.memberLists().single { it.category == "er.entity.sale.note" }.readSql shouldBe ""
+        }
+
+        "two bindings of an attribute that lead to one column are one, however they write it" {
+            val again = "attribute: shop.er.entity.sale.note, target: { column: shop.db.dbo.table.t_sale.o_note }"
+            val files = sales(shop).toMutableMap()
+            files["shop/more.ttrm"] =
+                """
+                package shop
+                model binding
+
+                def er2db_attribute note_again { $again }
+                """
+            val served = served(false, files)
+            served.snapshot().shouldHaveTheSqlOfTheBareWay()
             served.bindingWarnings().shouldBeEmpty()
         }
 

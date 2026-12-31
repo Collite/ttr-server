@@ -6,8 +6,8 @@ import org.tatrman.ttr.metadata.source.LoadWarning
 import org.tatrman.ttr.metadata.source.LoadedFile
 
 /**
- * What a load says of its bindings: an entity that is bound to two things, and a target whose table two packages
- * declare, unless the binding names the package whose table the load has kept.
+ * What a load says of its bindings: an entity or an attribute that is bound to two things, and a target whose table two
+ * packages declare, unless the binding names the package whose table the load has kept.
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun bindingWarnings(

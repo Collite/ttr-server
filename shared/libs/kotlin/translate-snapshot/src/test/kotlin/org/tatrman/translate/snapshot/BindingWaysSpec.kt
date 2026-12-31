@@ -129,6 +129,49 @@ class BindingWaysSpec :
             }
         }
 
+        fun column(
+            attribute: String,
+            target: String,
+        ): ObjectEntry =
+            ObjectEntry
+                .newBuilder()
+                .setEr2DbAttributeMapping(
+                    Er2DbAttributeMappingDetail
+                        .newBuilder()
+                        .setAttribute(named(attribute))
+                        .setColumn(named(target)),
+                ).build()
+
+        "an attribute bound to two columns is left out, and the others are not" {
+            val handle =
+                model(
+                    "shop",
+                    tableIn("shop"),
+                    bound("er.entity.sale", "db.dbo.t_sale"),
+                    attribute("id", "shop"),
+                    attribute("note", "shop"),
+                    column("er.entity.sale.id", "db.dbo.t_sale.o_id"),
+                    column("er.entity.sale.note", "db.dbo.t_sale.o_note"),
+                    column("er.entity.sale.note", "db.dbo.t_sale.remark"),
+                )
+            handle.attributes(sale).map { it.name } shouldBe listOf("id")
+            handle.attributeColumnRenames(sale) shouldBe mapOf("id" to "o_id")
+        }
+
+        "two bindings of an attribute to one column are one, however they write it" {
+            val handle =
+                model(
+                    "shop",
+                    tableIn("shop"),
+                    bound("er.entity.sale", "db.dbo.t_sale"),
+                    attribute("note", "shop"),
+                    column("er.entity.sale.note", "db.dbo.t_sale.o_note"),
+                    column("shop.er.entity.sale.note", "shop.db.dbo.table.t_sale.o_note"),
+                )
+            handle.attributes(sale).map { it.name } shouldBe listOf("note")
+            handle.attributeColumnRenames(sale) shouldBe mapOf("note" to "o_note")
+        }
+
         "a view is found with its kind, and by the word for a table too" {
             val name = named("db.dbo.v_sale")
             val view = entry(name, "shop").setView(DbViewDetail.getDefaultInstance()).build()
