@@ -26,6 +26,8 @@ enum class RequestErrorCode(
     IMPERSONATION_NOT_ALLOWED("impersonation_not_allowed", HttpStatusCode.Forbidden),
     USER_NOT_ALLOWED("user_not_allowed", HttpStatusCode.Forbidden),
     WORKFLOW_UNKNOWN("workflow_unknown", HttpStatusCode.NotFound),
+    RULE_SET_UNKNOWN("rule_set_unknown", HttpStatusCode.NotFound),
+    TABLE_NOT_AVAILABLE("table_not_available", HttpStatusCode.Conflict),
     BUNDLE_UNKNOWN("bundle_unknown", HttpStatusCode.NotFound),
     SLOT_UNKNOWN("slot_unknown", HttpStatusCode.NotFound),
     TRIAL_INVALID("trial_invalid", HttpStatusCode.UnprocessableEntity),

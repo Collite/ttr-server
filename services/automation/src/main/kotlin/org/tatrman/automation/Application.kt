@@ -22,6 +22,7 @@ import org.tatrman.automation.api.bodiesUpTo
 import org.tatrman.automation.api.PieceReaders
 import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.graphRoutes
+import org.tatrman.automation.api.ruleTableRoutes
 import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
 import org.tatrman.automation.api.descriptorRoutes
@@ -496,7 +497,9 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
-            graphRoutes(PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders))
+            val pieceReaders = PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders)
+            graphRoutes(pieceReaders)
+            ruleTableRoutes(pieceReaders)
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
             pauseRoutes(pause, automation.ops.pauseRoles, gate)
