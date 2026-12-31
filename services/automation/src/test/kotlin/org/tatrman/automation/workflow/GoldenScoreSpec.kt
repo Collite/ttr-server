@@ -1,0 +1,641 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.workflow
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.slf4j.LoggerFactory
+import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.LlmCallText
+import org.tatrman.automation.bundle.LoadedPiece
+import org.tatrman.automation.bundle.RecipePiece
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.llm.StandInGateway
+import org.tatrman.automation.runner.BoundValue
+import java.time.Duration
+import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** The score of an LLM call on its golden set, with a stand-in for the gateway: every score here is counted by hand. */
+class GoldenScoreSpec :
+    StringSpec({
+        val bundle = loaded { it }
+
+        /** The one form in which the pieces of the bundle ask [name]. */
+        fun call(
+            name: String = REMARK_TYPE,
+            of: Bundle = bundle,
+        ): AskedLlmCall = AskedLlmCall.of(of, name).single()
+
+        fun StandInGateway.score(
+            set: List<GoldenText>,
+            of: AskedLlmCall = call(),
+            atOnce: Int = 4,
+            most: Int = 500,
+            question: Duration = Duration.ofSeconds(20),
+            whole: Duration = Duration.ofSeconds(60),
+        ): Score =
+            runBlocking { GoldenScore(client, atOnce, 3, ScoreLimits(most, question, whole)).measure(of, set, CHECK) }
+
+        fun Score.measured() = shouldBeInstanceOf<Score.Measured>()
+
+        fun Score.missing() = shouldBeInstanceOf<Score.None>()
+
+        "seven of ten" {
+            StandInGateway().use { gateway ->
+                val said =
+                    mapOf(
+                        "please wait" to "hold",
+                        "send it today" to "release_now",
+                        "two more, please" to "change_order",
+                        "thank you" to "no_request",
+                        "is it raining" to "the_weather",
+                        "come in the evening" to "hold",
+                        "whatever" to "hold",
+                    )
+                var late = 0
+                gateway.answering = { prompt ->
+                    val text = said.keys.firstOrNull { "order: $it\n" in prompt }
+                    when {
+                        text != null -> type(said.getValue(text))
+                        "order: at the second try\n" in prompt -> if (late++ == 0) "Certainly!" else type("hold")
+                        else -> "I cannot say."
+                    }
+                }
+                val score =
+                    gateway
+                        .score(
+                            listOf(
+                                remark("1", "please wait", "hold"),
+                                remark("2", "send it today", "release_now"),
+                                remark("3", "two more, please", "change_order"),
+                                remark("4", "thank you", "no_request"),
+                                // What is in no list is unknown, as in a run.
+                                remark("5", "is it raining", "unknown"),
+                                remark("6", "come in the evening", "change_order"),
+                                remark("7", "whatever", "unknown"),
+                                remark("8", "at the second try", "hold"),
+                                // Nobody is asked about it.
+                                remark("9", " \n", "unknown"),
+                                remark("10", "never in the form", "hold"),
+                            ),
+                        ).measured()
+                score.cases shouldBe 10
+                score.right shouldBe 7
+                score.value shouldBe 0.7
+                // In the order of the set, whatever was answered first.
+                score.wrong.map { it.json() } shouldBe
+                    listOf(
+                        """{"case": "6", "missing": [{"remark_type": "change_order"}],
+                            "surplus": [{"remark_type": "hold"}]}""",
+                        """{"case": "7", "missing": [{"remark_type": "unknown"}],
+                            "surplus": [{"remark_type": "hold"}]}""",
+                        """{"case": "10", "missing": [{"remark_type": "hold"}], "failed": "llm-answer-unfit"}""",
+                    ).map(::json)
+                // The first seven once, the eighth twice, the ninth never, the tenth as often as the call may be sent.
+                gateway.asked shouldHaveSize 11
+            }
+        }
+
+        "every send says that it is a check, by which one, and passes by what the gateway keeps" {
+            StandInGateway().use { gateway ->
+                gateway.says("no")
+                gateway.says(type("hold"))
+                gateway.score(listOf(remark("a", "wait", "hold"))).measured().right shouldBe 1
+                gateway.asked.map { it.headers } shouldBe
+                    List(2) {
+                        mapOf(
+                            "authorization" to "Bearer ttrk-key",
+                            "x-cost-center" to "orders-1",
+                            "x-turn-ref" to "$CHECK",
+                            "x-call-purpose" to "automation-check",
+                            "x-gateway-cache" to "bypass",
+                            "x-end-user-subject" to null,
+                        )
+                    }
+            }
+        }
+
+        "a case asks what a step of a workflow asks with the same values, to the byte" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { """{"change": {"template": "cancel", "params": {}}}""" }
+                val order = call(ORDER_CHANGE)
+                val values = mapOf("remark" to BoundValue("text", "keep it \u2028"), "block" to BoundValue("int", 7L))
+                runBlocking {
+                    Typist(gateway.client, 1, 1, 3)
+                        .Session("a step", CHECK, holds = {}) { Duration.ofSeconds(20) }
+                        .type(listOf(order.about(values)))
+                }
+                // As it stands in the file: a text.
+                val text = GoldenText("a", mapOf("remark" to "keep it \u2028", "block" to "7"), listOf(CANCEL))
+                gateway.score(listOf(text), order).measured().right shouldBe 1
+                val (step, case) = gateway.asked
+                case.body shouldBe step.body
+            }
+        }
+
+        "a parameter that is no value of its type is no question, and names the case" {
+            StandInGateway().use { gateway ->
+                val text = GoldenText("odd", mapOf("remark" to MARKED, "block" to "seven"), listOf(CANCEL))
+                val none = gateway.score(listOf(text), call(ORDER_CHANGE)).missing()
+                none.reason shouldContain "the case odd"
+                none.reason shouldContain "block"
+                gateway.asked.shouldBeEmpty()
+            }
+        }
+
+        "the records of a text are right in any order, each as often as it is expected" {
+            val hold = """{"part": "wait", "remark_type": "hold"}"""
+            val thanks = """{"part": "thanks", "remark_type": "no_request"}"""
+            for ((answered, right) in listOf(
+                listOf(thanks, hold) to true,
+                listOf(hold, thanks) to true,
+                listOf(hold) to false,
+                listOf(hold, hold, thanks) to false,
+                listOf(hold, hold) to false,
+            )) {
+                StandInGateway().use { gateway ->
+                    gateway.says(rows(answered))
+                    val set = listOf(GoldenText("a", mapOf("remark" to "x"), listOf(row(hold), row(thanks))))
+                    withClue("$answered") {
+                        gateway.score(set, call(SPLIT)).measured().right shouldBe if (right) 1 else 0
+                    }
+                }
+            }
+        }
+
+        "a free text is right with other blanks, and with no other letter" {
+            for ((part, right) in listOf(
+                "come  in\nthe morning " to true,
+                "come in the morning" to true,
+                "Come in the morning" to false,
+                "come in the morning." to false,
+                "" to false,
+            )) {
+                StandInGateway().use { gateway ->
+                    gateway.says(rows(listOf(row("remark_type" to "hold", "part" to part).toString())))
+                    val expected = row("part" to "come in the morning", "remark_type" to "hold")
+                    val set = listOf(GoldenText("a", mapOf("remark" to "x"), listOf(expected)))
+                    withClue(part) { gateway.score(set, call(SPLIT)).measured().right shouldBe if (right) 1 else 0 }
+                }
+            }
+        }
+
+        "of a wrong free text it says that it differs, and no word of either" {
+            StandInGateway().use { gateway ->
+                gateway.says(rows(listOf(row("part" to "$MARKED given", "remark_type" to "hold").toString())))
+                gateway.says(rows(listOf(row("part" to "$MARKED given", "remark_type" to "hold").toString())))
+                val expected = row("part" to "$MARKED expected", "remark_type" to "hold")
+                val other = row("part" to "$MARKED given", "remark_type" to "no_request")
+                val set =
+                    listOf(
+                        GoldenText("text", mapOf("remark" to "x"), listOf(expected)),
+                        GoldenText("type", mapOf("remark" to "y"), listOf(other)),
+                    )
+                val wrong = gateway.score(set, call(SPLIT), atOnce = 1).measured().wrong
+                wrong.map { it.json() } shouldBe
+                    listOf(
+                        """{"case": "text", "missing": [{"remark_type": "hold"}], "surplus": [{"remark_type": "hold"}],
+                            "textsDiffer": true}""",
+                        """{"case": "type", "missing": [{"remark_type": "no_request"}],
+                            "surplus": [{"remark_type": "hold"}]}""",
+                    ).map(::json)
+            }
+        }
+
+        "a template is right with its parameters by their value, however the two sides write them" {
+            fun template(
+                name: String,
+                params: String,
+            ) = """{"template": "$name", "params": {$params}}"""
+            val price = template("change_price", "\"price\": 5.0")
+            val noon = "\"day\": \"2027-01-05\", \"before_noon\": true"
+            for ((expected, answered, right) in listOf(
+                Triple("""{"template": "change_price", "params": {"price": "5"}}""", price, true),
+                Triple("""{"template": "change_price", "params": {"price": "5.00"}}""", price, true),
+                Triple("""{"template": "change_price", "params": {"price": "5.01"}}""", price, false),
+                // As the column of a step has it: the object as a text.
+                Triple("\"{\\\"template\\\":\\\"change_price\\\",\\\"params\\\":{\\\"price\\\":5}}\"", price, true),
+                Triple(
+                    """{"params": {"before_noon": "true", "day": "2027-01-05"}, "template": "change_day"}""",
+                    template("change_day", noon),
+                    true,
+                ),
+                Triple(
+                    """{"template": "change_day", "params": {"day": "2027-01-05", "before_noon": null}}""",
+                    template("change_day", noon),
+                    false,
+                ),
+                Triple(
+                    """{"template": "change_day", "params": {"day": null, "before_noon": "true"}}""",
+                    template("change_day", "\"day\": null, \"before_noon\": true"),
+                    true,
+                ),
+                Triple("\"unknown\"", template("unknown", ""), true),
+                Triple("\"unknown\"", template("a_ship", ""), true),
+                Triple("\"unknown\"", price, false),
+                Triple("""{"template": "cancel", "params": {}}""", template("cancel", ""), true),
+            )) {
+                StandInGateway().use { gateway ->
+                    gateway.says("""{"change": $answered}""")
+                    val set =
+                        listOf(
+                            GoldenText(
+                                "a",
+                                mapOf("remark" to "x", "block" to "1"),
+                                listOf(row("{\"change\": $expected}")),
+                            ),
+                        )
+                    withClue("$expected / $answered") {
+                        gateway.score(set, call(ORDER_CHANGE)).measured().right shouldBe if (right) 1 else 0
+                    }
+                }
+            }
+        }
+
+        "of a wrong template it says the name and the parameters of both" {
+            StandInGateway().use { gateway ->
+                gateway.says("""{"change": {"template": "change_quantity", "params": {"quantity": 6}}}""")
+                val expected = row("""{"change": {"template": "change_quantity", "params": {"quantity": "5"}}}""")
+                val set = listOf(GoldenText("a", mapOf("remark" to "x", "block" to "1"), listOf(expected)))
+                val wrong = gateway.score(set, call(ORDER_CHANGE)).measured().wrong
+
+                fun change(quantity: Int) =
+                    """[{"change": {"template": "change_quantity", "params": {"quantity": $quantity}}}]"""
+                wrong.map { it.json() } shouldBe
+                    listOf(json("""{"case": "a", "missing": ${change(5)}, "surplus": ${change(6)}}"""))
+            }
+        }
+
+        "a case that expects what the call can never answer is no case, and nobody is asked" {
+            fun change(value: String) = Triple(ORDER_CHANGE, listOf(row("""{"change": $value}""")), "change")
+
+            fun params(
+                template: String,
+                params: String,
+                why: String,
+            ) = change("""{"template": "$template", "params": {$params}}""").copy(third = why)
+            for ((name, expected, why) in listOf(
+                Triple(REMARK_TYPE, emptyList<JsonObject>(), "one record"),
+                // No item of the list may be a text that slipped.
+                Triple(REMARK_TYPE, listOf(row("remark_type" to MARKED)), "remark_type"),
+                Triple(REMARK_TYPE, listOf(row("kind" to "hold")), "kind"),
+                Triple(SPLIT, listOf(row("remark_type" to "hold")), "part"),
+                // A template is written as the compiler takes it: both names, every parameter, one way to say unknown.
+                change("\"$MARKED\""),
+                change("\"cancel\""),
+                change("""{"template": "cancel"}"""),
+                change("""{"template": "$MARKED", "params": {}}"""),
+                change("""{"template": "unknown", "params": {}}"""),
+                params("change_day", "\"day\": null", "before_noon"),
+                params("change_quantity", "\"quantity\": \"1\", \"price\": \"1\"", "price"),
+                // The compiler looks at no value by its type.
+                params("change_quantity", "\"quantity\": \"$MARKED\"", "quantity"),
+            )) {
+                StandInGateway().use { gateway ->
+                    val given = mapOf("remark" to "x", "block" to "1").filterKeys { it in call(name).parameters }
+                    val none = gateway.score(listOf(GoldenText("odd", given, expected)), call(name)).missing()
+                    withClue("$name $expected") {
+                        none.reason shouldContain "the case odd"
+                        none.reason shouldContain why
+                        none.reason shouldNotContain MARKED
+                        gateway.asked.shouldBeEmpty()
+                    }
+                }
+            }
+        }
+
+        "a case that expects no record at all is never right: an answer without one does not fit" {
+            StandInGateway().use { gateway ->
+                repeat(3) { gateway.says(rows(emptyList())) }
+                gateway.says(rows(listOf("""{"part": "x", "remark_type": "unknown"}""")))
+                val set = List(2) { GoldenText("$it", mapOf("remark" to "x"), emptyList()) }
+                val score = gateway.score(set, call(SPLIT), atOnce = 1).measured()
+                score.right shouldBe 0
+                score.wrong.map { it.json() } shouldBe
+                    listOf(
+                        """{"case": "0", "missing": [], "failed": "llm-answer-unfit"}""",
+                        """{"case": "1", "missing": [], "surplus": [{"remark_type": "unknown"}]}""",
+                    ).map(::json)
+            }
+        }
+
+        "without an answer to each text there is no score: it says why and at which case, and asks no more" {
+            for ((status, headers, code) in listOf(
+                Triple(429, listOf("x-gateway-reason" to "budget_exceeded"), "llm-refused"),
+                Triple(404, emptyList<Pair<String, String>>(), "llm-refused"),
+                // One text alone can be refused so, by its length or by a provider's filter.
+                Triple(400, emptyList<Pair<String, String>>(), "llm-refused"),
+                Triple(503, emptyList<Pair<String, String>>(), "llm-unavailable"),
+            )) {
+                StandInGateway().use { gateway ->
+                    gateway.says(type("hold"))
+                    // As many as the call has sends.
+                    repeat(2) { gateway.answers(status, MARKED, *headers.toTypedArray()) }
+                    val set = listOf("one", "two", "three", "four").map { remark(it, "text $it", "hold") }
+                    val none = gateway.score(set, atOnce = 1).missing()
+                    withClue("$status") {
+                        none.code shouldBe code
+                        none.reason shouldContain "the case two"
+                        none.reason shouldNotContain MARKED
+                        gateway.asked.size shouldBeLessThanOrEqual 3
+                        gateway.asked.none { "text three" in it.prompt } shouldBe true
+                    }
+                }
+            }
+        }
+
+        "an answer that does not come in the time of a question makes no score" {
+            StandInGateway().use { gateway ->
+                gateway.stays(Duration.ofSeconds(20))
+                val none = gateway.score(listOf(remark("a", "wait", "hold")), call().with(timeout = QUICK)).missing()
+                none.code shouldBe "llm-unavailable"
+                none.reason shouldContain "the case a"
+            }
+        }
+
+        "a call without a time of its own has the check's" {
+            StandInGateway().use { gateway ->
+                gateway.stays(Duration.ofSeconds(20))
+                val set = listOf(GoldenText("a", mapOf("remark" to "x"), listOf(row("remark_type" to "hold"))))
+                gateway.score(set, call(SPLIT), question = QUICK).missing().code shouldBe "llm-unavailable"
+            }
+        }
+
+        "a limit of the gateway is waited out, also when it comes more often than the call is sent" {
+            StandInGateway().use { gateway ->
+                repeat(3) { gateway.answers(429, "{}", "Retry-After" to "1") }
+                gateway.answering = { type("hold") }
+                val set = listOf(remark("a", "wait", "hold"), remark("b", "wait a little", "hold"))
+                gateway.score(set, atOnce = 1).measured().right shouldBe 2
+                gateway.asked shouldHaveSize 5
+            }
+        }
+
+        "a limit that lasts longer than the whole measurement may take makes no score" {
+            StandInGateway().use { gateway ->
+                gateway.answers(429, "{}", "Retry-After" to "3600")
+                gateway.answering = { type("hold") }
+                val none = gateway.score(listOf(remark("a", "x", "hold")), whole = Duration.ofSeconds(2)).missing()
+                none.code shouldBe "llm-busy"
+                gateway.asked shouldHaveSize 1
+            }
+        }
+
+        "a set over the limit is not measured, and nobody is asked" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("hold") }
+                val set = List(3) { remark("$it", "text $it", "hold") }
+                val none = gateway.score(set, most = 2).missing()
+                none.reason shouldContain "3"
+                none.reason shouldContain "2"
+                gateway.asked.shouldBeEmpty()
+                gateway.score(set, most = 3).measured().right shouldBe 3
+            }
+        }
+
+        "so many calls are under way together, and no more, and two cases of one text are two questions" {
+            StandInGateway().use { gateway ->
+                repeat(12) { gateway.stays(Duration.ofMillis(100), type("hold")) }
+                gateway.score(List(12) { remark("$it", "the same", "hold") }, atOnce = 3).measured().right shouldBe 12
+                gateway.asked shouldHaveSize 12
+                gateway.together.get() shouldBe 3
+            }
+        }
+
+        "every model that has answered is named, and none when the gateway names none" {
+            StandInGateway().use { gateway ->
+                for (model in listOf("small-7", "large-1", "small-7")) {
+                    gateway.says(type("hold"), "X-Gateway-Model" to model)
+                }
+                val set = List(3) { remark("$it", "text $it", "hold") }
+                gateway.score(set, atOnce = 1).measured().models shouldContainExactly listOf("large-1", "small-7")
+                gateway.answering = { type("hold") }
+                gateway.score(set).measured().models.shouldBeEmpty()
+            }
+        }
+
+        "the form is the sum of the schema that was sent, and an item more in a closed list gives another" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("hold") }
+                val set = listOf(remark("a", "wait", "hold"))
+                val longer =
+                    loaded { text -> text.replace("hold: {", "praise: { description: \"is glad\" },\n        hold: {") }
+                val forms =
+                    listOf(bundle, longer).map { of ->
+                        val asked = AskedLlmCall.of(of, REMARK_TYPE).single { ASKS in it.pieces }
+                        gateway.score(set, asked).measured()
+                        gateway.asked.last().form shouldBe asked.form
+                        asked.form
+                    }
+                forms[0] shouldNotBe forms[1]
+            }
+        }
+
+        "a call that a recipe and a step both ask is one, and two when they send two schemas" {
+            val one = AskedLlmCall.of(bundle, REMARK_TYPE).single()
+            one.pieces shouldContainExactly listOf(ASKS, RECIPE)
+            one.fingerprint shouldBe
+                bundle.pieces
+                    .getValue(ASKS)
+                    .manifest.uses
+                    .single { it.kind == "llm_call" }
+                    .fingerprint
+            // As another version of the compiler could write it.
+            val two = AskedLlmCall.of(bundle.withOtherForm(), REMARK_TYPE)
+            two.map { it.pieces } shouldContainExactly listOf(listOf(ASKS), listOf(RECIPE))
+            two.map { it.fingerprint }.toSet() shouldBe setOf(one.fingerprint)
+            two.map { it.form }.toSet() shouldHaveSize 2
+            AskedLlmCall.of(bundle, "no_such_call").shouldBeEmpty()
+        }
+
+        "a call that a recipe alone asks is measured as one of a step is" {
+            StandInGateway().use { gateway ->
+                gateway.says(
+                    """{"rows": [{"wish": {"template": "cancel", "params": {}}, "remark_type": "change_order"}]}""",
+                )
+                val wish = call(WISH)
+                wish.pieces shouldContainExactly listOf("wish_block")
+                val expected = row("""{"wish": {"template": "cancel", "params": {}}, "remark_type": "change_order"}""")
+                val set = listOf(GoldenText("a", mapOf("remark" to "not any more"), listOf(expected)))
+                gateway.score(set, wish).measured().right shouldBe 1
+                gateway.asked.single().prompt shouldBe
+                    "What does the customer want of us? Say unknown where it is none of these. not any more"
+            }
+        }
+
+        "a model that an approved call of the served bundle asks is measured freely, any other when the call is named" {
+            fun approvals(approved: Boolean) = ApprovalReader { kind, _, _ -> kind == "llm_call" && approved }
+            val small = ScoredModels.of(bundle, approvals(true))
+            small shouldBe setOf("typing-small")
+            ScoredModels.of(bundle, approvals(false)).shouldBeEmpty()
+            for ((model, named, models, may) in listOf(
+                Asks("typing-small", false, small, true),
+                Asks("typing-small", true, small, true),
+                Asks("typing-large", false, small, false),
+                Asks("typing-large", true, small, true),
+                Asks("typing-small", false, emptySet(), false),
+                Asks("typing-small", true, emptySet(), true),
+            )) {
+                withClue("$model, named: $named, approved: $models") {
+                    val refused = ScoredModels.refusal(call().with(model = model), named, models)
+                    if (may) refused.shouldBeNull() else refused.shouldNotBeNull() shouldContain model
+                }
+            }
+        }
+
+        "the entry of an answer has the score with all that it is a score of, or the reason why there is none" {
+            StandInGateway().use { gateway ->
+                gateway.says(type("hold"), "X-Gateway-Model" to "small-7")
+                gateway.says(type("no_request"), "X-Gateway-Model" to "small-7")
+                gateway.answers(404, "")
+                val asked = call()
+                val set = listOf(remark("a", "wait", "hold"), remark("b", "later", "hold"))
+                val head =
+                    """"llmCall": "$REMARK_TYPE", "fingerprint": "${asked.fingerprint}", "goldenSet": "$SET",
+                       "form": "${asked.form}", "cases": 2"""
+                gateway.score(set, atOnce = 1).entry(asked, SET, set.size) shouldBe
+                    json(
+                        """{$head, "right": 1, "score": 0.5, "models": ["small-7"],
+                            "wrong": [{"case": "b", "missing": [{"remark_type": "hold"}],
+                                       "surplus": [{"remark_type": "no_request"}]}]}""",
+                    )
+                val none = gateway.score(set, atOnce = 1).missing()
+                val entry = none.entry(asked, SET, set.size)
+                entry["score"] shouldBe JsonNull
+                entry shouldBe json("""{$head, "score": null, "reason": ${entry["reason"]}}""")
+                "${entry["reason"]}" shouldContain "the case a"
+            }
+        }
+
+        "no text of the set, no prompt and no answer is in a score, in a reason or in a log" {
+            StandInGateway().use { gateway ->
+                val expected = row("part" to "$MARKED 1", "remark_type" to "hold")
+                val set = List(4) { GoldenText("case $it", mapOf("remark" to "$MARKED 2"), listOf(expected)) }
+                gateway.says(rows(listOf(row("part" to "$MARKED 3", "remark_type" to "hold").toString())))
+                gateway.says("""{"$MARKED": "$MARKED"}""")
+                gateway.says("""{"rows": [{"part": "a", "remark_type": "$MARKED"}]}""")
+                gateway.answering = { MARKED }
+                val asked = call(SPLIT)
+                val lines =
+                    logged {
+                        val score = gateway.score(set, asked, atOnce = 1).measured()
+                        score.right shouldBe 0
+                        "${score.entry(asked, SET, 4)} $score ${score.wrong}" shouldNotContain MARKED
+                        repeat(3) { gateway.answers(500, MARKED) }
+                        val none = gateway.score(set, asked, atOnce = 1).missing()
+                        "${none.entry(asked, SET, 4)} $none" shouldNotContain MARKED
+                    }
+                lines.forEach { it.formattedMessage shouldNotContain MARKED }
+                "$set" shouldNotContain MARKED
+                gateway.asked.first().body shouldContain MARKED
+            }
+        }
+    })
+
+private data class Asks(
+    val model: String,
+    val named: Boolean,
+    val approved: Set<String>,
+    val may: Boolean,
+)
+
+private const val REMARK_TYPE = "order_remark_type"
+
+/** The workflow whose step asks it, and the recipe that does. */
+private const val ASKS = "ask_kind"
+private const val RECIPE = "release_comment_block"
+private const val ORDER_CHANGE = "order_change"
+private const val SPLIT = "remark_split"
+private const val WISH = "block_wish"
+private const val MARKED = "PLEASE-WAIT-4711"
+private val CHECK = UUID.fromString("3b0f9f0e-51f7-4f5a-8a51-0b0e0a4d6f10")
+private val SET = "sha256:" + "5".repeat(64)
+private val QUICK: Duration = Duration.ofMillis(400)
+private val CANCEL = row("""{"change": {"template": "cancel", "params": {}}}""")
+
+private fun AskedLlmCall.with(
+    model: String = text.model,
+    timeout: Duration? = text.timeout,
+): AskedLlmCall = with(LlmCallText(model, text.prompt, text.sends, timeout))
+
+/** The sample bundles, with their operations as [change] makes them. */
+private fun loaded(change: (String) -> String): Bundle {
+    val dir = WorkflowBundles.compiledNow()
+    try {
+        dir.resolve("automation/operations.ttrm").let { it.writeText(change(it.readText())) }
+        return WorkflowBundles.load(dir, compared = false)
+    } finally {
+        dir.toFile().deleteRecursively()
+    }
+}
+
+/** With the recipe's schema of the same call in another order. */
+private fun Bundle.withOtherForm(): Bundle {
+    val piece = pieces.getValue(RECIPE)
+    val recipe = checkNotNull(piece.recipe)
+    val calls =
+        recipe.recipe.llmCalls.map { call ->
+            call.copy(schema = JsonObject(call.schema.entries.reversed().associate { it.key to it.value }))
+        }
+    val body = recipe.body.copy(recipe = recipe.recipe.copy(llmCalls = calls))
+    val files = RecipePiece.files(body).associate { (file, _) -> file to recipe.statement(file) }
+    val other = LoadedPiece(piece.manifest, piece.bpmn, RecipePiece(body, files, recipe.llmTexts))
+    return copy(pieces = pieces + (RECIPE to other))
+}
+
+private fun remark(
+    name: String,
+    text: String,
+    type: String,
+) = GoldenText(name, mapOf("remark" to text), listOf(row("remark_type" to type)))
+
+private fun type(item: String) = """{"remark_type": "$item"}"""
+
+private fun rows(records: List<String>) = """{"rows": ${records.joinToString(",", "[", "]")}}"""
+
+private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+/** As the file has it: whoever reads it knows the types, the file does not. */
+private fun row(text: String) = json(text)
+
+private fun row(vararg fields: Pair<String, String>) =
+    JsonObject(fields.associate { (name, value) -> name to JsonPrimitive(value) })
+
+/** Everything that is logged while [work] runs. */
+private fun logged(work: () -> Unit): List<ILoggingEvent> {
+    val root = LoggerFactory.getLogger("org.tatrman.automation") as Logger
+    val before = root.level
+    val seen = ListAppender<ILoggingEvent>().apply { start() }
+    root.level = Level.ALL
+    root.addAppender(seen)
+    try {
+        work()
+    } finally {
+        root.detachAppender(seen)
+        root.level = before
+    }
+    return seen.list.toList()
+}

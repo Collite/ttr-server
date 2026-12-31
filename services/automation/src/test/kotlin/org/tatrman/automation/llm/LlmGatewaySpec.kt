@@ -192,6 +192,31 @@ class LlmGatewaySpec :
             }
         }
 
+        "a limit that is not waited for says how long the gateway wants it to be" {
+            StandInGateway().use { gateway ->
+                gateway.answers(429, "{}", "Retry-After" to "30")
+                gateway.answers(429, "{}")
+                gateway.answers(404, "{}", "Retry-After" to "30")
+                List(3) {
+                    shouldThrow<LlmFailure> { gateway.ask(question(sends = 1), Duration.ofSeconds(5)) }.after
+                } shouldContainExactly listOf(Duration.ofSeconds(30), null, null)
+            }
+        }
+
+        "a check says so at each send, and is never answered from what the gateway keeps" {
+            StandInGateway().use { gateway ->
+                gateway.answers(503, "")
+                gateway.says("no")
+                gateway.says("""{"remark_type": "hold"}""")
+                runBlocking {
+                    gateway.client.ask(question(sends = 3), RUN, Duration.ofSeconds(30), LlmGateway.Asker.CHECK)
+                }.sends shouldBe 3
+                gateway.asked.map { it.headers["x-call-purpose"] to it.headers["x-gateway-cache"] } shouldBe
+                    List(3) { "automation-check" to "bypass" }
+                gateway.asked.map { it.headers["x-turn-ref"] }.toSet() shouldBe setOf("$RUN")
+            }
+        }
+
         "an error of the gateway is asked again, up to the sends there are" {
             StandInGateway().use { gateway ->
                 gateway.answers(503, MARKED)
