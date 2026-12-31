@@ -181,6 +181,10 @@ Both need [a role](#identity) in `ops.roles`, or a service token whose subject i
 The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
 has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
 
+**What a later version adds to the package,** an entity or a stored query, is refused to every caller outside the ops roles, also as
+long as you have not loaded the new policies: it reads views of the schema `automation`, and the rule on that schema closes them.
+The policies of 0.13.0 and earlier have no such rule.
+
 **The entities without a binding** (`obligation`, `state_history`, `approvals`, the verdicts) have no schema in the model. Under
 a rule on a schema `validate` therefore refuses them, with `relation_undecided`, to every caller outside the ops roles, a
 workflow's own identity included, and so it does with a table that has the name of one of the service's own. An estate opens them
@@ -661,8 +665,9 @@ readable at `/automation/requests/{runId}` in any case.
   ran; an attempt during which the replica itself ended does not count for that, one that sent nothing for want of its credential does. A
   replica makes at most four calls at once, and two to one client.
 - **When it is given up at once.** The client is read from the served bundle at each attempt, and a replica on which the one that is served
-  now does not load sends nothing. It is not sent any more when the model no longer has the client, no longer gives it callbacks or no
-  longer allows the address, and when the client's credential may not be sent.
+  now does not load sends nothing. An attempt that has just begun may still go by the bundle before. A result is not sent any more when the
+  model no longer has the client, no longer gives it callbacks or no longer allows the address, and when the client's credential may not be
+  sent.
 - **When its replica does not survive it.** A replica whose memory runs out while it sends a result ends itself and is started again. The
   result is tried again after the usual pause, and from then on alone: while it is out its replica sends nothing else. So is every result
   that was out when a replica ended. After the fifth time in a row that its replica ended while it was sent alone it is given up, also
@@ -1508,6 +1513,7 @@ changes by it.**
 - **The draw is no chance; everybody can compute it.** Take the text `<run id>`, a line feed, `<step>`, a line feed, `<candidate hash>`,
   without one at its end; the hash is `candidate_hash` of the entity `decision`. The first 8 bytes of its SHA-256 are a number without a
   sign, the highest byte first. The decision is drawn when that number modulo 10 000 is less than the share times 10 000.
+  The draw makes the end of a run a little longer: with 100,000 decisions by 0.6 seconds, and by 1.6 seconds when every one is drawn.
 - **The list** has the newest first, `limit` items, 50 without it and at most 200. `workflow` is also the name of a recipe. A name that is
   none of the five is `400 bad-request`. Go on with `next` as `cursor` and the same filters. One page looks at 5 000 items and asks `workflow`
   and `route` of these, so **a page can be short or empty and still have a `next`**.

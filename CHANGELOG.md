@@ -116,6 +116,18 @@ outside this repo could notice is in.
   Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
   `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
   and they have no effect. No table changes.
+- **`automation`, `metadata`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.4.** Bundles that 0.23.3 compiled still load,
+  with one exception. If a binding, a relation or a foreign key of your model names something with a package of several parts, such as
+  `shop.model.db.dbo.orders`, an operation whose query reads it has another fingerprint, and a new commit with its workflow is
+  `422 bundle-invalid` until the workflow is compiled and approved again. A recipe and a shared query that read it still load, and
+  need a new approval after their next build.
+  **Before the update look in your model for two things that are errors now:**
+  - **A file that declares a package whose second or later part is the name of a schema** (`db`, `er`, `cnc`, `ws`, `obj` or `world`),
+    such as `shop.db`. `metadata` does not take such a model, unless `METADATA_STRICT_SWAP` is `false`: a refresh keeps the one
+    before, and after a start the service is not ready. `automation` warns, and refuses the commit with `422 bundle-invalid` where the
+    package stands in `automation/` or in a file with a world. Give that part another name.
+  - **A parameter of a `def template_list` that is not `int`, `decimal`, `date`, `timestamp` or `bool`.** `metadata` does not take such
+    a model either, and `automation` refuses the commit.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
