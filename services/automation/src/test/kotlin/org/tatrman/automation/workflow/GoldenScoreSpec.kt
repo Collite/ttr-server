@@ -364,7 +364,7 @@ class GoldenScoreSpec :
                 params("change_day", "\"day\": \"2027-02-30\", \"before_noon\": true", "day"),
                 params("change_day", "\"day\": null, \"before_noon\": \"true\"", "before_noon"),
                 // More digits than a decimal has here, which no build refuses.
-                params("change_price", "\"price\": 1${"0".repeat(38)}", "price"),
+                params("change_price", "\"price\": 1${"0".repeat(38)}", "38 digits"),
             )) {
                 StandInGateway().use { gateway ->
                     val case = golden("odd", "x", expected, BLOCK.takeIf { name == ORDER_CHANGE })
