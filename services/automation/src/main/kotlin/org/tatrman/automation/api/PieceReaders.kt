@@ -53,7 +53,7 @@ class PieceReaders(
                 ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
         }
         return withContext(Dispatchers.IO) {
-            if (operator) bundles.previewOf(slot) else bundles.previewAt(slot, asker)?.bundle
+            if (operator) bundles.previewOf(slot)?.bundle else bundles.previewAt(slot, asker)?.bundle
         } ?: slotUnknown()
     }
 

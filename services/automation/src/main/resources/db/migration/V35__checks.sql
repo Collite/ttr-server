@@ -46,6 +46,9 @@ CREATE TABLE automation.check_pieces (
     fingerprint text    NOT NULL,
     -- False for a piece without a case of its own, or without a golden set.
     has_cases   boolean NOT NULL,
+    -- The other pieces of the bundle that use it, to any depth, and have cases: `["workflow:decide_line"]`. Some of them need
+    -- not be in this check.
+    used_by     jsonb   NOT NULL DEFAULT '[]'::jsonb,
     -- Written when the check ends, from its cases and those of the pieces that use it. Null when they do not decide it: one
     -- has neither passed nor failed, or was not in this check.
     passed      boolean,
@@ -72,6 +75,7 @@ CREATE TABLE automation.check_items (
     -- Of a golden set: the checksum of the schema that is sent.
     form        text,
     state       text    NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'running', 'done')),
+    -- Of a set how often it was begun, of a case how often the service failed to start or to judge it.
     attempts    integer NOT NULL DEFAULT 0,
     -- Until when a replica holds a golden set.
     lease       timestamptz,

@@ -39,7 +39,7 @@ class CasePerformers(
     /** What the parts of one decision, and the sets that one expression reads, may hold in the heap. */
     private val maxHeldBytes: Long = Long.MAX_VALUE,
 ) : Performers by ValuePerformers {
-    private val files = CaseTexts()
+    internal val files = CaseTexts()
 
     override val sets: StagingStore get() = staging
 
@@ -97,6 +97,14 @@ class CasePerformers(
     }
 }
 
+/** Where a case stands: in the file at [path] of a bundle. */
+internal class CasePlace(
+    val bundle: String,
+    val path: String,
+    val sha256: String,
+    val case: String,
+)
+
 /** The cases of the runs under way. A file is read once for all its cases, and given up when the memory is short. */
 internal class CaseTexts {
     private val files = LinkedHashMap<String, SoftReference<CaseFile.Runs>>()
@@ -105,14 +113,24 @@ internal class CaseTexts {
     fun of(
         c: Connection,
         run: UUID,
-    ): RunCase {
-        val (name, sha256) =
+    ): RunCase =
+        of(
+            c,
             c
-                .query("SELECT case_name, sha256 FROM automation.check_items WHERE run_id = ?", run) {
-                    it.getString(1) to it.getString(2)
-                }.single()
-        val file = kept(sha256) ?: keep(sha256, read(c, run))
-        return file.cases.single { it.name == name }
+                .query(
+                    "SELECT k.bundle_id, i.file, i.sha256, i.case_name FROM automation.check_items i " +
+                        "JOIN automation.checks k ON k.id = i.check_id WHERE i.run_id = ?",
+                    run,
+                ) { CasePlace(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+                .single(),
+        )
+
+    fun of(
+        c: Connection,
+        at: CasePlace,
+    ): RunCase {
+        val file = kept(at.sha256) ?: keep(at.sha256, read(c, at))
+        return file.cases.single { it.name == at.case }
     }
 
     @Synchronized
@@ -130,16 +148,14 @@ internal class CaseTexts {
 
     private fun read(
         c: Connection,
-        run: UUID,
+        at: CasePlace,
     ): CaseFile.Runs {
         val text =
             c
                 .query(
-                    "SELECT f.content FROM automation.check_items i " +
-                        "JOIN automation.checks k ON k.id = i.check_id " +
-                        "JOIN automation.bundle_files f ON f.bundle_id = k.bundle_id AND f.path = i.file " +
-                        "WHERE i.run_id = ?",
-                    run,
+                    "SELECT content FROM automation.bundle_files WHERE bundle_id = ? AND path = ?",
+                    at.bundle,
+                    at.path,
                 ) { it.getBytes(1) }
                 .single()
         return CaseFile.parse(text.toString(Charsets.UTF_8)) as CaseFile.Runs
