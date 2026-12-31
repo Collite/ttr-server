@@ -4,6 +4,7 @@ package org.tatrman.automation.ledger
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.writer.modelSnapshot
@@ -270,6 +271,36 @@ class OperatorsQueriesSpec :
             tables.associate { table ->
                 table.qname.name to table.columns.map { it.qname.name.substringAfterLast('.') }
             } shouldBe views
+        }
+
+        "a query of the estate's own finds no golden case: no view has its run" {
+            fun count(
+                relation: String,
+                column: String,
+                run: String,
+            ) = ds.connection.use { c ->
+                c.createStatement().use { s ->
+                    s.executeQuery("SELECT count(*) FROM automation.$relation WHERE $column::text = '${id(run)}'").use {
+                        it.next()
+                        it.getInt(1)
+                    }
+                }
+            }
+            for ((view, table) in mapOf(
+                "ops_runs" to "runs",
+                "ops_run_keys" to "runs",
+                "ops_steps" to "effects",
+                "ops_effects" to "effects",
+                "ops_decisions" to "verdict_rows",
+            )) {
+                withClue(view) {
+                    val column = if (view == "ops_runs") "id" else "run_id"
+                    count(table, if (table == "runs") "id" else "run_id", "check") shouldBeGreaterThan 0
+                    count(view, column, "check") shouldBe 0
+                    // A trial is there, and has its slot.
+                    count(view, column, "trial") shouldBeGreaterThan 0
+                }
+            }
         }
 
         "a period holds its beginning and not its end, and no list has a trial or a golden case" {

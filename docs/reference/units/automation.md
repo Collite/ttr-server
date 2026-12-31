@@ -223,7 +223,8 @@ table of the deployments. And it has twelve stored queries, `db.automation.<name
   `admission_refused` by that of the refusal, `review_open` by the draw, `review_done` by the verdict, and the others by the start of the
   run, all counts too. `callbacks_undelivered` takes
   nothing, `runs_unsealed_old` the time to compare with, as `now`.
-- **The run of a trial on a preview is in none of them, nor is that of a [golden case](#a-check-of-golden-cases).** A dry run is in the lists, where `dry_run` says so, and not in the counts.
+- **The run of a trial on a preview is in none of them, nor is that of a [golden case](#a-check-of-golden-cases).** A dry run is in the lists,
+  where `dry_run` says so, and not in the counts. A query of your own finds the trials by `slot`; no view has the run of a golden case.
 - **Not offered:** a step's output and the text of its error, a run's result, the values of a decision, and what follows a `?` in an
   address. **The key of a run, of a refusal and of a decision is,** and it can be a person's or an order's. So is
   `because`, a sentence of the rule set that can have values in it. Load the policies with the package.
