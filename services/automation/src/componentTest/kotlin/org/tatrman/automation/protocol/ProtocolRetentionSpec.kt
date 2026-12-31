@@ -564,7 +564,7 @@ class ProtocolRetentionSpec :
                 }
             }
             withClue("nobody ran with 60 days since the first of these days, so its week begins now") {
-                val goes = clock.now.plus(ProtocolRetention.STANDS).toString().substringBefore('T')
+                val goes = day(clock.now.plus(ProtocolRetention.STANDS))
                 logged { after.pass() shouldBe 0 }.single() shouldContain goes
             }
         }
@@ -620,7 +620,7 @@ class ProtocolRetentionSpec :
         "the start says how many protocols are due and from which day they go, and so does each day until then" {
             repeat(3) { run() }
             clock.now = ended.plus(Duration.ofDays(1_000))
-            val goes = clock.now.plus(ProtocolRetention.STANDS).toString().substringBefore('T')
+            val goes = day(clock.now.plus(ProtocolRetention.STANDS))
             val retention = ProtocolRetention(db, clock, DAYS)
             logged { retention.begin() }.single().let {
                 it shouldContain "3 protocols"
@@ -724,11 +724,14 @@ internal fun Map<String, List<JsonObject>>.compared(vararg deleted: UUID): Map<S
     }
 }
 
+private fun day(at: Instant): String = at.toString().substringBefore('T')
+
 /** A pool of one connection, which goes back to it as it is. */
 private class OneConnection(
     private val c: Connection,
 ) : DataSource by LedgerTestDb.ready().getDataSource() {
-    override fun getConnection(): Connection = object : Connection by c {
-        override fun close() = Unit
-    }
+    override fun getConnection(): Connection =
+        object : Connection by c {
+            override fun close() = Unit
+        }
 }

@@ -447,7 +447,8 @@ class QueryStepComponentSpec :
                 """{"query":"orders_of_customer","parameters":{"customer":"C-1"},""" +
                     """"variables":{"n":"row_count"},"idempotencyKey":"$key"}"""
             }
-            val run = UUID.fromString(f.run(body("daily")).response.run.id)
+            val first = f.run(body("daily")).response
+            val run = UUID.fromString(first.run.id)
             val ended = Instant.parse(f.ledger.readRunProgress(run, caller.sub).endedAt)
             val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
             retention.begin()
