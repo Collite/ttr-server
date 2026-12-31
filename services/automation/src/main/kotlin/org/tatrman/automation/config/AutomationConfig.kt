@@ -536,6 +536,13 @@ data class AutomationConfig(
             require(missing.isEmpty()) {
                 "automation config: missing required keys ${missing.joinToString { "$ROOT.$it" }}"
             }
+            // Its bounds are held first: the workflows' part counts with its days.
+            val retention =
+                RetentionConfig(
+                    stagingHours = c.getLong("retention.stagingHours"),
+                    graceHours = c.getLong("retention.graceHours"),
+                    protocolDays = c.getLong("retention.protocolDays"),
+                )
             return AutomationConfig(
                 db = c.getConfig("db").boundedBy(WorkflowConfig.load(c)),
                 door =
@@ -615,12 +622,7 @@ data class AutomationConfig(
                         expiryHours = c.getLong("staging.expiryHours"),
                         maxOutputBytes = c.getLong("staging.maxOutputBytes"),
                     ),
-                retention =
-                    RetentionConfig(
-                        stagingHours = c.getLong("retention.stagingHours"),
-                        graceHours = c.getLong("retention.graceHours"),
-                        protocolDays = c.getLong("retention.protocolDays"),
-                    ),
+                retention = retention,
                 budgets =
                     BudgetsConfig(
                         syncDefault = c.getDuration("budgets.syncDefault"),
