@@ -154,6 +154,47 @@ class GoldenSetChecksSpec :
             }
         }
 
+        "nor is a word of it told when the bundle has no such call" {
+            // A name that no case has, a mark that is not there, and no YAML.
+            for (cases in listOf("[ { name: a, $MARKED: 1 } ]", "[ { name: a, text: *$MARKED } ]", "[ $MARKED")) {
+                WorkflowRig.reset()
+                changed.withFile(RECIPE, SET, "piece: { kind: $CALL, name: order_remark_typ }\ncases: $cases")
+                rig { rig ->
+                    val answer = rig.checked("recipe:$RECIPE", slot = CheckRig.SLOT)
+                    withClue("$answer") {
+                        val case = answer.getValue("cases").jsonArray.single().jsonObject
+                        case.getValue("passed") shouldBe JsonPrimitive(false)
+                        case.text("reason") shouldContain SET
+                        case.text("reason") shouldContain "line 2"
+                        "$answer" shouldNotContain MARKED
+                    }
+                    val rows = rig.replica.rig.rows("SELECT reason FROM automation.check_items") { it.getString(1) }
+                    rows.forEach { it shouldNotContain MARKED }
+                }
+            }
+        }
+
+        "a set that the reader of another version takes no more has no score, and is begun once" {
+            changed.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
+            rig(start = false) { rig ->
+                val id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
+                val text = "piece: { kind: $CALL, name: $REMARK_TYPE }\ncases: [ { name: a, $MARKED: 1 } ]"
+                rig.replica.rig.execute(
+                    "UPDATE automation.bundle_files SET content = ? WHERE path LIKE ?",
+                    text.toByteArray(),
+                    "%$RECIPE.bundle/$SET",
+                ) shouldBe 1
+                rig.checks.start()
+                val score = rig.done(id).scores().single()
+                withClue("$score") {
+                    score.getValue("score") shouldBe JsonNull
+                    score.text("reason") shouldContain "line 2"
+                    "$score" shouldNotContain MARKED
+                }
+                rig.replica.rig.rows("SELECT attempts FROM automation.check_items") { it.getInt(1) } shouldBe listOf(1)
+            }
+        }
+
         "a set over a bound is not measured, and the reason names the bound" {
             changed.withCases(CALL, REMARK_TYPE, wait("one"), wait("two"), of = RECIPE)
             for ((config, bound) in listOf(
@@ -217,6 +258,62 @@ class GoldenSetChecksSpec :
                         if (asked == 0) score.text("reason") shouldContain "3" else score.right() shouldBe 1
                     }
                 }
+            }
+        }
+
+        "a replica that has lost its set to another one writes nothing of it" {
+            changed.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
+            rig { one ->
+                one.gateway.stays(Duration.ofSeconds(3), """{"remark_type": "no_request"}""")
+                val id = one.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
+                await("the first replica asks") { one.gateway.asked.firstOrNull() }
+                rig(name = "r1", start = false) { two ->
+                    // It is still measuring when the first one ends.
+                    two.gateway.stays(Duration.ofSeconds(7), HOLD)
+                    two.replica.rig.execute("UPDATE automation.check_items SET lease = now() - interval '1 second'")
+                    two.checks.start()
+                    await("the second replica asks") { two.gateway.asked.firstOrNull() }
+                    val score = two.done(id).scores().single()
+                    withClue("$score") { score.right() shouldBe 1 }
+                }
+                one.gateway.asked shouldHaveSize 1
+            }
+        }
+
+        "a set that was begun too often is given up while another one is measured" {
+            changed.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
+            changed.withCases(CALL, REMARK_TYPE, thanks("other"), of = WORKFLOW)
+            rig(start = false) { rig ->
+                rig.gateway.stays(Duration.ofSeconds(6), HOLD)
+                rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
+                fun states() =
+                    rig.replica.rig.rows("SELECT state FROM automation.check_items ORDER BY seq") { it.getString(1) }
+                states() shouldHaveSize 2
+                rig.checks.start()
+                await("the first set is measured") { rig.gateway.asked.firstOrNull() }
+                rig.replica.rig.execute(
+                    "UPDATE automation.check_items SET state = 'running', attempts = 3, " +
+                        "lease = now() - interval '1 second' WHERE state = 'waiting'",
+                ) shouldBe 1
+                await("the other one is given up") { states().takeIf { "done" in it } }
+                    .shouldContainExactlyInAnyOrder("running", "done")
+            }
+        }
+
+        "a score that cannot be written at once is written later, and nothing is asked anew" {
+            changed.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
+            rig { rig ->
+                rig.gateway.stays(Duration.ofSeconds(1), HOLD)
+                val id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
+                await("the text is asked") { rig.gateway.asked.firstOrNull() }
+                rig.replica.rig.execute("ALTER TABLE automation.check_items RENAME COLUMN outcome TO away")
+                try {
+                    Thread.sleep(2_500)
+                } finally {
+                    rig.replica.rig.execute("ALTER TABLE automation.check_items RENAME COLUMN away TO outcome")
+                }
+                rig.done(id).scores().single().right() shouldBe 1
+                rig.gateway.asked shouldHaveSize 1
             }
         }
 

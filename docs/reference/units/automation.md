@@ -1513,8 +1513,8 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 #### The golden set of an LLM call
 
 A golden set is a list of texts, each with the records that the call should answer. It travels in the `tests/` of a recipe or a workflow
-that asks the call. A check asks an LLM about every text of it, with the prompt, the model, the schema and the sends that a run has,
-and counts the texts that were answered as expected:
+that asks the call. A check asks an LLM about every text of it, with the prompt, the model and the schema that a run has and as many
+sends as the call declares, and counts the texts that were answered as expected:
 
 ```json
 {"llmCall": "order_remark_type", "fingerprint": "sha256:…", "goldenSet": "sha256:…", "form": "sha256:…",
@@ -1543,7 +1543,8 @@ and counts the texts that were answered as expected:
   (`X-Gateway-Cache: bypass`); a gateway that does not know this header can answer from it.
 - **How fast it goes.** Every replica measures one set at a time and sends at most `checks.scorePerMinute` texts in a minute, for the
   gateway's limit is the team's and the live runs have it too. Two replicas together send twice as many. After a `429` it waits as long as the gateway says.
-- **When a replica ends** another one measures the set again from its beginning, three times at most.
+- **When a replica ends** another one measures the set again from its beginning, three times at most. A replica that is stopped in the
+  ordinary way gives its set back, and that does not count.
 - **At the gateway** the calls have `X-Call-Purpose: automation-check` and the check's id in `X-Turn-Ref`. If the gateway keeps a log of prompts, the texts of the set are in it.
 - **How long it is kept.** `wrong` goes with the `diff` of the cases, `retention.protocolDays` after the check's end. The score stays.
 

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,7 +23,9 @@ import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.ttrp.cases.CaseFile
+import org.tatrman.ttrp.cases.CaseFileException
 import java.sql.Connection
+import java.sql.SQLException
 import java.time.Duration
 import java.util.UUID
 import javax.sql.DataSource
@@ -66,9 +69,10 @@ internal class ScoreRuns(
 
     /** Takes the next set when none is under way here, and holds on to the one that is. For one thread. */
     fun turn() {
-        val work = under
-        if (work != null && work.job.isActive) return renew(work)
-        under = null
+        val work = under?.takeIf { it.job.isActive }
+        under = work
+        // Its own lease first, which can have lapsed while the database was away.
+        if (work != null) renew(work)
         db.readCommitted { c ->
             c.exec(
                 "UPDATE automation.check_items SET state = 'done', lease = NULL, reason = ? " +
@@ -77,6 +81,7 @@ internal class ScoreRuns(
                 "it was begun $TRIES times and never came to an end; the log of the service says more",
             )
         }
+        if (work != null) return
         val held = db.readCommitted(::next) ?: return
         under = Work(held, scope.launch { measure(held) })
     }
@@ -107,7 +112,7 @@ internal class ScoreRuns(
                     "WHERE k.id = i.check_id AND (i.check_id, i.seq) = (" +
                     "SELECT n.check_id, n.seq FROM automation.check_items n " +
                     "JOIN automation.checks o ON o.id = n.check_id " +
-                    "WHERE n.kind = 'golden_set' AND " +
+                    "WHERE n.kind = 'golden_set' AND n.attempts < $TRIES AND " +
                     "(n.state = 'waiting' OR (n.state = 'running' AND n.lease < clock_timestamp())) " +
                     "ORDER BY o.started_at, o.id, n.seq LIMIT 1 FOR UPDATE OF n SKIP LOCKED) " +
                     "RETURNING i.check_id, i.seq, k.bundle_id, i.file, i.piece, i.fingerprint, i.form, i.attempts",
@@ -140,8 +145,7 @@ internal class ScoreRuns(
 
     private suspend fun measure(held: Held) {
         try {
-            val score = score(held)
-            db.readCommitted { end(it, held, score) }
+            write(held, score(held))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -156,6 +160,29 @@ internal class ScoreRuns(
             soon(held)
         }
         done()
+    }
+
+    /** The calls of a score are paid: what cannot be written is tried again for as long as a lease lasts, not measured anew. */
+    private suspend fun write(
+        held: Held,
+        score: Measured,
+    ) {
+        val until = System.nanoTime() + WRITTEN.toNanos()
+        while (true) {
+            try {
+                return db.readCommitted { end(it, held, score) }
+            } catch (e: SQLException) {
+                if (until - System.nanoTime() <= 0) throw e
+                log.warn(
+                    "the score of the golden set {} of the check {} could not be written; trying again{}",
+                    held.seq,
+                    held.check,
+                    e.databaseError(),
+                    e,
+                )
+            }
+            delay(AGAIN.toMillis())
+        }
     }
 
     /** It is begun again in a moment, here or in another replica. Without this it would be when the lease has lapsed. */
@@ -174,7 +201,13 @@ internal class ScoreRuns(
 
     private suspend fun score(held: Held): Measured {
         val bundle = checkNotNull(bundles.bundle(held.bundle)) { "the bundle ${held.bundle} has no files" }
-        val set = db.readCommitted { read(it, held) }
+        val set =
+            try {
+                db.readCommitted { read(it, held) }
+            } catch (e: CaseFileException) {
+                // Another version of the service has taken it for a set.
+                return Measured(Score.None(unreadable(held.file, e.line)), null)
+            }
 
         fun none(why: String) = Measured(Score.None(why), set.cases.size)
         val measures = golden ?: return none(NO_GATEWAY)
@@ -187,7 +220,8 @@ internal class ScoreRuns(
 
     private class Measured(
         val score: Score,
-        val cases: Int,
+        /** Null when the set cannot be read. */
+        val cases: Int?,
     )
 
     private fun read(
@@ -217,7 +251,7 @@ internal class ScoreRuns(
             // Whatever the number is: it is for a person to say whether it is enough.
             if (score == null) null else true,
             (of.score as? Score.None)?.reason,
-            "${score?.outcome ?: cases(of.cases)}",
+            (score?.outcome ?: of.cases?.let { cases(it) })?.toString(),
             score?.let { buildJsonObject { put(WRONG, JsonArray(it.wrong)) }.toString() },
             *held.mine(),
         )
@@ -246,6 +280,10 @@ internal class ScoreRuns(
         /** How often a set is begun before it is given up. */
         private const val TRIES = 3
         private val CLOSE: Duration = Duration.ofSeconds(5)
+
+        /** How long a score is tried to be written, and how long it waits after a failure. */
+        private val WRITTEN: Duration = Duration.ofMinutes(2)
+        private val AGAIN: Duration = Duration.ofSeconds(2)
         private val log: Logger = LoggerFactory.getLogger(ScoreRuns::class.java)
     }
 }

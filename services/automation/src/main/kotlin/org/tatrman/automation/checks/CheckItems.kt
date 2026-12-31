@@ -135,9 +135,12 @@ internal class CheckItems(
                 CaseFile.parse(file.text) ?: return emptyList()
             } catch (e: CaseFileException) {
                 val named = e.piece?.let { PieceName(it.kind, it.name) }
-                // The reader's own words name what it has met, and in a set that can be a part of a text.
-                val noSet = "${file.path}, line ${e.line}: it is no golden set; `ttrp build` says what is wrong there"
-                unreadSet(noSet, named ?: top(file.text))?.let { return it }
+                val said = named ?: top(file.text)
+                if (said?.kind != PieceManifest.RECIPE && said?.kind != PieceManifest.WORKFLOW) {
+                    // Also when the bundle has no such call, or nobody can tell what the file is for.
+                    val why = unreadable(file.path, e.line)
+                    return unreadSet(why, said) ?: unread(why)
+                }
                 val piece = named?.let { pieces.named(it).firstOrNull() } ?: file.holder
                 return unread("${file.path}, line ${e.line}: ${e.detail}", piece)
             }
@@ -224,6 +227,15 @@ internal class CheckItems(
         fun name(piece: LoadedPiece) = PieceName(piece.manifest.kind, piece.name)
     }
 }
+
+/**
+ * What is said of a golden set that the reader refuses. Its own words name what it has met, and in a set that can be a part of
+ * a text.
+ */
+internal fun unreadable(
+    file: String,
+    line: Int,
+) = "$file, line $line: it cannot be read; `ttrp build` says what is wrong there"
 
 /** What a case is a run of: the piece at the top of its file, and the key that its request has. */
 internal class CaseRun private constructor(

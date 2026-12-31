@@ -518,6 +518,16 @@ class GoldenScoreSpec :
             }
         }
 
+        "a NUL in the name of a case is left out, for the ledger takes none" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { type("no_request") }
+                val wrong = gateway.score(listOf(remark("a\u0000b", "please wait", "hold"))).measured().wrong.single()
+                wrong["case"] shouldBe JsonPrimitive("ab")
+                val none = gateway.score(listOf(remark("a\u0000b", "please wait", "wait"))).missing()
+                none.reason shouldContain "the case ab:"
+            }
+        }
+
         "a set over the limit is not measured, and nobody is asked" {
             StandInGateway().use { gateway ->
                 gateway.answering = { type("hold") }

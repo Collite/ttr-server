@@ -14,6 +14,7 @@ import org.tatrman.automation.llm.LlmField.Template.Companion.PARAMS
 import org.tatrman.automation.llm.LlmField.Template.Companion.TEMPLATE
 import org.tatrman.automation.llm.LlmShape.Companion.UNKNOWN
 import org.tatrman.automation.runner.BoundValue
+import org.tatrman.automation.workflow.TypingAsk
 import org.tatrman.automation.workflow.ValueType
 import org.tatrman.automation.workflow.Values
 import org.tatrman.automation.workflow.tag
@@ -29,10 +30,10 @@ internal class GoldenQuestion(
     private val call: AskedLlmCall,
     private val case: LlmCase,
 ) {
+    /** As it is told. The ledger takes no NUL. */
+    val name: String = TypingAsk.clean(case.name)
     private val ask = call.about(parameters())
     private val expected = records().map { Record(it) }
-
-    val name: String get() = case.name
 
     /** Null when nobody is asked, as in a run: the text is blank. */
     val prompt: String? get() = ask.prompts.single()
