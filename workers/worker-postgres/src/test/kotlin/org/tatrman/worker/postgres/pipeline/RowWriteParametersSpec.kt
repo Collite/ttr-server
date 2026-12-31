@@ -373,6 +373,10 @@ class RowWriteParametersSpec :
             refusedWhole { row -> if (row < 2) "m1" else "" }
         }
 
+        "one row's answer names a model after the first one named none: nothing is written" {
+            refusedWhole { row -> if (row < 1) "" else "m1" }
+        }
+
         "a parameter that several rows name is sent with each of them" {
             val rows = List(3) { insert("id" to parameter("id$it"), "run" to parameter("run")) }
             val lowering = Lowering()

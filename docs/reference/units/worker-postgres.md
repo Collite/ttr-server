@@ -46,7 +46,8 @@ The answer's batch comes only after a commit that the worker has seen succeed. A
 
 When translate is not reached, or has no current model, a read and a write are answered with `translator_unavailable`: nothing has
 been sent to the database, and the same request may come again. All statements of one write come from one model
-([translate](translate.md#a-new-model)); if the model changes while they are made, the write is refused in the same way.
+([translate](translate.md#a-new-model)); if the model changes while they are made, or translate is updated from a version that does
+not name its model, the write is refused in the same way.
 
 **Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
 names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one

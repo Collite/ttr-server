@@ -529,9 +529,10 @@ class ExecutePipeline(
                                 )
                             if (index == 0) {
                                 model = unparse.modelName
-                            } else if (model.isNotEmpty() && unparse.modelName.isEmpty()) {
+                            } else if (model.isEmpty() != unparse.modelName.isEmpty()) {
+                                // Two versions of translate have answered, so perhaps from two models.
                                 throw Status.UNAVAILABLE
-                                    .withDescription("translate names the model of one row and not of the next")
+                                    .withDescription("translate names the model of some rows and not of the others")
                                     .asRuntimeException()
                             }
                             unparse.messagesList.firstOrNull { it.severity == Severity.ERROR }?.let {
