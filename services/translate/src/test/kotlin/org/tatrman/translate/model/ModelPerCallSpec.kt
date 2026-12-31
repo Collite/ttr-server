@@ -323,7 +323,10 @@ class ModelPerCallSpec :
             val name = m.provider.forCall().name
             val asked = m.snapshots.get()
             m.fails = away
-            repeat(100) { m.provider.forCall(name).handle.currentVersion() shouldBe "v1" }
+            repeat(100) {
+                val served = m.provider.forCall(name)
+                served.handle.currentVersion() shouldBe "v1"
+            }
             m.snapshots.get() shouldBe asked
             m.statuses.get() shouldBe 0
         }
@@ -344,7 +347,8 @@ class ModelPerCallSpec :
             m.version() shouldBe "v1"
             m.model = Model("v2")
             val name = Metadata(Model("v2")).provider.forCall().name
-            m.provider.forCall(name).handle.currentVersion() shouldBe "v2"
+            val served = m.provider.forCall(name)
+            served.handle.currentVersion() shouldBe "v2"
         }
 
         "a call for the offered, unfinished model goes on with the held one, which the plan decides about" {

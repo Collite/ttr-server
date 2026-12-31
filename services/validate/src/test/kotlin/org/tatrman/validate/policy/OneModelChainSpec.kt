@@ -213,7 +213,8 @@ class OneModelChainSpec :
                 val known = e.model.number
                 val sql = e.sql(allowed.plan)
                 withClue(sql) {
-                    val written = Regex("\"s(\\d+)\"").find(sql).shouldNotBeNull().groupValues[1].toInt()
+                    val schema = Regex("\"s(\\d+)\"").find(sql).shouldNotBeNull()
+                    val written = schema.groupValues[1].toInt()
                     written shouldBeGreaterThanOrEqual known
                     used += written
                 }

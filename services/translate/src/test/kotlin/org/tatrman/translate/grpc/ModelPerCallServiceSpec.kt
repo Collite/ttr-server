@@ -181,12 +181,13 @@ class ModelPerCallServiceSpec :
         fun parse(
             source: String,
             language: Language,
+            schema: SchemaCode = SchemaCode.DB,
         ): ParseRequest =
             ParseRequest
                 .newBuilder()
                 .setSource(source)
                 .setSourceLanguage(language)
-                .setSourceSchema(SchemaCode.DB)
+                .setSourceSchema(schema)
                 .setTargetSchema(SchemaCode.DB)
                 .build()
 
@@ -195,7 +196,7 @@ class ModelPerCallServiceSpec :
                 .newBuilder()
                 .setSource(source.source)
                 .setSourceLanguage(source.sourceLanguage)
-                .setSourceSchema(SchemaCode.DB)
+                .setSourceSchema(source.sourceSchema)
                 .setTargetSchema(SchemaCode.DB)
                 .setTargetLanguage(Language.SQL)
                 .setTargetDialect(SqlDialect.POSTGRESQL)
@@ -206,9 +207,12 @@ class ModelPerCallServiceSpec :
             return output
         }
 
-        /** Every RPC that makes a plan or writes SQL, for one table. */
-        fun calls(table: String): Map<String, suspend (TranslatorServiceImpl) -> List<ResponseMessage>> {
-            val sql = parse("SELECT id FROM $table", Language.SQL)
+        /** Every RPC that makes a plan or writes SQL, for one table; a statement names it as [schema] does. */
+        fun calls(
+            table: String,
+            schema: SchemaCode = SchemaCode.DB,
+        ): Map<String, suspend (TranslatorServiceImpl) -> List<ResponseMessage>> {
+            val sql = parse("SELECT id FROM $table", Language.SQL, schema)
             val plan = parse(String(scan(table).toByteArray(), Charsets.ISO_8859_1), Language.REL_NODE)
             return buildMap {
                 put("unparse") { it.unparseFromRelNode(unparse(table)).messagesList }
@@ -223,16 +227,18 @@ class ModelPerCallServiceSpec :
             }
         }
 
-        /** [but]: Explain states no schema, so it cannot read the name of a placed entity in a statement. */
+        /** [but]: Translate has no SQL for a placed entity, whose table gets its schema only when a plan is dispatched. */
         suspend fun Estate.refusesAll(
             table: String,
+            schema: SchemaCode = SchemaCode.DB,
             but: String = "",
-        ) = calls(table).filterKeys { it != but }.forEach { (what, call) ->
+        ) = calls(table, schema).filterKeys { it != but }.forEach { (what, call) ->
             withClue(what) {
                 val refused = shouldThrow<StatusRuntimeException> { call(service) }
                 refused.status.code shouldBe Status.Code.UNAVAILABLE
                 refused.status.description!! shouldContain "a new model is being taken in"
-                refused.status.description!! shouldContain "db.dbo.$table"
+                // The table of a placed entity has no schema in a plan.
+                refused.status.description!! shouldContain Regex("'db\\.(dbo\\.)?$table'")
                 refused.status.description!! shouldContain "the call may come again"
             }
         }
@@ -298,12 +304,13 @@ class ModelPerCallServiceSpec :
             val e = Estate(*placed.toTypedArray())
             e.service.unparseFromRelNode(unparse("note")).sql() shouldContain "\"note\""
             e.entries = placed + table("note", "other") + unread
-            e.refusesAll("note", but = "explain a statement")
+            e.refusesAll("note", SchemaCode.ER, but = "translate a statement")
 
             val back = Estate(table("note", "other"), *placed.toTypedArray())
             back.service.unparseFromRelNode(unparse("note")).sql() shouldContain "\"other\".\"note\""
             back.entries = placed + unread
-            back.refusesAll("note", but = "explain a statement")
+            back.refusesAll("note")
+            back.refusesAll("note", SchemaCode.ER, but = "translate a statement")
         }
 
         "the answer names its model, a refusal of the plan too; the name asks for the same model again" {
