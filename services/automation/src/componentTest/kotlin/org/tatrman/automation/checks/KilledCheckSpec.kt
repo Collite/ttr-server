@@ -106,6 +106,10 @@ class KilledCheckSpec :
                     rig.replica.rig.engine
                         .start()
                     rig.checks.start()
+                    // Whoever looks first has the next case, and that can be the same one each time. So the other one
+                    // leaves when half of them have begun, and both have worked.
+                    await("half of the cases have begun") { rig.runs().takeIf { it.size >= 10 } }
+                    Files.write(shared.resolve(SharedStore.LEAVES), ByteArray(0))
                     rig.isWhole(check, 20)
                 }
                 rig.atOnce() shouldBe 2
@@ -171,11 +175,15 @@ private class SharedStore(
 
     companion object {
         const val ENTERED = "entered"
+        const val LEAVES = "leaves"
         private const val SLOW = 300L
     }
 }
 
-/** A replica that runs checks, in a process of its own. It has every bundle from the ledger, and performs no live run. */
+/**
+ * A replica that runs checks, in a process of its own, until it is told to leave. It has every bundle from the ledger, and
+ * performs no live run.
+ */
 object CheckingReplica {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -203,8 +211,12 @@ object CheckingReplica {
                 WorkflowConfig("replica-0"),
                 Pause(service),
             )
+        val checks = Checks(service, bundles, engine, performers, config)
         engine.start()
-        Checks(service, bundles, engine, performers, config).start()
+        checks.start()
+        while (!Files.exists(Path.of(dir).resolve(SharedStore.LEAVES))) Thread.sleep(20)
+        checks.close()
+        engine.close()
         Thread.sleep(Long.MAX_VALUE)
     }
 }
