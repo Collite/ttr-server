@@ -29,12 +29,13 @@ import java.util.UUID
 private const val CHECKS_PATH = "/automation/checks"
 
 /**
- * The checks of golden cases. One of [roles], as [gate] asks them, starts a check and reads every one; the person of a
- * preview reads the checks of that preview, and starts none.
+ * The checks of golden cases. One of [roles], as [gate] asks them, starts a check, and one of [readers] reads every one: who
+ * approves has to see what by. The person of a preview reads the checks of that preview, and starts none.
  */
 fun Route.checkRoutes(
     checks: Checks,
     roles: Set<String>,
+    readers: Set<String>,
     gate: RoleGate,
 ) {
     post(CHECKS_PATH) {
@@ -55,7 +56,7 @@ fun Route.checkRoutes(
         val id = checkOf(call.parameters["checkId"].orEmpty())
         val answer =
             withContext(Dispatchers.IO) {
-                if (asker.roles.any(roles::contains)) {
+                if (asker.roles.any(readers::contains)) {
                     checks.read(id)
                 } else {
                     asker.previewPerson()?.let { checks.readOwn(id, it) }
