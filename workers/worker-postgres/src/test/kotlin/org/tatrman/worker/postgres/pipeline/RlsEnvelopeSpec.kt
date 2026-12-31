@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.tatrman.worker.postgres.client.TranslatorClient
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.driverConnection
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -63,6 +64,7 @@ class RlsEnvelopeSpec :
         fun fakeConn(
             executed: MutableList<String>,
             setLocalThrows: Boolean = false,
+            queryStmt: PreparedStatement = mockk(relaxed = true),
         ): Connection {
             val meta = mockk<ResultSetMetaData>()
             every { meta.columnCount } returns 1
@@ -78,7 +80,6 @@ class RlsEnvelopeSpec :
             every { rs.metaData } returns meta
             every { rs.next() } returns false // empty result → single tail batch
 
-            val queryStmt = mockk<PreparedStatement>(relaxed = true)
             every { queryStmt.executeQuery() } returns rs
 
             // createStatement() is used ONLY for the SET LOCAL bind.
@@ -89,7 +90,7 @@ class RlsEnvelopeSpec :
                 false
             }
 
-            val conn = mockk<Connection>(relaxed = true)
+            val conn = driverConnection()
             every { conn.createStatement() } returns setStmt
             every { conn.prepareStatement(any()) } answers {
                 executed.add(firstArg())
@@ -122,12 +123,12 @@ class RlsEnvelopeSpec :
                 .build()
         }
 
-        "binds the tenant with SET LOCAL before the query, then commits" {
+        "binds the tenant with SET LOCAL before the query, then rolls back" {
             runBlocking {
                 val tenant = UUID.fromString("11111111-1111-1111-1111-111111111111")
                 val executed = mutableListOf<String>()
-                val conn = fakeConn(executed)
-                every { conn.commit() } just Runs
+                val query = mockk<PreparedStatement>(relaxed = true)
+                val conn = fakeConn(executed, queryStmt = query)
                 val pipeline = ExecutePipeline(pool(conn), translator("SELECT n FROM positions"), limits)
 
                 val out = pipeline.execute(request(tenant.toString())).toList()
@@ -141,14 +142,16 @@ class RlsEnvelopeSpec :
                         "SELECT n FROM positions",
                     )
                 verify(exactly = 1) { conn.autoCommit = false }
-                verify(exactly = 1) { conn.commit() }
+                verify(exactly = 1) { conn.rollback() }
+                verify(exactly = 0) { conn.commit() }
+                // With a tenant an answer is read in parts, as before, although the pool is read-only.
+                verify(exactly = 1) { query.fetchSize = limits.defaultBatchSizeRows }
             }
         }
 
         // WS-T2 T5 — the contrast to pg-midas: a connection WITHOUT requires-tenant-id (pg-tpcds)
-        // runs the query directly under autocommit — no SET LOCAL, no explicit transaction — even
-        // when the request carries no tenant_id at all.
-        "a connection without requires-tenant-id runs no SET LOCAL and stays on autocommit" {
+        // runs the query with no SET LOCAL, even when the request carries no tenant_id at all.
+        "a connection without requires-tenant-id runs no SET LOCAL, in a read-only transaction too" {
             runBlocking {
                 val executed = mutableListOf<String>()
                 val conn = fakeConn(executed)
@@ -173,8 +176,9 @@ class RlsEnvelopeSpec :
                 out.flatMap { it.messagesList }.any { it.severity == Severity.ERROR } shouldBe false
                 // Only the query ran — no SET LOCAL app.tenant_id for this non-tenant connection.
                 executed shouldContainExactly listOf("SELECT n FROM store_sales")
-                verify(exactly = 0) { conn.autoCommit = false }
-                verify(exactly = 0) { conn.commit() }
+                verify(exactly = 1) { conn.isReadOnly = true }
+                verify(exactly = 1) { conn.autoCommit = false }
+                verify(exactly = 1) { conn.rollback() }
             }
         }
 
