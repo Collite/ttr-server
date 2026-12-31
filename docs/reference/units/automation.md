@@ -1073,7 +1073,8 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
   The rows that were asked about stand among the rows that the decision was made from too, for [the golden case](#a-run-as-a-golden-case)
   needs them. So a customer's words stay as long as [the rows that were read](#decisions) do: for a key in the run's protocol, and
   for a decision about all candidates as long as the run's staging. Texts that a context combines from two databases are read whole,
-  also for one key, so those of the other candidates stay there too.
+  also for one key, so those of the other candidates stay there too. They are in a [golden case](#a-run-as-a-golden-case) that is made of
+  such a run as well, and a case that is committed stays: look at it before you commit it.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
   sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
