@@ -180,7 +180,10 @@ class CheckRig(
         lateinit var run: UUID
         asCaller {
             val asked = """{"workflow": "$workflow", "requestId": "$name", "key": $key, "dryRun": true}"""
-            run = replica.rig.runs.request(WorkflowRig.CALLER, asked).id
+            run =
+                replica.rig.runs
+                    .request(WorkflowRig.CALLER, asked)
+                    .id
             replica.rig.sealed(run)
         }
         outside.open = null
@@ -293,7 +296,9 @@ fun Path.withFile(
             put("sha256", Fingerprints.sha256(text))
         }
     manifest.writeText(
-        "${JsonObject(before + ("files" to JsonArray(files + own)) + ("tests" to JsonArray(tests + JsonPrimitive(path))))}",
+        "${JsonObject(
+            before + ("files" to JsonArray(files + own)) + ("tests" to JsonArray(tests + JsonPrimitive(path))),
+        )}",
     )
 }
 
@@ -334,7 +339,12 @@ fun Path.changed(
     kind: String,
     name: String,
 ) {
-    val manifests = resolve("automation").toFile().walk().filter { it.name == "manifest.json" }.toList()
+    val manifests =
+        resolve("automation")
+            .toFile()
+            .walk()
+            .filter { it.name == "manifest.json" }
+            .toList()
     val old =
         if (kind == PieceManifest.RECIPE || kind == PieceManifest.WORKFLOW) {
             json(resolve(WorkflowBundles.manifest(name)).readText()).getValue("fingerprints").jsonObject.text("text")

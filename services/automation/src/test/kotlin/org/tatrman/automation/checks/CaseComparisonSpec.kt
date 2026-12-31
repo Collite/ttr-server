@@ -291,8 +291,7 @@ class CaseComparisonSpec :
                 by: String,
                 reason: String,
                 more: String = "",
-            ) =
-                """"effects": [{"step": "release", "effect": "refused",
+            ) = """"effects": [{"step": "release", "effect": "refused",
                     "refusedBy": "$by", "reason": "$reason"$more}]"""
 
             // The operation gave a code that it declares as refused: the words are the model's.

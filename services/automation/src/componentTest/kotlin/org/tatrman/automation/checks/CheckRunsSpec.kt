@@ -168,7 +168,11 @@ class CheckRunsSpec :
                         rig.replica.rig
                             .rows("SELECT id::text FROM automation.runs ORDER BY started_at") {
                                 UUID.fromString(it.getString(1))
-                            }.map { run -> rig.replica.rig.journal(run).map { it.substringBefore(' ') } }
+                            }.map { run ->
+                                rig.replica.rig
+                                    .journal(run)
+                                    .map { it.substringBefore(' ') }
+                            }
                     check shouldBe live
                 }
             }
@@ -177,8 +181,20 @@ class CheckRunsSpec :
         "a recipe that asks an LLM is checked by itself, and without the LLM's answers it fails" {
             CheckRig(dir).use { rig ->
                 val typed = rig.recorded("typed", "decide_typed", """{"block": 1}""", parts(), TYPED)
-                val response = typed.getValue("responses").jsonObject.getValue("verdict").jsonObject
-                val decision = typed.getValue("result").jsonObject.getValue("decisions").jsonArray.single().jsonObject
+                val response =
+                    typed
+                        .getValue("responses")
+                        .jsonObject
+                        .getValue("verdict")
+                        .jsonObject
+                val decision =
+                    typed
+                        .getValue("result")
+                        .jsonObject
+                        .getValue("decisions")
+                        .jsonArray
+                        .single()
+                        .jsonObject
                 // By itself the recipe is decided in the one step that the service makes for it.
                 val expected = JsonObject(decision - "recipe" + ("step" to JsonPrimitive("decide")))
 
@@ -547,7 +563,12 @@ class CheckRunsSpec :
                 // As the service writes it for a dry run.
                 val write = rig.recorded("write", "write_release", """{"block": 7}""", parts())
                 val typed = rig.recorded("typed", "decide_typed", """{"block": 1}""", parts(), TYPED)
-                val verdict = typed.getValue("responses").jsonObject.getValue("verdict").jsonObject
+                val verdict =
+                    typed
+                        .getValue("responses")
+                        .jsonObject
+                        .getValue("verdict")
+                        .jsonObject
                 val without = JsonObject(mapOf("verdict" to JsonObject(verdict - "answers")))
                 dir.withCases("workflow", "write_release", write)
                 dir.withCases("workflow", "decide_typed", JsonObject(typed + ("responses" to without)))
@@ -784,7 +805,8 @@ class CheckRunsSpec :
             CheckRig(dir, start = false).use { rig ->
                 val id = rig.checks.ask(WorkflowRig.CALLER, "main", listOf("workflow:write_release"))
                 rig.replica.rig.execute("DELETE FROM automation.bundle_files WHERE path LIKE '%/tests/%'")
-                rig.replica.rig.engine.start()
+                rig.replica.rig.engine
+                    .start()
                 rig.checks.start()
                 val case = rig.done(id).case("it")
                 withClue("$case") {
@@ -803,7 +825,8 @@ class CheckRunsSpec :
                 goldenCase("it", WRITE, """{"release": $DONE}""", """{"status": "done"}"""),
             )
             CheckRig(dir).use { rig ->
-                rig.replica.rig.pause.set(true, "a spec", "olga")
+                rig.replica.rig.pause
+                    .set(true, "a spec", "olga")
                 val case = rig.checked("workflow:write_release").case("it")
                 withClue("$case") {
                     case.getValue("passed") shouldBe JsonNull
@@ -853,7 +876,11 @@ class CheckRunsSpec :
 
 /** The differences of one part of the result. */
 private fun JsonObject.diff(part: String): List<JsonObject> =
-    getValue("diff").jsonObject.getValue(part).jsonArray.map { it.jsonObject }
+    getValue("diff")
+        .jsonObject
+        .getValue(part)
+        .jsonArray
+        .map { it.jsonObject }
 
 /** The answer of `still_blocked` for [block]: one row that says [state]. */
 private fun state(

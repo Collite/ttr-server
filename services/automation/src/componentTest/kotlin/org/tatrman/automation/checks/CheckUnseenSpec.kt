@@ -201,7 +201,10 @@ class CheckUnseenSpec :
                 rig.checked("workflow:release_each")
                 val asked =
                     """{"workflow": "release_each", "requestId": "case-1", "key": {"order": 3}, "dryRun": true}"""
-                val run = rig.replica.rig.runs.request(WorkflowRig.CALLER, asked).id
+                val run =
+                    rig.replica.rig.runs
+                        .request(WorkflowRig.CALLER, asked)
+                        .id
                 (run in rig.runs()) shouldBe false
             }
         }
@@ -341,7 +344,11 @@ class CheckUnseenSpec :
             )
             CheckRig(dir).use { rig ->
                 // While somebody holds the place of the large decisions, a check waits for it as every run does.
-                val place = checkNotNull(rig.replica.rig.engine.tryLargePlace("a spec"))
+                val place =
+                    checkNotNull(
+                        rig.replica.rig.engine
+                            .tryLargePlace("a spec"),
+                    )
                 val check = rig.checks.ask(WorkflowRig.CALLER, "main", listOf("recipe:line_fits"))
                 Thread.sleep(1_500)
                 rig.read(check).text("state") shouldBe "running"
@@ -353,15 +360,24 @@ class CheckUnseenSpec :
                         listOf("line_id", "quantity", "item") to listOf(listOf(1L, 5L, 1L)),
                         listOf("line_id", "low", "high") to listOf(listOf(1L, 6L, 9L)),
                     )
-                val again = checkNotNull(rig.replica.rig.engine.tryLargePlace("a spec"))
+                val again =
+                    checkNotNull(
+                        rig.replica.rig.engine
+                            .tryLargePlace("a spec"),
+                    )
                 asCaller {
                     val asked =
                         """{"workflow": "decide_lines", "requestId": "live", "key": {"order": 3}, "dryRun": true}"""
-                    val live = rig.replica.rig.runs.request(WorkflowRig.CALLER, asked).id
+                    val live =
+                        rig.replica.rig.runs
+                            .request(WorkflowRig.CALLER, asked)
+                            .id
                     Thread.sleep(1_500)
                     rig.replica.rig.result(live) shouldBe null
                     again.close()
-                    rig.replica.rig.sealed(live).text("status") shouldBe "done"
+                    rig.replica.rig
+                        .sealed(live)
+                        .text("status") shouldBe "done"
                 }
             }
         }

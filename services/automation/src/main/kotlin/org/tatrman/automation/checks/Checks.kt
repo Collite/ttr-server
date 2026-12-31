@@ -212,7 +212,11 @@ class Checks(
     private fun unread(
         bundle: Bundle,
         main: Bundle,
-    ): List<String> = bundle.unread.filter { (piece, sum) -> main.unread[piece] != sum }.keys.sorted()
+    ): List<String> =
+        bundle.unread
+            .filter { (piece, sum) -> main.unread[piece] != sum }
+            .keys
+            .sorted()
 
     /** The engine has the workflows of what is served, and gets those of a preview here, as for a trial. */
     private fun give(bundle: Bundle) {
@@ -265,8 +269,7 @@ class Checks(
     )
 
     /** What the check [id] has come to; null when there is none. For whoever may read every check. */
-    fun read(id: UUID): JsonObject? =
-        read("SELECT id, bundle_id, state FROM automation.checks WHERE id = ?", id)
+    fun read(id: UUID): JsonObject? = read("SELECT id, bundle_id, state FROM automation.checks WHERE id = ?", id)
 
     /** The same for the [person] of a preview: a check of anything else is as unknown to them as one that nobody asked for. */
     fun readOwn(
@@ -285,7 +288,8 @@ class Checks(
         vararg of: Any,
     ): JsonObject? =
         db.readCommitted { c ->
-            c.query(sql, *of) { Triple(it.getObject(1, UUID::class.java), it.getString(2), it.getString(3)) }
+            c
+                .query(sql, *of) { Triple(it.getObject(1, UUID::class.java), it.getString(2), it.getString(3)) }
                 .singleOrNull()
                 ?.let { (id, bundle, state) -> answer(c, id, bundle, state) }
         }
@@ -328,8 +332,7 @@ class Checks(
             put("scores", JsonArray(emptyList()))
         }
 
-    private fun names(pieces: List<PieceName>) =
-        JsonArray(pieces.distinct().sorted().map { JsonPrimitive("$it") })
+    private fun names(pieces: List<PieceName>) = JsonArray(pieces.distinct().sorted().map { JsonPrimitive("$it") })
 
     private fun case(row: ResultSet): JsonObject =
         buildJsonObject {

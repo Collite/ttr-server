@@ -115,7 +115,7 @@ open class StagingRetention(
          * Whether a run's staging is due. A workflow that runs needs its sets until its deadline at the latest; what nobody could
          * seal then is given up after the lifetime. A dry run of one is read again after its end, however it ended.
          */
-        const val DUE =
+        val DUE =
             "(status = 'abandoned' OR CASE " +
                 "WHEN kind IN $PIECE_RUN_KINDS_SQL AND sealed_at IS NULL THEN deadline <= t.lifetime " +
                 "WHEN kind = '$RUN_KIND_WORKFLOW' AND dry_run " +

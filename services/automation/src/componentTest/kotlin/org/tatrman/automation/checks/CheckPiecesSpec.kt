@@ -56,8 +56,7 @@ class CheckPiecesSpec :
             block(it)
         }
 
-        fun JsonObject.names(field: String): List<String> =
-            getValue(field).jsonArray.map { it.jsonPrimitive.content }
+        fun JsonObject.names(field: String): List<String> = getValue(field).jsonArray.map { it.jsonPrimitive.content }
 
         /** What a check of the preview finds by itself. */
         fun found(compared: Boolean = true): List<String> {
@@ -132,7 +131,10 @@ class CheckPiecesSpec :
                             .manifest.fingerprints.text
                     }.distinct()
                     .single()
-            return both.map { checks.last(kind, name, text, it, "main").verdict }.let { (served, merged) -> served to merged }
+            return both.map { checks.last(kind, name, text, it, "main").verdict }.let { (served, merged) ->
+                served to
+                    merged
+            }
         }
 
         "a preview that fails with another value says nothing of main, though the text is the same" {
@@ -403,7 +405,12 @@ class CheckPiecesSpec :
             )
             preview { rig ->
                 val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
-                val case = answer.getValue("cases").jsonArray.single().jsonObject
+                val case =
+                    answer
+                        .getValue("cases")
+                        .jsonArray
+                        .single()
+                        .jsonObject
                 withClue("$answer") {
                     case.getValue("passed") shouldBe JsonPrimitive(false)
                     case.text("piece") shouldBe "workflow:write_release"
@@ -417,7 +424,12 @@ class CheckPiecesSpec :
             changed.withCases("workflow", "write_nothing", released(), of = "write_release")
             preview { rig ->
                 val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
-                val case = answer.getValue("cases").jsonArray.single().jsonObject
+                val case =
+                    answer
+                        .getValue("cases")
+                        .jsonArray
+                        .single()
+                        .jsonObject
                 withClue("$answer") {
                     case.getValue("passed") shouldBe JsonPrimitive(false)
                     case.text("piece") shouldBe "workflow:write_release"
@@ -437,7 +449,12 @@ class CheckPiecesSpec :
                 CheckRig(main, changed, config = config).use { rig ->
                     rig.preview(maya)
                     val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
-                    val case = answer.getValue("cases").jsonArray.single().jsonObject
+                    val case =
+                        answer
+                            .getValue("cases")
+                            .jsonArray
+                            .single()
+                            .jsonObject
                     case.getValue("passed") shouldBe JsonPrimitive(false)
                     case.text("reason") shouldContain bound
                     rig.runs().shouldBeEmpty()
@@ -455,7 +472,12 @@ class CheckPiecesSpec :
                 rig.preview(maya)
                 val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
                 withClue("$answer") {
-                    val case = answer.getValue("cases").jsonArray.single().jsonObject
+                    val case =
+                        answer
+                            .getValue("cases")
+                            .jsonArray
+                            .single()
+                            .jsonObject
                     case.text("case") shouldBe "tests/late.yaml"
                     case.getValue("passed") shouldBe JsonPrimitive(false)
                     case.text("reason") shouldContain "checks.maxFileBytes"

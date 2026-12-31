@@ -274,8 +274,7 @@ internal class CaseAnswers(
     private fun type(
         name: String,
         schema: JsonElement?,
-    ): String =
-        ValueType.of(schema, floats)?.tag ?: lacking("the manifest has no type for `$name` of the step $path")
+    ): String = ValueType.of(schema, floats)?.tag ?: lacking("the manifest has no type for `$name` of the step $path")
 
     private fun <T> reading(read: () -> T): T =
         try {

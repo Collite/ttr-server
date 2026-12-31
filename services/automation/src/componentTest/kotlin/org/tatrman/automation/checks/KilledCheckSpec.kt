@@ -87,7 +87,8 @@ class KilledCheckSpec :
                     other.kill()
                 }
                 rig.read(check).text("state") shouldBe "running"
-                rig.replica.rig.engine.start()
+                rig.replica.rig.engine
+                    .start()
                 rig.checks.start()
                 rig.isWhole(check, 2)
             }
@@ -101,7 +102,8 @@ class KilledCheckSpec :
                     other.awaiting("the other replica works") {
                         shared.resolve(SharedStore.ENTERED).takeIf(Files::exists)
                     }
-                    rig.replica.rig.engine.start()
+                    rig.replica.rig.engine
+                        .start()
                     rig.checks.start()
                     rig.isWhole(check, 20)
                 }
