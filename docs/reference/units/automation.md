@@ -1615,12 +1615,13 @@ When `retention.protocolDays` are over since a run's end, the service deletes th
 | the rows of the routes of an older version, `automation.run_route_rows` | the verdicts, the reviews with their notes, the callbacks |
 
 - **What still answers.** A request that is repeated gets its run and its result as before, [the operator's lists](#the-operators-lists)
-  are the same, and so is the view of one run, but for the sentence of a step that failed: `failure` has its `kind` only. The status
-  of a run of an older version no longer says how many rows each route had.
+  are the same, and so is the view of one run, but for the sentence of a step that failed: `failure` has its `kind` only, and a step
+  that failed under a version before 0.13.0 has no `failure` any more. The status of a run of an older version no longer says how many
+  rows each route had.
 - **What is `410 protocol-expired`:** the protocol, [the golden case](#a-run-as-a-golden-case) and [why not](#why-not). Once it is
   deleted the message has the day, and a larger number does not bring it back.
 - **What is not deleted yet.** A run that has not ended, however old it is, and one whose [callback](#the-callback) is still to be sent, for
-  each attempt is noted there.
+  each attempt is noted there. A run of an older version of which no end is stored keeps its protocol too.
 - **A new number stands for seven days before it deletes anything,** so that a wrong one can be put right. The first start with a version
   that deletes counts as a new number. The days are those on which a replica with that number ran: when none did for longer than about a
   day, the seven days are longer by that time. **Where a law or a contract says after how many days a protocol has to be gone, set the
