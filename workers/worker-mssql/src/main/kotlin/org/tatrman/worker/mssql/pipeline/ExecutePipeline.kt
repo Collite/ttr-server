@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.worker.mssql.pipeline
 
+import io.grpc.Status
+import io.grpc.StatusException
+import io.grpc.StatusRuntimeException
 import com.google.protobuf.kotlin.toByteString
 import org.tatrman.common.v1.ResponseMessage
 import org.tatrman.common.v1.Severity
@@ -303,7 +306,7 @@ class ExecutePipeline(
                 }
                 emit(
                     errorBatch(
-                        "worker_execution_failed",
+                        if (t.saysUnavailable()) "translator_unavailable" else "worker_execution_failed",
                         t.message ?: "Unhandled worker error.",
                         context,
                         // Failed AT execution: the statement exists, and it is precisely the one
@@ -318,6 +321,20 @@ class ExecutePipeline(
                 active.decrementAndGet()
             }
         }.flowOn(Dispatchers.IO)
+    }
+
+    /**
+     * Whether translate was not reached, or does not say which model is the current one. It is the only one asked over
+     * gRPC here, and always before anything is sent to the database: the same request can come again.
+     */
+    private fun Throwable.saysUnavailable(): Boolean {
+        val status =
+            when (this) {
+                is StatusException -> status
+                is StatusRuntimeException -> status
+                else -> return false
+            }
+        return status.code == Status.Code.UNAVAILABLE || status.code == Status.Code.DEADLINE_EXCEEDED
     }
 
     private fun clamp(options: org.tatrman.worker.v1.ExecutionOptions): ClampedOptions {

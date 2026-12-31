@@ -537,7 +537,7 @@ service is updated to it is told as `step-broken`.
 | `storage-unmapped` | it is not set up which storage this call goes to |
 | `translator_failed` | the statement could not be translated |
 | `translator_rejected` | the statement could not be translated |
-| `translator_unavailable` | the translator could not be reached |
+| `translator_unavailable` | the question could not be translated just now; it can be asked again |
 | `unknown_table` | the statement does not fit the model or the database |
 | `unknown_world` | the query service does not serve the world this call goes to |
 | `validation_failed` | the statement does not fit the model: a name in it is unknown there, or a type does not fit |

@@ -19,7 +19,7 @@ internal fun Route.modelRoutes(
     get("/ready") {
         // In fixture mode there is no metadata provider, so the fixture IS the intended model → ready.
         // With the metadata provider we are only ready once the first snapshot has loaded; until then
-        // current() returns the boot fixture and real schema objects won't resolve, so report 503.
+        // no call is answered, so report 503.
         val metadataProvider = modelProvider as? MetadataServiceModelHandleProvider
         val ready = metadataProvider == null || metadataProvider.lastSuccessfulRefreshTimestamp() != null
         call.respond(
@@ -56,11 +56,10 @@ internal fun Route.modelRoutes(
             },
         )
     }
-    // Unauthenticated, cluster-internal (see DF decision: /refresh has no auth). Forces an
-    // immediate metadata re-poll instead of waiting for the next ~60s tick, so a fresh model
-    // version propagates into the plans the translator emits (which is how query-runner learns
-    // to invalidate its compiled-plan cache). Golem's /v2/refresh calls this after refreshing
-    // metadata and before clearing query-runner.
+    // Unauthenticated, cluster-internal (see DF decision: /refresh has no auth). Fetches the model
+    // now. Each gRPC call asks metadata by itself, so nobody needs this to get a new model: it spares
+    // the next call the time of the fetch, and says how it went. Golem's /v2/refresh calls it after
+    // refreshing metadata and before clearing query-runner.
     post("/refresh") {
         val provider = modelProvider as? MetadataServiceModelHandleProvider
         if (provider == null) {
@@ -104,7 +103,7 @@ internal fun Route.modelRoutes(
 
 private fun notReadyReason(provider: MetadataServiceModelHandleProvider?): String =
     if (provider?.waitingForParse() == true) {
-        "metadata has not parsed the model's stored queries yet; serving boot fixture"
+        "metadata has not parsed the model's stored queries yet; every call is refused until it has"
     } else {
-        "metadata not yet loaded; serving boot fixture"
+        "metadata not yet loaded; every call is refused until it is"
     }

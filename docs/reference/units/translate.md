@@ -21,8 +21,8 @@ plan into their dialect. It reads the model from metadata.
 - `Explain`: like `Translate`, returning the artefacts of each stage.
 - `DetectSourceSchema`: infer the schema a source's identifiers resolve against.
 
-The `Language` and `SqlDialect` enums come from the library's `translator.proto` (same package). Translate polls
-metadata's `GetSnapshot` for the model and calls `GetQuery` for saved-query bodies. It has no MCP door; agents compile
+The `Language` and `SqlDialect` enums come from the library's `translator.proto` (same package). Translate asks
+metadata's `GetSnapshot` for the model at every call and calls `GetQuery` for saved-query bodies. It has no MCP door; agents compile
 through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value key `translate`.
 
 **Joins.** A bare `JOIN` with no `ON` that the model cannot condition, and that no table foreign key completes, is
@@ -40,6 +40,31 @@ path says: where connections of one model choose between copies of the tables, l
 its own. **Without a binding** SQL Server gets the schema's name in the model, and PostgreSQL the table's name alone, which it looks up
 on the connection's search path. A view of the model (`def view`) is always written so, bound or not.
 
+### A new model
+
+**Translate takes a new model with the next call.** Each call asks metadata whether the model has changed: an unchanged one is a
+small request, a new one is fetched once for all calls that wait for it, and a call works with one model from its beginning to
+its end.
+
+- **Without metadata there is no translation.** When metadata does not answer within 5 seconds, the call is refused with the gRPC
+  status `UNAVAILABLE`, and the model held so far is not used. The next call asks again. One request runs at a time, so while one
+  hangs, calls are refused until it ends, after `METADATA_SNAPSHOT_DEADLINE_SECONDS` at the latest. Before the first model is loaded
+  every call is refused in the same way.
+- **The statements of one write come from one model.** `UnparseFromRelNode` names its model in `model_name`. The worker sends that
+  name with the other rows of the write, and metadata is asked once for all of them. When translate has another model by then, the
+  answer is `UNAVAILABLE` and the write is refused before anything is sent to the database.
+  **Update the workers before translate.** A worker of an earlier version does not send the name, so metadata is asked for each row:
+  the statements of 9,999 rows then take 2 seconds and not 1.
+- **While metadata still parses the stored queries of a new model,** translate goes on with the one it has (more below). A call is
+  refused with `UNAVAILABLE` when the new model leads a table of its plan to another place, or when one of the two does not have the
+  table. The call may come again. **A statement over a table that only the new model has** is answered as over any unknown table
+  until then, `METADATA_UNPARSED_LIMIT_SECONDS` at the longest: the model that is held cannot read it.
+- **What it costs.** Asking metadata adds 0.3 to 0.9 ms to the translation of a question, and 1.2 to 2.6 ms when ten callers ask
+  at once; a large write takes about as long as without it. This was measured on a laptop, without a network between the services.
+  One replica with one processor translates a third to a half fewer questions in a second than it would without asking. **With
+  many callers, give translate another replica.** Each caller keeps its connection to one replica, so `query` and the workers can
+  share the load between two of them, and one `query` alone cannot.
+
 **The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
 refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.
 It also changes when metadata restarts or finishes parsing a stored query. The mark names one metadata process, so run
@@ -47,10 +72,10 @@ one metadata pod: two pods with the same model give different marks, and query w
 for a change of the model.
 
 **Stored queries of a new model.** Metadata serves a model before it has parsed the model's stored queries. Translate
-waits for them: it keeps the model it has (at start, `/ready` stays 503) and asks again every
+waits for them: it keeps the model it has (at start, `/ready` stays 503 and every call is refused) and asks again every
 `METADATA_INITIAL_RETRY_SECONDS`. A query that fails to parse does not hold the model back. After
 `METADATA_UNPARSED_LIMIT_SECONDS` it takes the model as it is, logs a warning with the names of the unparsed queries,
-sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval. If Metadata cannot be reached in
+sets `model_taken_unparsed` on `/status`, and keeps asking at the short interval; calls get the progress with it. If Metadata cannot be reached in
 between, that time starts anew. A question about an entity over a stored query without a plan is refused with
 `saved_query_not_parsed` and the query's name.
 
@@ -59,9 +84,9 @@ between, that time starts anew. A question about an entity over a stored query w
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | liveness |
-| GET | `/ready` | 200 once the first model snapshot has loaded (or in fixture mode); 503 `OUT_OF_SERVICE` while it serves the boot fixture |
+| GET | `/ready` | 200 once the first model snapshot has loaded (or in fixture mode); 503 `OUT_OF_SERVICE` before that, while every call is refused |
 | GET | `/status` | model version, gRPC port, entity, relation and saved-query counts, `model_taken_unparsed`, `unparsed_query_count`, `waiting_for_parse`, time of the last successful refresh |
-| POST | `/refresh` | re-poll metadata now, so a new model version reaches the plans translate emits. 202 with `status: waiting` while metadata is still parsing the new model's stored queries: the model served so far stays, and the new one follows by itself |
+| POST | `/refresh` | fetch the model now, and say how it went. No call needs it: each asks by itself. 202 with `status: waiting` while metadata is still parsing the new model's stored queries: the model served so far stays, and the new one follows by itself |
 
 ## Configuration
 
@@ -71,7 +96,7 @@ between, that time starts anew. A question about an entity over a stored query w
 | `TRANSLATE_SERVER_GRPC_PORT` | `7276` | gRPC port |
 | `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
 | `METADATA_GRPC_HOST`, `METADATA_GRPC_PORT` | `localhost`, `7261` | metadata |
-| `METADATA_POLL_INTERVAL_SECONDS` | `600` | steady-state model poll |
+| `METADATA_POLL_INTERVAL_SECONDS` | `600` | how often the model is fetched when no call comes; a call never waits for it |
 | `METADATA_SNAPSHOT_DEADLINE_SECONDS` | `30` | deadline of the `GetSnapshot` fetch |
 | `METADATA_INITIAL_RETRY_SECONDS` | `5` | retry interval until the first model has loaded, and while a model's stored queries are unparsed |
 | `METADATA_UNPARSED_LIMIT_SECONDS` | `120` | how long translate waits for the stored queries of a new model |

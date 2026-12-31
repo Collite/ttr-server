@@ -23,6 +23,18 @@ fun withModelNames(
     return renamed(plan) { name -> names.getOrPut(name) { modelName(handle, name) } } as PlanNode
 }
 
+/** Every name in [plan] that can be a table of the database, wherever it stands: read or written to. */
+fun tableNamesIn(plan: PlanNode): Set<QualifiedName> {
+    val names = LinkedHashSet<QualifiedName>()
+    renamed(plan) { name ->
+        if (name.schemaCode in DATABASE) names += name.withoutPackage()
+        name
+    }
+    return names
+}
+
+private val DATABASE = setOf(SchemaCode.DB, SchemaCode.SCHEMA_CODE_UNSPECIFIED)
+
 private fun modelName(
     handle: ModelHandle,
     name: QualifiedName,

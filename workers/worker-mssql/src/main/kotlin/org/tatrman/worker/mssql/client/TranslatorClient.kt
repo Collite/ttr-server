@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
  * [probe] is a lightweight reachability check. The translator has no
  * dedicated health/capabilities RPC, so we call `unparseFromRelNode` with a
  * default request — the response payload doesn't matter, we only care that
- * the channel is up (no `StatusException`). Used at boot and by
+ * the translator answers (no `StatusException`), for which it needs a current
+ * model from metadata. Used at boot and by
  * `TranslatorHealth` to refresh dependency state.
  */
 interface TranslatorClient {
@@ -48,8 +49,8 @@ class GrpcTranslatorClient(
         stub.withDeadlineAfter(timeoutSeconds, TimeUnit.SECONDS).unparseFromRelNode(request)
 
     override suspend fun probe() {
-        // Empty request — the response will carry an error message, but the call itself
-        // succeeds when the channel is up. UNAVAILABLE / DNS failures throw StatusException,
+        // Empty request — the response will carry an error message, but the call itself succeeds when the
+        // translator is up and has a current model. UNAVAILABLE / DNS failures throw StatusException,
         // which `TranslatorHealth.probe` interprets as DOWN.
         stub.withDeadlineAfter(5, TimeUnit.SECONDS).unparseFromRelNode(UnparseRequest.getDefaultInstance())
     }

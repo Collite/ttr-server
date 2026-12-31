@@ -25,6 +25,9 @@ is emitted as Arrow Binary with an `unsupported_type_as_binary` warning; a cell 
 (`blob_too_large`). `ArrowIpcFormatterContractSpec` pins that the `data-formatter` library reads exactly what this
 worker emits.
 
+When translate is not reached, or has no current model, the answer is `translator_unavailable`: nothing has been sent to the
+database, and the same request may come again ([translate](translate.md#a-new-model)).
+
 **A failed statement in the log.** One warning names the run: the connection id, the number of parameters, the length
 of the statement, the correlation id (`(empty)` when the request has none), the error's class, its SQLSTATE and SQL
 Server's error number (`(none)` when the database gave none). A run that fails before there is a statement has the same
