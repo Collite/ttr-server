@@ -17,6 +17,15 @@ outside this repo could notice is in.
 ## Unreleased
 
 - **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
+- **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
+  to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
+  search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
+  `validate` together:
+  - **Look at `db-schema` in `modeler.toml`:** it must be the schema's name in the database, letter by letter. A wrong one was ignored
+    before; now the table is not found.
+  - **The binding holds on every connection, in reads and in writes.** Where one model serves several connections and their
+    `default-schema` or search path chose between copies of the tables, all of them now use the schema of the binding: leave that schema
+    unbound there, or give each copy a model of its own.
 - **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
   connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
   exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
