@@ -76,6 +76,10 @@ outside this repo could notice is in.
 - **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
   was sent. The approval of a call does not cover it, so an update of the service or of the compiler can change it. More in the
   [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
+- **`automation`: the body of a request has a limit, 1 MiB.** A larger one is answered `413 request_too_large`, with the limit in
+  `detail.maxRequestBytes`. The new setting is `maxRequestBytes` (`AUTOMATION_MAX_REQUEST_BYTES`), in the chart's values too.
+  **An installation whose `grpc.maxMessageSizeBytes` is under 1 MiB has to set it before the update,** to no more than that size, or
+  the service does not start. It is at least 65,536: an installation with a smaller message size has to raise that one first.
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
