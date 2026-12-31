@@ -23,6 +23,15 @@ outside this repo could notice is in.
   word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
   and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
   `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
+- **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
+  when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
+  `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
+  callback_address_not_allowed` with `detail.reason` `query`, and a `callback_addresses` entry with one allows nothing. So is a
+  request without a `correlation` from a client with `camunda7_message`: `400 bad-request`. **Before the update** set the value of each
+  client's `callback_credential` in `credentials` and name it in the new setting `callbacks.credentials`: a client whose credential is
+  not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
+  Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
+  the [reference](docs/reference/units/automation.md#the-callback).
 - **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
   rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
   the other columns of a table, and what a rule on a column of an entity does not cover.
@@ -33,15 +42,6 @@ outside this repo could notice is in.
   **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
   know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
 - **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
-- **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
-  when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
-  `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
-  callback_address_not_allowed` with `detail.reason` `query`, and a `callback_addresses` entry with one allows nothing. So is a
-  request without a `correlation` from a client with `camunda7_message`: `400 bad-request`. **Before the update** set the value of each
-  client's `callback_credential` in `credentials` and name it in the new setting `callbacks.credentials`: a client whose credential is
-  not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
-  Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
-  the [reference](docs/reference/units/automation.md#the-callback).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
