@@ -86,8 +86,7 @@ class LedgerBundlesSpec :
             followed.modelFp shouldBe bundle.modelFp
             followed.programFps shouldBe bundle.programFps
             followed.deploymentFps shouldBe bundle.deploymentFps
-            followed.recipes.mapValues { it.value.manifestFile } shouldBe
-                bundle.recipes.mapValues { it.value.manifestFile }
+            followed.recipes.mapValues { it.value.manifest } shouldBe bundle.recipes.mapValues { it.value.manifest }
         }
 
         "the slot moves only from the bundle the refresh saw; the same bundle twice is agreement" {

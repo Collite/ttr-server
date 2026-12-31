@@ -52,8 +52,7 @@ class RecipeLoader(
             findings += "$where: no manifest.json"
             return null
         }
-        val manifestBytes = Files.readAllBytes(manifestFile)
-        val manifestText = manifestBytes.decodeToString()
+        val manifestText = manifestFile.readText()
         val manifest =
             try {
                 RecipeManifest.parse(manifestText)
@@ -109,6 +108,6 @@ class RecipeLoader(
             }
             statements[relative] = text
         }
-        return LoadedRecipe(name, manifest, recipe, statements, manifestFile = ManifestFile(manifestBytes))
+        return LoadedRecipe(name, manifest, recipe, statements)
     }
 }
