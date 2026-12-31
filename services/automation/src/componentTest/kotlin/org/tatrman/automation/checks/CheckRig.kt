@@ -113,10 +113,12 @@ class CheckRig(
     compared: Boolean = true,
     /** False for a replica that has not been able to load `main`. */
     served: Boolean = true,
+    /** What the gateway answers while a spec sets nothing else: a replica that starts asks at once when a set waits. */
+    answering: ((String) -> String)? = null,
     admissionOf: ((ServicePerformers) -> (Bundles) -> Admission)? = null,
 ) : AutoCloseable {
     val outside = Outside()
-    val gateway = StandInGateway()
+    val gateway = StandInGateway().also { it.answering = answering }
     private val typist = Typist(gateway.client, 4, 500, 3)
     private val live =
         ServicePerformers(

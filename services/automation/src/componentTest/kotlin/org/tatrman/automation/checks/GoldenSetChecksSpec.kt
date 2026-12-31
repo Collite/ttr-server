@@ -58,9 +58,16 @@ class GoldenSetChecksSpec :
             start: Boolean = true,
             compared: Boolean = true,
             block: (CheckRig) -> Unit,
-        ) = CheckRig(main, changed, config = config, name = name, start = start, compared = compared).use {
+        ) = CheckRig(
+            main,
+            changed,
+            config = config,
+            name = name,
+            start = start,
+            compared = compared,
+            answering = { HOLD },
+        ).use {
             it.preview(maya)
-            it.gateway.answering = { HOLD }
             block(it)
         }
 
