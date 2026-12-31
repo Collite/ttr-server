@@ -505,8 +505,10 @@ class GuardedRefresher(
         try {
             var snapshots = sourceIds.mapNotNull { proposed[it] }
             var result = reconciler.reconcile(snapshots)
+            var reported = emptyList<LoadWarning>()
             if (strictSwap) {
-                var blocking = blockingIssues(proposed, snapshots, result)
+                var verdict = strictVerdict(proposed, snapshots, result)
+                var blocking = verdict.blocking
                 if (blocking.isNotEmpty()) {
                     val changedIds = loaded.filter { (id, snap) -> accepted[id]?.version != snap.version }.keys
                     val blamed = changedIds.filter { id -> id in configuredIds && blocking.any { id in it.second } }
@@ -532,7 +534,8 @@ class GuardedRefresher(
                         } else {
                             snapshots = sourceIds.mapNotNull { proposed[it] }
                             result = reconciler.reconcile(snapshots)
-                            blockingIssues(proposed, snapshots, result)
+                            verdict = strictVerdict(proposed, snapshots, result)
+                            verdict.blocking
                         }
                     if (blocking.isNotEmpty()) {
                         val issues = blocking.map { it.first }
@@ -562,10 +565,11 @@ class GuardedRefresher(
                     log.error("No configured model source accepted yet; publishing nothing")
                     return results.values.toList()
                 }
+                reported = verdict.warnings
             }
             val modelWarnings =
                 TagScope.loadWarnings(result.model, bindingPackages(result.files)) +
-                    bindingWarnings(result.model, result.files)
+                    bindingWarnings(result.model, result.files) + reported
             val graph = ModelGraph.build(result.model)
             val layouts = LayoutIndex.build(snapshots, result.model)
             if (cancelled()) throw CancellationException("refresh_cancelled")
@@ -620,16 +624,23 @@ class GuardedRefresher(
         }
     }
 
+    /** What refuses a candidate, each with the slots that own it, and the report's warnings, which refuse nothing. */
+    private class StrictVerdict(
+        val blocking: List<Pair<String, Set<String>>>,
+        val warnings: List<LoadWarning>,
+    )
+
     /**
      * The library's strict verdict (the `ttr-metadata load --strict` gate) on [snapshots]: each ERROR issue
      * or dropped file, attributed to source slots by file, else by the reconciler's source id.
      * Keep all owners of shared paths; a fallback snapshot may have a different source id from its slot.
+     * Its warnings are those that [result] does not have, neither as a warning nor as an error.
      */
-    private fun blockingIssues(
+    private fun strictVerdict(
         publishingCandidate: Map<String, SourceSnapshot>,
         snapshots: List<SourceSnapshot>,
         result: ReconciliationResult,
-    ): List<Pair<String, Set<String>>> {
+    ): StrictVerdict {
         val report =
             checkNotNull(
                 MetadataLoader(snapshots.map { s -> ModelSource { s } }).load(LoadOptions(strict = true)).report,
@@ -663,7 +674,16 @@ class GuardedRefresher(
                 redactCredentials("${it.code} ${it.file}:$at: ${it.message}") to owners(it.file, it.message)
             }
         val dropped = report.droppedFiles.map { redactCredentials("dropped-file $it") to owners(it, "") }
-        return (errors + dropped).distinct()
+        val known = (result.errors + result.warnings).map { Triple(it.file, it.line, it.message) }.toSet()
+        val warnings =
+            report.issues
+                .filter { it.severity == LoadIssue.Severity.WARNING }
+                .filterNot { Triple(it.file.orEmpty(), it.line, it.message) in known }
+                .map {
+                    val slots = owners(it.file, it.message).sorted().joinToString(",").ifEmpty { "model" }
+                    LoadWarning(slots, it.file.orEmpty(), it.line, it.column, "${it.code}: ${it.message}")
+                }
+        return StrictVerdict((errors + dropped).distinct(), warnings)
     }
 
     private fun contained(
