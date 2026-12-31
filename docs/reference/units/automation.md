@@ -1266,6 +1266,8 @@ The table is one of the places [where a candidate's key is kept](#where-a-candid
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
+- **When `query` has no room for it** ([`query_unavailable`](query.md#room-for-large-requests)), nothing of it has run, and it is sent again
+  with the same waits. When the step's time is over, the step fails.
 - **When memory runs out while the rows are being written**, [the step fails](#when-memory-runs-out) and the protocol says nothing of
   the table: the rows may be there, as a copy of a decision that the journal does not have.
 - **The table is a copy of the journal.** The run's result and `automation.ops` say whether a decision of a run stands. The rows are

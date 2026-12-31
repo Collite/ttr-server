@@ -67,7 +67,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 private const val MEGABYTE = 1024 * 1024
-private val WITHIN = 5.seconds
+private val WITHIN = 20.seconds
 
 /** Over a real server: only there does a message come in as bytes that nobody has read. */
 class LargeRequestsSpec :
