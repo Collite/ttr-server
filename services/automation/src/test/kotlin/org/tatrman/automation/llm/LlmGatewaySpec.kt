@@ -209,7 +209,7 @@ class LlmGatewaySpec :
                 gateway.says("no")
                 gateway.says("""{"remark_type": "hold"}""")
                 runBlocking {
-                    gateway.client.ask(question(sends = 3), RUN, Duration.ofSeconds(30), LlmGateway.Asker.CHECK)
+                    gateway.client.ask(question(sends = 3), RUN, Duration.ofSeconds(30), LlmGateway.Asker.Check())
                 }.sends shouldBe 3
                 gateway.asked.map { it.headers["x-call-purpose"] to it.headers["x-gateway-cache"] } shouldBe
                     List(3) { "automation-check" to "bypass" }
@@ -248,6 +248,17 @@ class LlmGatewaySpec :
                         gateway.asked shouldHaveSize 1
                     }
                 }
+            }
+        }
+
+        "a text that is refused is told apart from a call that is" {
+            StandInGateway().use { gateway ->
+                gateway.answers(400, MARKED)
+                gateway.answers(401, "")
+                gateway.answers(404, "")
+                gateway.answers(429, "", "x-gateway-reason" to "budget_exceeded")
+                List(4) { shouldThrow<LlmFailure> { gateway.ask() }.isOfText } shouldBe
+                    listOf(true, false, false, false)
             }
         }
 

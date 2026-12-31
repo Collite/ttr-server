@@ -10,6 +10,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -56,8 +57,11 @@ class GoldenScoreSpec :
             most: Int = 500,
             question: Duration = Duration.ofSeconds(20),
             whole: Duration = Duration.ofSeconds(60),
+            perMinute: Int = 60_000,
         ): Score =
-            runBlocking { GoldenScore(client, atOnce, 3, ScoreLimits(most, question, whole)).measure(of, set, CHECK) }
+            runBlocking {
+                GoldenScore(client, atOnce, 3, ScoreLimits(most, question, whole, perMinute)).measure(of, set, CHECK)
+            }
 
         fun Score.measured() = shouldBeInstanceOf<Score.Measured>()
 
@@ -112,7 +116,7 @@ class GoldenScoreSpec :
                             "surplus": [{"remark_type": "hold"}]}""",
                         """{"case": "7", "missing": [{"remark_type": "unknown"}],
                             "surplus": [{"remark_type": "hold"}]}""",
-                        """{"case": "10", "missing": [{"remark_type": "hold"}], "failed": "llm-answer-unfit"}""",
+                        """{"case": "10", "missing": [{"remark_type": "hold"}], "unfit": true}""",
                     ).map(::json)
                 // The first seven once, the eighth twice, the ninth never, the tenth as often as the call may be sent.
                 gateway.asked shouldHaveSize 11
@@ -299,6 +303,8 @@ class GoldenScoreSpec :
             ) = change("""{"template": "$template", "params": {$params}}""").copy(third = why)
             for ((name, expected, why) in listOf(
                 Triple(REMARK_TYPE, emptyList<JsonObject>(), "one record"),
+                // An answer without a record does not fit; where nothing is found there is a record that says so.
+                Triple(SPLIT, emptyList<JsonObject>(), "unknown"),
                 // No item of the list may be a text that slipped.
                 Triple(REMARK_TYPE, listOf(row("remark_type" to MARKED)), "remark_type"),
                 Triple(REMARK_TYPE, listOf(row("kind" to "hold")), "kind"),
@@ -327,27 +333,11 @@ class GoldenScoreSpec :
             }
         }
 
-        "a case that expects no record at all is never right: an answer without one does not fit" {
-            StandInGateway().use { gateway ->
-                repeat(3) { gateway.says(rows(emptyList())) }
-                gateway.says(rows(listOf("""{"part": "x", "remark_type": "unknown"}""")))
-                val set = List(2) { GoldenText("$it", mapOf("remark" to "x"), emptyList()) }
-                val score = gateway.score(set, call(SPLIT), atOnce = 1).measured()
-                score.right shouldBe 0
-                score.wrong.map { it.json() } shouldBe
-                    listOf(
-                        """{"case": "0", "missing": [], "failed": "llm-answer-unfit"}""",
-                        """{"case": "1", "missing": [], "surplus": [{"remark_type": "unknown"}]}""",
-                    ).map(::json)
-            }
-        }
-
         "without an answer to each text there is no score: it says why and at which case, and asks no more" {
             for ((status, headers, code) in listOf(
                 Triple(429, listOf("x-gateway-reason" to "budget_exceeded"), "llm-refused"),
                 Triple(404, emptyList<Pair<String, String>>(), "llm-refused"),
-                // One text alone can be refused so, by its length or by a provider's filter.
-                Triple(400, emptyList<Pair<String, String>>(), "llm-refused"),
+                Triple(401, emptyList<Pair<String, String>>(), "llm-refused"),
                 Triple(503, emptyList<Pair<String, String>>(), "llm-unavailable"),
             )) {
                 StandInGateway().use { gateway ->
@@ -364,6 +354,76 @@ class GoldenScoreSpec :
                         gateway.asked.none { "text three" in it.prompt } shouldBe true
                     }
                 }
+            }
+        }
+
+        "a text that the provider refuses is a wrong case, as a run would fail at it, and the others are asked" {
+            StandInGateway().use { gateway ->
+                gateway.says(type("hold"))
+                gateway.answers(400, MARKED)
+                gateway.says(type("no_request"))
+                val set = listOf("one", "two", "three").map { remark(it, "$MARKED $it", "hold") }
+                val score = gateway.score(set, atOnce = 1).measured()
+                score.right shouldBe 1
+                score.cases shouldBe 3
+                score.wrong.map { it.json() } shouldBe
+                    listOf(
+                        """{"case": "two", "missing": [{"remark_type": "hold"}], "refused": true}""",
+                        """{"case": "three", "missing": [{"remark_type": "hold"}],
+                            "surplus": [{"remark_type": "no_request"}]}""",
+                    ).map(::json)
+                // It is refused once: the same text would be refused again.
+                gateway.asked shouldHaveSize 3
+            }
+        }
+
+        "when no text is answered and each is refused, it is the call, and there is no score" {
+            StandInGateway().use { gateway ->
+                repeat(2) { gateway.answers(400, MARKED) }
+                // The blank one is right without anybody's answer.
+                val set = listOf(remark("a", "x", "hold"), remark("b", "y", "hold"), remark("c", " ", "unknown"))
+                val none = gateway.score(set, atOnce = 1).missing()
+                none.code shouldBe "llm-refused"
+                none.reason shouldNotContain MARKED
+            }
+            StandInGateway().use { gateway ->
+                gateway.answers(400, MARKED)
+                // An answer that does not fit is one all the same.
+                repeat(2) { gateway.says("no") }
+                val set = listOf(remark("a", "x", "hold"), remark("b", "y", "hold"))
+                gateway.score(set, atOnce = 1).measured().right shouldBe 0
+            }
+        }
+
+        "a set of blank texts alone has a score, and nobody is asked" {
+            StandInGateway().use { gateway ->
+                val set = listOf(remark("a", "", "unknown"), remark("b", " ", "hold"))
+                gateway.score(set).measured().value shouldBe 0.5
+                gateway.asked.shouldBeEmpty()
+            }
+        }
+
+        "only so many sends leave in a minute, the repeated ones among them" {
+            StandInGateway().use { gateway ->
+                gateway.says("no")
+                gateway.answering = { type("hold") }
+                val set = List(6) { remark("$it", "text $it", "hold") }
+                val begun = System.nanoTime()
+                gateway.score(set, perMinute = 600).measured().right shouldBe 6
+                gateway.asked shouldHaveSize 7
+                // One in each tenth of a second, and the first at once.
+                Duration.ofNanos(System.nanoTime() - begun) shouldBeGreaterThanOrEqualTo Duration.ofMillis(600)
+            }
+        }
+
+        "the wait for the next send is not counted to the time of a question" {
+            StandInGateway().use { gateway ->
+                gateway.says("no")
+                gateway.answering = { type("hold") }
+                // Within a second of its own it is sent again after one and a half.
+                val asked = call().with(timeout = Duration.ofSeconds(1))
+                gateway.score(listOf(remark("a", "x", "hold")), asked, perMinute = 40).measured().right shouldBe 1
+                gateway.asked shouldHaveSize 2
             }
         }
 
