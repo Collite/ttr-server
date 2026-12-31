@@ -115,6 +115,45 @@ class CheckPiecesSpec :
                 )
         }
 
+        /**
+         * What the last check says to `main` of a piece whose text is the same in both: as `main` has it, and as the preview
+         * has it, for the moment after a merge.
+         */
+        fun CheckRig.toMain(
+            kind: String,
+            name: String,
+        ): Pair<CheckVerdict, CheckVerdict> {
+            val both = listOf(bundleAt("main"), bundleAt(CheckRig.SLOT))
+            val text =
+                both
+                    .map {
+                        it.pieces
+                            .getValue(name)
+                            .manifest.fingerprints.text
+                    }.distinct()
+                    .single()
+            return both.map { checks.last(kind, name, text, it, "main").verdict }.let { (served, merged) -> served to merged }
+        }
+
+        "a preview that fails with another value says nothing of main, though the text is the same" {
+            changed.changedParameter()
+            changed.withFile("release_payment_block", "tests/bad.yaml", unreadable("recipe", "release_payment_block"))
+            preview { rig ->
+                rig.checked(slot = CheckRig.SLOT)
+                rig.toMain("recipe", "release_payment_block") shouldBe (CheckVerdict.MISSING to CheckVerdict.FAILED)
+            }
+        }
+
+        "a workflow that fails with another sentence of a recipe it uses says nothing of main's" {
+            changed.relabelled("still_blocked")
+            changed.withFile("decide_state", "tests/bad.yaml", unreadable("workflow", "decide_state"))
+            preview { rig ->
+                rig.checked(slot = CheckRig.SLOT)
+                rig.toMain("workflow", "decide_state") shouldBe (CheckVerdict.MISSING to CheckVerdict.FAILED)
+                rig.toMain("recipe", "still_blocked") shouldBe (CheckVerdict.MISSING to CheckVerdict.FAILED)
+            }
+        }
+
         "a changed rule set reaches the recipes that use it, and what uses them" {
             changed.changed("rule_set", "overdue_invoice")
             found() shouldContainExactlyInAnyOrder
@@ -280,7 +319,7 @@ class CheckPiecesSpec :
         }
 
         "a changed file that nobody can read is found, and fails" {
-            changed.withFile("write_release", "tests/cases.yaml", "piece: { kind: workflow, name: write_release }\n")
+            changed.withFile("write_release", "tests/cases.yaml", unreadable("workflow", "write_release"))
             preview { rig ->
                 val answer = rig.checked(slot = CheckRig.SLOT)
                 answer.pieces() shouldBe listOf("workflow:write_release")
@@ -454,6 +493,12 @@ private val REMARKS =
     """.trimIndent()
 
 /** The case of a write that was done. */
+/** A file of cases for a piece that has none in it: it fails. */
+private fun unreadable(
+    kind: String,
+    name: String,
+) = "piece: { kind: $kind, name: $name }\n"
+
 private fun released(name: String = "released"): JsonObject =
     goldenCase(
         name,

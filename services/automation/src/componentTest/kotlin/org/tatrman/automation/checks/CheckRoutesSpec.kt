@@ -335,7 +335,11 @@ class CheckRoutesSpec :
                     dir: Path = changed,
                     piece: String = "line_fits",
                     kind: String = "recipe",
-                ) = rig.checks.last(kind, piece, fingerprint(dir, piece).text("text"), CheckRig.SLOT).verdict
+                ): CheckVerdict {
+                    val text = fingerprint(dir, piece).text("text")
+                    val bundle = rig.bundleAt(if (dir == main) "main" else CheckRig.SLOT)
+                    return rig.checks.last(kind, piece, text, bundle, CheckRig.SLOT).verdict
+                }
                 verdict() shouldBe CheckVerdict.MISSING
                 // Of the recipe alone: the case of the workflow that uses it was not run.
                 rig.checked("recipe:line_fits", slot = CheckRig.SLOT)
@@ -356,7 +360,8 @@ class CheckRoutesSpec :
                 val text = json(changed.resolve(WorkflowBundles.manifest("line_fits")).readText())
                 val fingerprint = (text.getValue("fingerprints") as JsonObject).text("text")
 
-                fun last() = rig.checks.last("recipe", "line_fits", fingerprint, CheckRig.SLOT)
+                fun last() =
+                    rig.checks.last("recipe", "line_fits", fingerprint, rig.bundleAt(CheckRig.SLOT), CheckRig.SLOT)
                 val first = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null)
                 rig.done(first).passed() shouldBe
                     mapOf("as it was" to JsonPrimitive(true), "a line" to JsonPrimitive(false))
@@ -377,7 +382,9 @@ class CheckRoutesSpec :
                 val manifest = json(main.resolve(WorkflowBundles.manifest("write_release")).readText())
                 val fingerprint = (manifest.getValue("fingerprints") as JsonObject).text("text")
 
-                fun last(slot: String) = rig.checks.last("workflow", "write_release", fingerprint, slot)
+                // But for its cases both slots have the workflow alike.
+                fun last(slot: String) =
+                    rig.checks.last("workflow", "write_release", fingerprint, rig.bundleAt("main"), slot)
 
                 fun check(slot: String): UUID =
                     rig.checks.ask(WorkflowRig.CALLER, slot, listOf("workflow:write_release")).also { rig.done(it) }
@@ -401,7 +408,8 @@ class CheckRoutesSpec :
                 rig.checked("workflow:write_release", slot = CheckRig.SLOT)
                 val manifest = json(changed.resolve(WorkflowBundles.manifest("write_release")).readText())
                 val fingerprint = (manifest.getValue("fingerprints") as JsonObject).text("text")
-                rig.checks.last("workflow", "write_release", fingerprint, CheckRig.SLOT) shouldBe
+                val bundle = rig.bundleAt(CheckRig.SLOT)
+                rig.checks.last("workflow", "write_release", fingerprint, bundle, CheckRig.SLOT) shouldBe
                     LastCheck(CheckVerdict.MISSING)
             }
         }

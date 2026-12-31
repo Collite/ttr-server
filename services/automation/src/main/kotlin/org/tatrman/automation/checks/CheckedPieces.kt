@@ -4,6 +4,7 @@ package org.tatrman.automation.checks
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.Bundle
+import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.NeededApproval
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.journal.NUL
@@ -58,30 +59,42 @@ internal class CheckedPieces(
             .map { CheckedPiece(PieceName(it.kind, it.name), it.fingerprint) }
             .toSet()
 
+    /**
+     * By a piece the checksum of all that its cases depend on: the texts, the values and the sentences, its own and those
+     * of whatever it uses.
+     */
+    private val wholes: Map<CheckedPiece, String> =
+        needs.mapValues { (piece, needed) ->
+            whole(piece, needed.map { "${it.kind}\t${it.name}\t${it.fingerprint}" } + labels(needed))
+        } + calls.associateWith { whole(it, listOf(it.fingerprint)) }
+
     val all: List<CheckedPiece> =
         (needs.keys + calls).sortedWith(compareBy(CheckedPiece::name, CheckedPiece::fingerprint))
 
     fun named(name: PieceName): List<CheckedPiece> = all.filter { it.name == name }
 
-    /**
-     * Those that [main] does not have so: with another text, other values or another sentence, its own or of a piece that
-     * it uses.
-     */
+    /** What a verdict on [piece] is kept by; null when the bundle does not have it. */
+    fun whole(piece: CheckedPiece): String? = wholes[piece]
+
+    /** Those that [main] does not have so: a verdict on main's says nothing of them. */
     fun changedAgainst(main: CheckedPieces): List<CheckedPiece> {
-        val before = main.needs.entries.associate { (piece, needed) -> piece.name to (needed to main.labels(needed)) }
-        return all.filter { piece ->
-            needs[piece]?.let { (it to labels(it)) != before[piece.name] } ?: (piece !in main.calls)
-        }
+        val before = main.wholes.values.toSet()
+        return all.filter { wholes[it] !in before }
     }
+
+    private fun whole(
+        piece: CheckedPiece,
+        parts: List<String>,
+    ): String = Fingerprints.sha256("${piece.name}\n${parts.sorted().joinToString("\n")}")
 
     /**
      * What a recipe's own decision says behind `because:` is in none of the fingerprints that are approved, for it explains
      * and decides nothing. A golden case compares it.
      */
-    private fun labels(needed: Set<NeededApproval>): Map<String, String> =
+    private fun labels(needed: Set<NeededApproval>): List<String> =
         needed
             .mapNotNull { need -> bundle.pieces[need.name]?.takeIf { it.manifest.kind == need.kind } }
-            .associate { it.name to it.manifest.fingerprints.labels }
+            .map { "labels\t${it.name}\t${it.manifest.fingerprints.labels}" }
 
     /** The recipes and the workflows that use [piece], to any depth. */
     fun usersOf(piece: CheckedPiece): List<CheckedPiece> {

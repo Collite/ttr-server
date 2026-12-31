@@ -47,6 +47,9 @@ CREATE TABLE automation.check_pieces (
     kind        text    NOT NULL CHECK (kind IN ('recipe', 'workflow', 'llm_call')),
     name        text    NOT NULL,
     fingerprint text    NOT NULL,
+    -- A checksum of all that its cases depend on: the texts, the values and the sentences, its own and those of whatever it
+    -- uses. The fingerprint is that of its text alone.
+    whole       text    NOT NULL,
     -- False for a piece without a case of its own, or without a golden set.
     has_cases   boolean NOT NULL,
     -- The other pieces of the bundle that use it, to any depth, and have cases: `["workflow:decide_line"]`. Some of them need
@@ -57,8 +60,8 @@ CREATE TABLE automation.check_pieces (
     passed      boolean,
     PRIMARY KEY (check_id, kind, name, fingerprint)
 );
--- An approval asks for the last check that decided a fingerprint.
-CREATE INDEX check_pieces_decided ON automation.check_pieces (kind, name, fingerprint) WHERE passed IS NOT NULL;
+-- An approval asks for the last check that decided a piece as it is.
+CREATE INDEX check_pieces_decided ON automation.check_pieces (kind, name, whole) WHERE passed IS NOT NULL;
 
 CREATE TABLE automation.check_items (
     check_id    uuid    NOT NULL REFERENCES automation.checks (id),

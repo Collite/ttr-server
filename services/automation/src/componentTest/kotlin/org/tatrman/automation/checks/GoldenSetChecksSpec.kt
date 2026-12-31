@@ -120,7 +120,8 @@ class GoldenSetChecksSpec :
                 }
                 rig.gateway.asked.shouldBeEmpty()
                 val fingerprint = changed.fingerprint(WISH, "wish_block")
-                rig.checks.last(CALL, WISH, fingerprint, CheckRig.SLOT).verdict shouldBe CheckVerdict.MISSING
+                val bundle = rig.bundleAt(CheckRig.SLOT)
+                rig.checks.last(CALL, WISH, fingerprint, bundle, CheckRig.SLOT).verdict shouldBe CheckVerdict.MISSING
                 // Whoever names the call lets its texts go there.
                 rig.gateway.answering = { """{"rows": [{"wish": null, "remark_type": null}]}""" }
                 rig.measured("$CALL:$WISH").single().right() shouldBe 1
@@ -147,8 +148,9 @@ class GoldenSetChecksSpec :
             changed.withCases(CALL, REMARK_TYPE, thanks("one"), of = RECIPE)
             rig { rig ->
                 val fingerprint = changed.fingerprint(REMARK_TYPE)
+                val bundle = rig.bundleAt(CheckRig.SLOT)
 
-                fun verdict() = rig.checks.last(CALL, REMARK_TYPE, fingerprint, CheckRig.SLOT).verdict
+                fun verdict() = rig.checks.last(CALL, REMARK_TYPE, fingerprint, bundle, CheckRig.SLOT).verdict
                 verdict() shouldBe CheckVerdict.MISSING
                 rig.gateway.answers(404, "")
                 rig.measured("$CALL:$REMARK_TYPE").single().getValue("score") shouldBe JsonNull
