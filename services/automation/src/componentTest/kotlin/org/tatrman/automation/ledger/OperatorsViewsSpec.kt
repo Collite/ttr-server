@@ -120,7 +120,12 @@ class OperatorsViewsSpec :
                         "'done_not_confirmed', ${detail?.let { d -> "'$d'" }})",
                 )
             }
-            val (whole, bare, odd) = List(3) { java.util.UUID.randomUUID().toString() }
+            val (whole, bare, odd) =
+                List(3) {
+                    java.util.UUID
+                        .randomUUID()
+                        .toString()
+                }
             val failed = """{"failure": {"step": "a", "kind": "step"}}"""
             run(whole, """{"order": "SO-1", "line": 2, "note": null}""", failed)
             run(bare, "{}", """{"failure": null}""")
