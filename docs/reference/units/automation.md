@@ -1260,6 +1260,7 @@ what the table says.
 | `automation.review_items` | `candidate` of each decision that was [drawn for a person](#the-review-of-decisions), and `note`, a person's own text. An item whose time is over is not shown, and is still there |
 | `automation.run_protocol` | what each step was given and what it read, the texts that an LLM was asked about among it, and the `note` of a review. [Deleted](#when-a-protocol-is-deleted) `retention.protocolDays` after the run's end. The table refuses any other deletion, unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |
+| `automation.check_items` | `detail`: how a result differs from its [golden case](#a-check-of-golden-cases), with the values. Emptied `retention.protocolDays` after the check's end; the runs of its cases go whole then |
 | `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
 | `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
 | `automation.run_route_rows` | only from an older version: the rows of each route of a recipe's run. Deleted with the run's protocol |
@@ -1750,8 +1751,8 @@ When `retention.protocolDays` are over since a run's end, the service deletes th
 - **What is not deleted yet.** A run that has not ended, however old it is, and one whose [callback](#the-callback) is still to be sent, for
   each attempt is noted there. A run of an older version of which no end is stored keeps its protocol too.
 - **Of a [check](#a-check-of-golden-cases) the runs go whole,** when the time is over since the check's end. The check and its verdicts stay.
-- **A new number stands for seven days before it deletes anything,** a refused request and the runs of a check too, so that a wrong one can be put right. The
-  first start with a version that deletes counts as a new number. The days are those on which a replica with that number ran: when none
+- **A new number stands for seven days before it deletes anything,** a refused request and the runs of a check too, so that a wrong
+  one can be put right. The first start with a version that deletes counts as a new number. The days are those on which a replica with that number ran: when none
   did for longer than about a day, the seven days are longer by that time. **Where a law or a contract says after how many days a
   protocol has to be gone, set the number at least seven days lower.** The way to the protocol closes at once by the new number.
 - **All replicas have to have one number.** The one that was started last with a number of its own puts it into the ledger. A replica with
@@ -2005,7 +2006,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written whole: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). The ledger has a row for each under both. Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
-| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). After `protocolDays` from a run's end [its protocol is deleted](#when-a-protocol-is-deleted), and so is a refused request that long after it came. 1 to 36500; a new number deletes no protocol for seven days. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.retention.protocolDays = 90`. |
+| `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). After `protocolDays` from a run's end [its protocol is deleted](#when-a-protocol-is-deleted), and so is a refused request that long after it came. 1 to 36500; a new number deletes nothing for seven days. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.retention.protocolDays = 90`. |
 | `budgets.syncDefault` / `batchDefault` / `displayRows` | `60s` / `30m` / `200` | Default sync wait, default run budget, page size cap. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
