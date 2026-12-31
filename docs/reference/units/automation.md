@@ -237,6 +237,16 @@ table of the deployments. And it has ten stored queries, `db.automation.<name>`:
   by their names alone, and the connection has to open in `automation` (`default-schema`). An estate with `ops.onlyByName = true` may
   not have such a connection: it puts the three files into its own model, binds the schema there with `db-schema = "automation"`, and
   takes the files again with each update of the service.
+- **When the package is loaded already, from an earlier version, update in this order.** `metadata` loads it again by itself, every 300
+  seconds unless you change it, and the policies of the earlier version leave the new entities open.
+  1. Take the package's source out of `metadata`.
+  2. Remove a binding of your own for `run`, and rename an entity of your own that has one of the seven names.
+  3. Update `automation`.
+  4. Load the offered policies.
+  5. Give the connection's login `SELECT` on the views `ops_*`.
+  6. Put the source in again.
+
+  An estate that has the three files in its own model does 2 to 5 and then takes the new files.
 
 **The pause**
 
