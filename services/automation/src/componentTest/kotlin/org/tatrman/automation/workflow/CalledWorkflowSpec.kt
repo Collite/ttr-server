@@ -19,6 +19,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val FETCH = "wf_demo_orders_fetch_000000000000"
 private val CALLED_1 = fetch("read_a", "write_y")
@@ -94,20 +95,28 @@ class CalledWorkflowSpec :
         }
 
         "on two replicas every run calls its own version, and every write is sent once" {
-            val served = served()
+            // There are more runs than one replica has room for, and no write ends before the other one works too.
+            val both = CountDownLatch(1)
+            val held =
+                counted {
+                    both.await(20, TimeUnit.SECONDS)
+                    StepAnswer.Done()
+                }
+            val served = served(write = held)
             replicas(served, start = false) { a, b ->
                 served.all().forEach(a.engine::deploy)
                 repeat(20) { i -> pinned[a.request("r$i")] = if (i % 2 == 0) CALLED_1 else CALLED_2 }
                 a.engine.start()
                 b.engine.start()
+                val working = { a.rows("SELECT DISTINCT replica FROM automation.effects") { it.getString(1) } }
+                await("both replicas work") { working().takeIf { it.size == 2 } }
+                both.countDown()
                 pinned.forEach { (run, key) ->
                     a.sealed(run).text("status") shouldBe "done"
                     a.steps(run) shouldContainExactly journals.getValue(key)
                 }
                 calls shouldHaveSize 40
                 calls.toSet() shouldHaveSize 40
-                a.rows("SELECT DISTINCT replica FROM automation.effects ORDER BY 1") { it.getString(1) } shouldBe
-                    listOf("replica-0", "replica-1")
                 a.engineIsEmpty()
             }
         }
