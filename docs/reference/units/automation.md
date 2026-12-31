@@ -1071,7 +1071,8 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
   rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
   are none. No text is in the service's log.
   The rows that were asked about stand among the rows that the decision was made from too, for [the golden case](#a-run-as-a-golden-case)
-  needs them: a customer's words stay in the run's protocol for as long as it is kept.
+  needs them. So a customer's words stay as long as [the rows that were read](#decisions) do: for a key in the run's protocol, and
+  for a decision about all candidates as long as the run's staging.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
   sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
