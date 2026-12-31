@@ -37,6 +37,7 @@ outside this repo could notice is in.
     with `UNAVAILABLE`; before, it was answered from the model held so far, or from a built-in one.
   - **The workers answer `translator_unavailable`** when `translate` is not reached or has no current model. It was
     `worker_execution_failed`. Nothing has been sent to the database, so the request may come again.
+    `automation` says of a step that ended so: "the question could not be translated just now; it can be asked again".
   - **All rows of one write are written from one model.** For this `UnparseRequest` and `UnparseResponse` have the new field `model_name`.
   - **Update `worker-postgres` and `worker-mssql` first, or together with `translate`:** for an older worker `translate` asks `metadata` for
     each row of a write.
