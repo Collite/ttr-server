@@ -1,0 +1,352 @@
+package automation.ops
+model db schema automation
+
+// Read-only views of the service's own ledger. What they leave out is not offered: see the reference page.
+
+def table ops_runs { description: "The runs",
+    primaryKey: ["id"],
+    columns: [
+        def column id { type: text, isKey: true },
+        def column kind { type: text, optional: true },
+        def column recipe { type: text, optional: true },
+        def column program { type: text, optional: true },
+        def column deployment { type: text, optional: true },
+        def column status { type: text, optional: true },
+        def column governance { type: text, optional: true },
+        def column dry_run { type: bool, optional: true },
+        def column as_of { type: timestamp, optional: true },
+        def column started_at { type: timestamp, optional: true },
+        def column ended_at { type: timestamp, optional: true },
+        def column engine_instance_id { type: text, optional: true },
+        def column business_key { type: text, optional: true },
+        def column engine_task_id { type: text, optional: true },
+        def column engine_deployment_id { type: text, optional: true },
+        def column asserted_person { type: text, optional: true },
+        def column person_verified { type: bool, optional: true },
+        def column client { type: text, optional: true },
+        def column request_id { type: text, optional: true },
+        def column content_hash { type: text, optional: true },
+        def column request_key { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column workflow_fp { type: text, optional: true },
+        def column bundle_id { type: text, optional: true },
+        def column service_version { type: text, optional: true },
+        def column mode { type: text, optional: true },
+        def column identity { type: text, optional: true },
+        def column caller_principal { type: text, optional: true },
+        def column caller_roles { type: text, optional: true },
+        def column user_principal { type: text, optional: true },
+        def column user_roles { type: text, optional: true },
+        def column deadline { type: timestamp, optional: true },
+        def column origin { type: text, optional: true },
+        def column callback_address { type: text, optional: true },
+        def column callback_correlation { type: text, optional: true },
+        def column cancel_requested_at { type: timestamp, optional: true },
+        def column cancel_by { type: text, optional: true },
+        def column partial { type: bool, optional: true },
+        def column sealed_at { type: timestamp, optional: true },
+        def column slot { type: text, optional: true },
+        def column failure_step { type: text, optional: true },
+        def column failure_kind { type: text, optional: true }
+    ]
+}
+
+def table ops_run_keys { description: "A row for each field of a run's key",
+    primaryKey: ["run_id", "field_name"],
+    columns: [
+        def column run_id { type: text, isKey: true },
+        def column field_name { type: text, isKey: true },
+        def column field_value { type: text, optional: true },
+        def column kind { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column status { type: text, optional: true },
+        def column partial { type: bool, optional: true },
+        def column dry_run { type: bool, optional: true },
+        def column started_at { type: timestamp, optional: true },
+        def column sealed_at { type: timestamp, optional: true },
+        def column origin { type: text, optional: true },
+        def column slot { type: text, optional: true }
+    ]
+}
+
+def table ops_steps { description: "Every step of the journal, also each round of a loop and each workflow that a run ran",
+    primaryKey: ["run_id", "step_path"],
+    columns: [
+        def column run_id { type: text, isKey: true },
+        def column step_path { type: text, isKey: true },
+        def column kind { type: text, optional: true },
+        def column operation { type: text, optional: true },
+        def column writes { type: bool, optional: true },
+        def column retryable { type: bool, optional: true },
+        def column state { type: text, optional: true },
+        def column held_by { type: text, optional: true },
+        def column attempt { type: int, optional: true },
+        def column outcome { type: text, optional: true },
+        def column effect { type: text, optional: true },
+        def column why { type: text, optional: true },
+        def column failure_kind { type: text, optional: true },
+        def column failure_code { type: text, optional: true },
+        def column started_at { type: timestamp, optional: true },
+        def column finished_at { type: timestamp, optional: true },
+        def column delivered_at { type: timestamp, optional: true },
+        def column run_kind { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column origin { type: text, optional: true },
+        def column request_key { type: text, optional: true },
+        def column dry_run { type: bool, optional: true },
+        def column slot { type: text, optional: true }
+    ]
+}
+
+def table ops_effects { description: "The writes of the journal",
+    primaryKey: ["run_id", "step_path"],
+    columns: [
+        def column run_id { type: text, isKey: true },
+        def column step_path { type: text, isKey: true },
+        def column kind { type: text, optional: true },
+        def column operation { type: text, optional: true },
+        def column state { type: text, optional: true },
+        def column held_by { type: text, optional: true },
+        def column attempt { type: int, optional: true },
+        def column effect { type: text, optional: true },
+        def column why { type: text, optional: true },
+        def column failure_kind { type: text, optional: true },
+        def column failure_code { type: text, optional: true },
+        def column started_at { type: timestamp, optional: true },
+        def column finished_at { type: timestamp, optional: true },
+        def column run_started_at { type: timestamp, optional: true },
+        def column run_kind { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column origin { type: text, optional: true },
+        def column request_key { type: text, optional: true },
+        def column dry_run { type: bool, optional: true },
+        def column slot { type: text, optional: true }
+    ]
+}
+
+def table ops_decisions { description: "What was decided, a row for each verdict",
+    primaryKey: ["run_id", "step_path", "candidate_hash", "ordinal"],
+    columns: [
+        def column run_id { type: text, isKey: true },
+        def column step_path { type: text, isKey: true },
+        def column candidate_hash { type: text, isKey: true },
+        def column ordinal { type: int, isKey: true },
+        def column candidate { type: text, optional: true },
+        def column route { type: text, optional: true },
+        def column because { type: text, optional: true },
+        def column refused_reason { type: text, optional: true },
+        def column run_kind { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column started_at { type: timestamp, optional: true },
+        def column dry_run { type: bool, optional: true },
+        def column slot { type: text, optional: true }
+    ]
+}
+
+def table ops_callbacks { description: "The results that clients are sent",
+    primaryKey: ["id"],
+    columns: [
+        def column id { type: text, isKey: true },
+        def column run_id { type: text, optional: true },
+        def column client { type: text, optional: true },
+        def column format { type: text, optional: true },
+        def column address { type: text, optional: true },
+        def column correlation { type: text, optional: true },
+        def column state { type: text, optional: true },
+        def column attempts { type: int, optional: true },
+        def column losses { type: int, optional: true },
+        def column next_at { type: timestamp, optional: true },
+        def column last_error { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column sealed_at { type: timestamp, optional: true }
+    ]
+}
+
+def table ops_admission_refusals { description: "What callers were refused",
+    primaryKey: ["id"],
+    columns: [
+        def column id { type: bigint, isKey: true },
+        def column refused_at { type: timestamp, optional: true },
+        def column client { type: text, optional: true },
+        def column principal { type: text, optional: true },
+        def column request_id { type: text, optional: true },
+        def column workflow { type: text, optional: true },
+        def column code { type: text, optional: true },
+        def column request_key { type: text, optional: true }
+    ]
+}
+
+// The operator's lists. None of them has a trial on a preview or a check.
+// Each names its table in full: a bare name is looked up in the schema `dbo`.
+
+def query writes_not_confirmed {
+    description: "Writes that may or may not have happened",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT run_id, workflow, step_path, operation, why, origin, dry_run, started_at, finished_at
+FROM db.automation.ops_effects
+WHERE effect = 'done_not_confirmed' AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+ORDER BY started_at DESC
+"""
+}
+
+def query runs_failed {
+    description: "Runs that failed, with the step",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT id, workflow, started_at, sealed_at, failure_step, failure_kind, origin, request_key, dry_run
+FROM db.automation.ops_runs
+WHERE status = 'failed' AND workflow IS NOT NULL AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
+ORDER BY workflow, started_at DESC
+"""
+}
+
+def query runs_partial {
+    description: "Runs that ended with a part of their work undone",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT id, workflow, started_at, sealed_at, failure_step, failure_kind, origin, request_key, dry_run
+FROM db.automation.ops_runs
+WHERE partial = TRUE AND workflow IS NOT NULL AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
+ORDER BY workflow, started_at DESC
+"""
+}
+
+def query approvals_needed {
+    description: "Writes that wait for the approval of a person",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT run_id, workflow, step_path, operation, request_key, origin, dry_run, started_at
+FROM db.automation.ops_effects
+WHERE effect = 'needs_approval' AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+ORDER BY started_at DESC
+"""
+}
+
+def query callbacks_undelivered {
+    description: "Results that their client did not take, the newest 1000",
+    language: SQL,
+    sourceText: """sql
+SELECT id, run_id, workflow, client, address, correlation, attempts, last_error, sealed_at
+FROM db.automation.ops_callbacks
+WHERE state = 'undelivered'
+ORDER BY sealed_at DESC
+FETCH FIRST 1000 ROWS ONLY
+"""
+}
+
+def query runs_unsealed_old {
+    description: "Runs past their deadline without an end: there should be none",
+    language: SQL,
+    parameters: [
+        { name: now, type: timestamp, label: "The time to compare with" }
+    ],
+    sourceText: """sql
+SELECT id, workflow, started_at, deadline, status, origin, dry_run
+FROM db.automation.ops_runs
+WHERE sealed_at IS NULL AND deadline < {now} AND slot IS NULL AND kind <> 'check'
+ORDER BY deadline
+FETCH FIRST 1000 ROWS ONLY
+"""
+}
+
+def query runs_by_origin {
+    description: "The runs of one origin",
+    language: SQL,
+    parameters: [
+        { name: origin, type: text, label: "Origin" },
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT id, workflow, status, partial, started_at, sealed_at, failure_step, failure_kind, request_key, dry_run
+FROM db.automation.ops_runs
+WHERE origin = {origin} AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
+ORDER BY started_at DESC
+"""
+}
+
+def query runs_by_key {
+    description: "The runs of one workflow with a value in a field of their key",
+    language: SQL,
+    parameters: [
+        { name: workflow, type: text, label: "Workflow" },
+        { name: field, type: text, label: "Field of the key" },
+        { name: content, type: text, label: "Its value" },
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT run_id, status, partial, started_at, sealed_at, origin, dry_run
+FROM db.automation.ops_run_keys
+WHERE workflow = {workflow} AND field_name = {field} AND field_value = {content}
+  AND slot IS NULL AND kind <> 'check' AND started_at >= {since} AND started_at < {until}
+ORDER BY started_at DESC
+"""
+}
+
+def query counts_by_route_and_effect {
+    description: "Decisions by route, refused candidates by reason, writes by effect, runs by end and kind of failure; no dry run",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT workflow, 'decision' AS counted, route AS outcome, COUNT(*) AS how_many
+FROM db.automation.ops_decisions
+WHERE route IS NOT NULL AND dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+GROUP BY workflow, route
+UNION ALL
+SELECT workflow, 'refused_candidate' AS counted, refused_reason AS outcome, COUNT(*) AS how_many
+FROM db.automation.ops_decisions
+WHERE route IS NULL AND dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+GROUP BY workflow, refused_reason
+UNION ALL
+SELECT workflow, 'write' AS counted, COALESCE(effect, state) AS outcome, COUNT(*) AS how_many
+FROM db.automation.ops_effects
+WHERE dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND run_started_at >= {since} AND run_started_at < {until}
+GROUP BY workflow, COALESCE(effect, state)
+UNION ALL
+SELECT workflow, 'run' AS counted, CASE WHEN partial = TRUE THEN 'partial' ELSE status END AS outcome, COUNT(*) AS how_many
+FROM db.automation.ops_runs
+WHERE dry_run = FALSE AND slot IS NULL AND kind <> 'check' AND workflow IS NOT NULL AND started_at >= {since} AND started_at < {until}
+GROUP BY workflow, CASE WHEN partial = TRUE THEN 'partial' ELSE status END
+UNION ALL
+SELECT workflow, 'failure' AS counted, failure_kind AS outcome, COUNT(*) AS how_many
+FROM db.automation.ops_runs
+WHERE dry_run = FALSE AND slot IS NULL AND kind <> 'check' AND failure_kind IS NOT NULL AND started_at >= {since} AND started_at < {until}
+GROUP BY workflow, failure_kind
+"""
+}
+
+def query admission_refused {
+    description: "Requests that were refused before a run was made",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT refused_at, client, principal, code, workflow, request_id, request_key
+FROM db.automation.ops_admission_refusals
+WHERE refused_at >= {since} AND refused_at < {until}
+ORDER BY refused_at DESC
+"""
+}

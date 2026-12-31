@@ -173,8 +173,8 @@ exception details and inherited diagnostic context.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
-| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
+| GET | `/automation/ops/package.ttrm` | The TTR-M package `automation.ops`. With `Accept: application/x-tar+gzip` its three files as a tarball: the entities, the service's views with [the operator's lists](#the-operators-lists), and the bindings. Otherwise the entities alone. ETag and `If-None-Match`. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for each of the seven entities of the package, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
 Both need [a role](#identity) in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
 
@@ -189,8 +189,8 @@ in one of two ways: it binds the entities in its model, or it sets `ops.onlyByNa
 
 - **What must be true before you set it:** no connection of the estate opens in `automation`, `engine` or `pgmq`, by its
   `default-schema` or by the `search_path` of its login, and no other schema of the model is bound to one of them.
-- **The entities `run` and `deployment` over `query` beside this word:** an estate can have both where the model has them on tables
-  (`def table`) and binds the schemas of these ([`db-schema`](translate.md)); then no connection has to open in them.
+- **[The operator's lists](#the-operators-lists) beside this word:** an estate can have both where its own model has the package's
+  files and binds their schema ([`db-schema`](translate.md)); then no connection has to open in it.
 - **It works on the route alone.** An estate that writes its rules itself, in `policies.fragment` of the chart or in `validate`'s
   own values, writes the word itself.
 - **Either way opens the view `approvals` too,** to every caller without a rule against it.
@@ -200,6 +200,53 @@ shows who approved what, and their notes. The view is read-only in the database,
 policies do not cover the view, because the workflows read it under their own identity. An estate that wants it closed to
 others names it in a rule of its own, with that identity and the ops roles exempt: `exact` with `db..approvals`, for the
 model gives it no schema.
+
+<a id="the-operators-lists"></a>
+**The operator's lists.** The package has the entities `run`, `step`, `effect` (a write), `decision`, `callback`,
+`admission_refusal` and `deployment`. Each is bound to a read-only view of the ledger, but `deployment` is not: the service has no
+table of the deployments. And it has ten stored queries, `db.automation.<name>`:
+
+| Query | What it lists |
+|---|---|
+| `writes_not_confirmed` | the writes that may or may not have happened, with the reason |
+| `runs_failed`, `runs_partial` | the runs that failed, and those that ended with a part of their work undone; with the step and the kind of the failure |
+| `approvals_needed` | the writes that wait for a person's approval, with the operation and the run's key. The values are in the run's protocol |
+| `callbacks_undelivered` | the results that their client did not take, the newest 1,000 |
+| `runs_unsealed_old` | the runs past their deadline without an end, at most 1,000: there should be none |
+| `runs_by_origin` | the runs of one `origin` |
+| `runs_by_key` | the runs of one workflow that have a value in one field of their key |
+| `counts_by_route_and_effect` | how many decisions by route, refused candidates by reason, writes by effect, runs by end and failures by kind; `counted` says which |
+| `admission_refused` | the requests that were refused before there was a run |
+
+- **The period.** They take `since` and `until`, which is not included. The two lists of writes go by the time at which the write began,
+  `admission_refused` by that of the refusal, and the others by the start of the run, all counts too. `callbacks_undelivered` takes
+  nothing, `runs_unsealed_old` the time to compare with, as `now`.
+- **The run of a trial on a preview is in none of them.** A dry run is in the lists, where `dry_run` says so, and not in the counts.
+- **Not offered:** a step's output and the text of its error, a run's result, the values of a decision, and what follows a `?` in an
+  address. **The key of a run, of a refusal and of a decision is,** and it can be a person's or an order's. So is
+  `because`, a sentence of the rule set that can have values in it. Load the policies with the package.
+- **The names of the seven entities are taken.** The policies close an entity of the estate's own too that has one of them, such as
+  `decision` or `step`. And of two entities with one name `metadata` reports an error when their sources have the same `priority`,
+  and else serves the one of the higher without a word. Give yours another name first.
+- **Decisions from before this version** are in no list where `verdicts.sink` was `door`: the ledger had no row for them.
+- **The update builds four indexes** on the ledger's tables of runs and effects, and no run is written meanwhile. On a laptop, for
+  500,000 runs and 2 million effects, the migration took 0.6 seconds.
+- **How an estate gets them.** `metadata` loads the package from its address, as [a source of the type `http`](metadata.md#declared-sources),
+  and `query` has a connection to the service's database, named in [`QUERY_WORLDS`](query.md). For its login `USAGE` on the schema
+  `automation` and `SELECT` on the views `ops_*` are enough. A source of this type binds no schema, so on PostgreSQL the views are written
+  by their names alone, and the connection has to open in `automation` (`default-schema`). An estate with `ops.onlyByName = true` may
+  not have such a connection: it puts the three files into its own model, binds the schema there with `db-schema = "automation"`, and
+  takes the files again with each update of the service.
+- **When the package is loaded already, from an earlier version, update in this order.** `metadata` loads it again by itself, every 300
+  seconds unless you change it, and the policies of the earlier version do not name the new entities.
+  1. Take the package's source out of `metadata`.
+  2. Remove a binding of your own for `run`, and rename an entity of your own that has one of the seven names.
+  3. Update `automation`.
+  4. Load the offered policies.
+  5. Give the connection's login `SELECT` on the views `ops_*`.
+  6. Put the source in again.
+
+  An estate that has the three files in its own model does 2 to 5 and then takes the new files.
 
 **The pause**
 
@@ -324,7 +371,7 @@ of an LLM call covers its prompt, its model, its form and the lists it answers f
 a new approval, and so does its move to another world. [What must be approved](#what-must-be-approved) can be read beforehand.
 
 **What is kept.** Each refusal of a caller whose token verified leaves a row in `automation.admission_refusals`: the time, the
-client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
+client, the caller, the code, and the request id, the name asked for and the key as far as they could be read. It is deleted after
 `retention.protocolDays`. A `401`, `503 draining` and `503 paused` leave none.
 
 <a id="a-replica-that-stops"></a>
@@ -935,8 +982,9 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
 - **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
   a later step can read [one value of it](#values-between-steps). `decisions` in the result names each verdict; for more than 500 candidates it has
   numbers per route, and `refused` numbers per reason.
-- **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
-  `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
+- **What is kept.** A row per verdict in `automation.verdict_rows`: the candidate, the route, the `because` and why it was refused. With
+  `verdicts.sink: door`, the default, the whole verdict is in the model's verdict table too, and the ledger's row has no values. The
+  service never removes the rows of a run; [who has to](#where-a-candidates-key-is-kept) does it in the database. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
   were read. Without a key those rows are one object in the staging store, `inputsRef` in the protocol: they are there
   [as long as the run's staging](#how-long-staged-rows-are-kept). Rows larger than `staging.maxOutputBytes` are not kept, nor are those of a
@@ -1112,6 +1160,8 @@ bundle of an older compiler loads too.
 - **After the change** the service has the database count the statistics of these tables anew (`ANALYZE`). When that fails, the refresh is
   done all the same, and the log has a line at `WARN`: run it by hand.
 
+The table is one of the places [where a candidate's key is kept](#where-a-candidates-key-is-kept).
+
 | Column | |
 |---|---|
 | `run`, `step` | the run's id and the step's path |
@@ -1177,6 +1227,29 @@ bundle of an older compiler loads too.
 - **Where the values travel.** The values of a verdict travel inside the plan of the row write, not as parameters beside it.
 - **A dry run writes no rows.** Its decisions are in its result and its protocol.
 - **Numbers.** A decimal with more than 15 significant digits fails the step: the table could not be given it exactly.
+
+### Where a candidate's key is kept
+
+Whoever has to delete what is known of a person or an order looks for its key in all of these places. The service deletes only
+what the table says.
+
+| Place | What can have the key |
+|---|---|
+| `automation.runs` | `key`, `result`, and `raw_call` of a [raw call](#a-direct-call). `port` and `business_key` of a run that is not a workflow's: what it was opened with. What the client chose itself: `request_id`, `origin`, `callback_address`, `callback_correlation` |
+| `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates. `error` and `sends`: what a target said, in its own words, and a database names the key of a row that it refused |
+| `automation.verdict_rows` | a row for each verdict, with its candidate |
+| `automation.run_protocol` | what each step was given and what it read. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
+| `automation.outbox` | `address` and `correlation`, as the client gave them |
+| `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
+| `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
+| `automation.run_route_rows` | only from an older version: the rows of each route of a recipe's run. Deleted `retention.protocolDays` after the run's end |
+| the staging store | rows that were read, [for a time](#how-long-staged-rows-are-kept) |
+| the model's verdict table | [every verdict](#the-verdict-table), and in the same database what the operations wrote |
+| the LLM gateway | the prompt and the answer, in its prompt log when it has a database. A prompt has the values of the row it asks about |
+| the client | the result that it fetched or was sent |
+| the model repository | [a run that was taken as a golden case](#a-run-as-a-golden-case) |
+
+A backup of any of them has it too.
 
 ### The size of a message
 
@@ -1765,7 +1838,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |
 | `AUTOMATION_LLM_CALLS_AT_ONCE` / `_MAX_CALLS_PER_STEP` (`llm.callsAtOnce` / `maxCallsPerStep`) | `4` / `500` | The questions under way together for one step, and the most rows one step may ask about. |
-| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
+| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written whole: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). The ledger has a row for each under both. Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
