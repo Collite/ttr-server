@@ -205,6 +205,7 @@ class ExecutePipeline(
                             .setTargetDialect(SqlDialect.POSTGRESQL)
                             .setOptimize(true)
                             .setContext(context)
+                            .setCheckedModel(request.checkedModel)
                             .build(),
                     )
                 if (unparse.messagesList.any { it.severity == Severity.ERROR }) {
@@ -525,6 +526,8 @@ class ExecutePipeline(
                                         .setOptimize(false)
                                         .setContext(contexts.of(row))
                                         .setModelName(model)
+                                        // The first row settles the model, and each other one names that answer's.
+                                        .setCheckedModel(if (index == 0) request.checkedModel else "")
                                         .build(),
                                 )
                             if (index == 0) {

@@ -60,6 +60,15 @@ outside this repo could notice is in.
     with many callers give it another one.
   - **Update `worker-postgres` and `worker-mssql` before `translate`.** For an older worker `translate` asks `metadata` for each row of a
     write: the statements of 9,999 rows then take 2 seconds and not 1.
+- **`translate` writes the SQL of a question from the model that the question was compiled with, and asks `metadata` less often.** More in
+  the [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
+  - **`metadata` is asked once for the translation of a question,** or twice where no rule on tables is loaded. It was two to four times.
+  - **A question can be refused with `translator_unavailable` when the model changes while the question is on its way.** Nothing has been
+    sent to the database, and it may come again. While `metadata` itself is updated this can last some seconds.
+  - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so. The
+    order of the update does not matter.
+  - **New fields:** `checked_model` in `ValidateResponse`, `DispatchRequest`, `ExecuteRequest` and `UnparseRequest`, and
+    `model_identity` in `ParseRequest`. A client that calls `validate` and `translate` itself should hand `checked_model` on.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).

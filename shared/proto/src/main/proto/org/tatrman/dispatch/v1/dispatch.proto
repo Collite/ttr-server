@@ -94,7 +94,10 @@ message DispatchRequest {
   //   - present + plan derives multiple connections (incl. the explicit) →
   //     reject as cross-database (the hint doesn't break the rule)
   string connection_id = 4;
-  reserved 5 to 9;
+
+  // ValidateResponse.checked_model of the answer that `plan` is from. It goes on to the worker as it is.
+  string checked_model = 5;
+  reserved 6 to 9;
 }
 
 // Response is `stream org.tatrman.worker.v1.ResultBatch` — defined in worker.proto.

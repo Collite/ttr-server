@@ -11,6 +11,8 @@ batch.
 - **Capability match.** Among the workers that advertise the connection (and, for a plan that reads a workspace,
   `supports_stateful_sessions = true`), it picks a healthy one. Capabilities are polled from each worker's
   `GetCapabilities`.
+- **The checked model.** `checked_model`, validate's name for the model that the plan was checked with, goes on to the worker as it
+  came. Dispatch does not read it.
 - **Sticky sessions.** A `session_id` is pinned to one stateful worker; consistent hashing keeps the choice stable
   across dispatcher restarts. If the pinned worker is gone the call fails `session_lost`, or, with
   `DISPATCH_STICKY_ALLOW_FAILOVER=true`, moves to another worker with a `sticky_failover` warning.

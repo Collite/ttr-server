@@ -33,6 +33,14 @@ fun tableNamesIn(plan: PlanNode): Set<QualifiedName> {
     return names
 }
 
+/** The tables that [plan] writes to. A write stands at the root of a plan. */
+fun writtenNamesIn(plan: PlanNode): Set<QualifiedName> =
+    when (plan.nodeCase) {
+        PlanNode.NodeCase.ROW_WRITES -> plan.rowWrites.rowsList.mapTo(LinkedHashSet()) { it.target }
+        PlanNode.NodeCase.STORE -> setOf(plan.store.target)
+        else -> emptySet()
+    }
+
 private val DATABASE = setOf(SchemaCode.DB, SchemaCode.SCHEMA_CODE_UNSPECIFIED)
 
 private fun modelName(

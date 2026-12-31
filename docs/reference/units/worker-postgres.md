@@ -45,7 +45,8 @@ The answer's batch comes only after a commit that the worker has seen succeed. A
   everything. Read the rows back before you send them again.
 
 When translate is not reached, or has no current model, a read and a write are answered with `translator_unavailable`: nothing has
-been sent to the database, and the same request may come again. All statements of one write come from one model
+been sent to the database, and the same request may come again. So it is when translate no longer has the model that the plan was
+checked with (`checked_model` in the request). All statements of one write come from one model
 ([translate](translate.md#a-new-model)); if the model changes while they are made, or translate is updated from a version that does
 not name its model, the write is refused in the same way.
 

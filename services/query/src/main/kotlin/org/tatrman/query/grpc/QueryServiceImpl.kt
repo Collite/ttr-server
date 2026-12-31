@@ -324,6 +324,7 @@ class QueryServiceImpl(
                         val dbValidated =
                             validatePhysical(windowed(compiled.physicalPlan, window))
                                 ?: run { return@flow }
+                        model.checked = dbValidated.checkedModel
                         capNotices += dbValidated.capNotices()
                         securityApplied += dbValidated.securityAppliedList
                         securityWarnings += dbValidated.predicateWarnings()
@@ -347,6 +348,7 @@ class QueryServiceImpl(
                             translateToDbChecked(erValidated.plan, context, model) ?: run { return@flow }
                         val dbValidated =
                             validatePhysical(dbParsed.plan) ?: run { return@flow }
+                        model.checked = dbValidated.checkedModel
                         capNotices += erValidated.capNotices() + dbValidated.capNotices()
                         securityApplied += erValidated.securityAppliedList
                         securityWarnings += erValidated.predicateWarnings()
@@ -445,6 +447,7 @@ class QueryServiceImpl(
                     .setContext(authorized ?: context)
                     .setOptions(request.executionOptions)
                     .setConnectionId(dispatchConnection)
+                    .setCheckedModel(model.checked)
                     .build()
 
             // The row cap's warning is a statement about the PLAN — validate cannot see the
@@ -681,15 +684,18 @@ class QueryServiceImpl(
     /**
      * One call to ParseToRelNode. Every one a question makes goes through here, so that [model] sees each answer
      * before anything in it is read. That is outside [ask]: a repeated call can be answered by another model too.
+     * Each one after the first answer names the model of that answer, so that Translate need not ask Metadata again.
      */
     private suspend fun parseStep(
         operation: String,
         request: ParseRequest,
         model: QuestionModel,
-    ): RetryOutcome<ParseResponse> =
-        ask(operation) { translator.parse(request) }.also {
+    ): RetryOutcome<ParseResponse> {
+        val named = request.toBuilder().setModelIdentity(model.identity.orEmpty()).build()
+        return ask(operation) { translator.parse(named) }.also {
             if (it is RetryOutcome.Success) model.saw(it.value.modelIdentity)
         }
+    }
 
     private suspend fun translateToDbPlain(
         erPlan: PlanNode,
@@ -1448,9 +1454,9 @@ class QueryServiceImpl(
             val dispatched = AtomicBoolean()
             try {
                 // Only the compile is tried again; a write is dispatched once.
-                val compiled =
-                    withOneModel(context) { model -> compileRowWrites(request, context, model) }
-                        ?: modelChanged(context)
+                val (compiled, checkedModel) =
+                    withOneModel(context) { model -> compileRowWrites(request, context, model) to model.checked }
+                        ?: (modelChanged(context) to "")
                 if (compiled.isRefusal()) {
                     emit(compiled.refusalBatch())
                     return@flow
@@ -1468,6 +1474,7 @@ class QueryServiceImpl(
                         .setContext(compiled.context)
                         .setConnectionId(worlds.connectionOf(request.world).orEmpty())
                         .setOptions(request.executionOptions)
+                        .setCheckedModel(checkedModel)
                         .build()
                 dispatched.set(true)
                 emitAll(dispatcher.dispatch(dispatch))
@@ -1697,6 +1704,7 @@ class QueryServiceImpl(
                 return refuse("access_denied", "The protected relation cannot participate in ordered writes")
             }
             workingContext = validated.context
+            model.checked = validated.checkedModel
             planSource = validated.plan.toByteArray().toString(Charsets.ISO_8859_1)
             response.setContext(workingContext)
             if (schema == SchemaCode.DB) {
