@@ -43,6 +43,16 @@ outside this repo could notice is in.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
+- **`automation`: the package `automation.ops` has the operator's lists.** Ten stored queries: writes that are not confirmed, runs that
+  failed or are partial, approvals that are needed, results that were not delivered, runs past their deadline, runs by origin and by key,
+  counts, and refused requests. The entities `step`, `effect`, `decision`, `callback` and `admission_refusal` are new, and each entity but
+  `deployment` is bound to a view of the ledger. **Before you load it,** take the offered policies again, for they have a rule for each
+  entity, and remove a binding of your own for `run`. More in the [reference](docs/reference/units/automation.md#the-operators-lists).
+- **`automation`: the ledger keeps the key of a decision and of a refused request.** With `verdicts.sink: door`, the default, it had no row
+  for a verdict; now `automation.verdict_rows` has one, without the values. A refused request keeps its key in
+  `automation.admission_refusals`, as far as it could be read. The reference has a list of
+  [every place that keeps a key](docs/reference/units/automation.md#where-a-candidates-key-is-kept), for whoever has to delete one.
+  The update builds four indexes on `automation.runs` and `automation.effects`; no run is written meanwhile.
 - **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks

@@ -155,8 +155,8 @@ exception details and inherited diagnostic context.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
-| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
+| GET | `/automation/ops/package.ttrm` | The TTR-M package `automation.ops`. With `Accept: application/x-tar+gzip` its three files as a tarball: the entities, the service's views with [the operator's lists](#the-operators-lists), and the bindings. Otherwise the entities alone. ETag and `If-None-Match`. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for each of the seven entities of the package, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
 
@@ -171,8 +171,8 @@ in one of two ways: it binds the entities in its model, or it sets `ops.onlyByNa
 
 - **What must be true before you set it:** no connection of the estate opens in `automation`, `engine` or `pgmq`, by its
   `default-schema` or by the `search_path` of its login, and no other schema of the model is bound to one of them.
-- **The entities `run` and `deployment` over `query` beside this word:** an estate can have both where the model has them on tables
-  (`def table`) and binds the schemas of these ([`db-schema`](translate.md)); then no connection has to open in them.
+- **[The operator's lists](#the-operators-lists) beside this word:** an estate can have both where its own model has the package's
+  files and binds their schema ([`db-schema`](translate.md)); then no connection has to open in it.
 - **It works on the route alone.** An estate that writes its rules itself, in `policies.fragment` of the chart or in `validate`'s
   own values, writes the word itself.
 - **Either way opens the view `approvals` too,** to every caller without a rule against it.
@@ -182,6 +182,35 @@ shows who approved what, and their notes. The view is read-only in the database,
 policies do not cover the view, because the workflows read it under their own identity. An estate that wants it closed to
 others names it in a rule of its own, with that identity and the ops roles exempt: `exact` with `db..approvals`, for the
 model gives it no schema.
+
+<a id="the-operators-lists"></a>
+**The operator's lists.** The package has the entities `run`, `step`, `effect` (a write), `decision`, `callback`,
+`admission_refusal` and `deployment`. Each is bound to a read-only view of the ledger, but `deployment` is not: the service has no
+table of the deployments. And it has ten stored queries, `db.automation.<name>`:
+
+| Query | What it lists |
+|---|---|
+| `writes_not_confirmed` | the writes that may or may not have happened, with the reason |
+| `runs_failed`, `runs_partial` | the runs that failed, and those that ended with a part of their work undone; with the step and the kind of the failure |
+| `approvals_needed` | the writes that wait for a person's approval, with the operation and the run's key. The values are in the run's protocol |
+| `callbacks_undelivered` | the results that their client did not take, the newest 1,000 |
+| `runs_unsealed_old` | the runs past their deadline without an end, at most 1,000: there should be none |
+| `runs_by_origin` | the runs of one `origin` |
+| `runs_by_key` | the runs of one workflow that have a value in one field of their key |
+| `counts_by_route_and_effect` | how many decisions by route, writes by effect, runs by end and failures by kind |
+| `admission_refused` | the requests that were refused before there was a run |
+
+- **The period.** They take `since` and `until`, which is not included, and go by the time at which the run or the step began, or the
+  request was refused. `callbacks_undelivered` takes nothing, `runs_unsealed_old` the time to compare with, as `now`.
+- **The run of a trial on a preview is in none of them.** A dry run is in the lists, where `dry_run` says so, and not in the counts.
+- **Not offered:** a step's output and the text of its error, a run's result, the values of a decision, and what follows a `?` in an
+  address. **The key of a run, of a refusal and of a decision is,** and it can be a person's or an order's: load the policies with the package.
+- **How an estate gets them.** `metadata` loads the package from its address, as [a source of the type `http`](metadata.md#declared-sources),
+  and `query` has a connection to the service's database, named in [`QUERY_WORLDS`](query.md). For its login `USAGE` on the schema
+  `automation` and `SELECT` on the views `ops_*` are enough. A source of this type binds no schema, so on PostgreSQL the views are written
+  by their names alone, and the connection has to open in `automation` (`default-schema`). An estate with `ops.onlyByName = true` may
+  not have such a connection: it puts the three files into its own model, binds the schema there with `db-schema = "automation"`, and
+  takes the files again with each update of the service.
 
 **The pause**
 
@@ -1138,8 +1167,8 @@ what the table says.
 | `automation.run_protocol` | what each step was given and what it read. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |
 | `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
-| `automation.batch_rows` | the rows that the run of a recipe wrote or would have written |
-| `automation.run_route_rows` | the rows of each route of a recipe's run. Deleted `retention.protocolDays` after the run's end |
+| `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
+| `automation.run_route_rows` | only from an older version: the rows of each route of a recipe's run. Deleted `retention.protocolDays` after the run's end |
 | the staging store | rows that were read, [for a time](#how-long-staged-rows-are-kept) |
 | the model's verdict table | [every verdict](#the-verdict-table), and in the same database what the operations wrote |
 | the LLM gateway | the prompt and the answer, in its prompt log when it has a database. A prompt has the values of the row it asks about |
