@@ -4,11 +4,11 @@ package org.tatrman.automation.llm
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.bundle.Fingerprints
 
 /** The answer is not what was asked for. The [message] says how, without a word of the answer. */
 class NoFit(
@@ -17,8 +17,7 @@ class NoFit(
 
 /** What a call answers: one record, or as many as it finds in the text. */
 class LlmShape(
-    /** The items of each field that is an item of a closed list; null for a free text. */
-    private val fields: Map<String, Set<String>?>,
+    private val fields: Map<String, LlmField>,
     private val rows: Boolean,
     /** The compiler's schema of the answer. */
     private val schema: JsonObject,
@@ -29,15 +28,33 @@ class LlmShape(
      */
     val sent: JsonObject =
         if (!rows) {
-            schema
+            record(schema)
         } else {
+            val list =
+                JsonObject(
+                    schema + listOfNotNull((schema["items"] as? JsonObject)?.let { "items" to record(it) }),
+                )
             buildJsonObject {
                 put("type", "object")
                 put("additionalProperties", false)
                 put("required", JsonArray(listOf(JsonPrimitive(ROWS))))
-                put("properties", JsonObject(mapOf(ROWS to schema)))
+                put("properties", JsonObject(mapOf(ROWS to list)))
             }
         }
+
+    /**
+     * The sum of [sent] as it goes out, which a record keeps: the approval of a call does not cover the form in which
+     * it is asked. It says nothing of the prompt or the model.
+     */
+    val form: String by lazy { Fingerprints.sha256(sent.toString()) }
+
+    /** The compiler's schema of one record, with the fields that are asked for in another form than its own. */
+    private fun record(schema: JsonObject): JsonObject {
+        val own = fields.mapNotNull { (name, field) -> field.sent?.let { name to it } }
+        val properties = schema["properties"] as? JsonObject
+        if (own.isEmpty() || properties == null) return schema
+        return JsonObject(schema + ("properties" to JsonObject(properties + own)))
+    }
 
     /** The records of an answer, by field. Whatever the gateway has checked is checked here. */
     fun read(content: String): List<Map<String, String>> {
@@ -50,22 +67,23 @@ class LlmShape(
             }
         // The parser takes a bare word for a value.
         if (root !is JsonObject) throw NoFit("it is no JSON object")
-        if (!rows) return listOf(record(root)).also { once(content, fields.size) }
-        val list = root.takeIf { it.keys == setOf(ROWS) }?.get(ROWS) as? JsonArray
-        if (list == null) throw NoFit("it is no object with the list $ROWS alone")
-        // The text that was asked about would be missing from what is decided, and nobody would see it.
-        if (list.isEmpty()) throw NoFit("its list $ROWS is empty")
-        return list.map(::record).also { once(content, 1 + list.size * fields.size) }
+        val records =
+            if (!rows) {
+                listOf(read(root))
+            } else {
+                val list = root.takeIf { it.keys == setOf(ROWS) }?.get(ROWS) as? JsonArray
+                if (list == null) throw NoFit("it is no object with the list $ROWS alone")
+                // The text that was asked about would be missing from what is decided, and nobody would see it.
+                if (list.isEmpty()) throw NoFit("its list $ROWS is empty")
+                list.map(::read)
+            }
+        // The parser takes a field that stands twice and keeps the last, without a word.
+        if (colons(content) != names(root)) throw NoFit("a field stands twice in it")
+        return records
     }
 
-    /**
-     * The parser takes a field that stands twice and keeps the last, without a word. The records are flat and have
-     * every field, so an answer has [names] names, and as many colons outside its texts.
-     */
-    private fun once(
-        content: String,
-        names: Int,
-    ) {
+    /** The colons outside the texts of [content]: as many as it has names. */
+    private fun colons(content: String): Int {
         var colons = 0
         var text = false
         var at = 0
@@ -77,26 +95,22 @@ class LlmShape(
             }
             at++
         }
-        if (colons != names) throw NoFit("a field stands twice in it")
+        return colons
     }
 
-    private fun record(element: JsonElement): Map<String, String> {
+    private fun names(element: JsonElement): Int =
+        when (element) {
+            is JsonObject -> element.size + element.values.sumOf(::names)
+            is JsonArray -> element.sumOf(::names)
+            else -> 0
+        }
+
+    private fun read(element: JsonElement): Map<String, String> {
         val record = element as? JsonObject ?: throw NoFit("a record of it is no object")
         (fields.keys - record.keys).firstOrNull()?.let { throw NoFit("it has no field $it") }
         // The name of a field that nobody asked for is the model's own text.
         if (record.size > fields.size) throw NoFit("it has a field that was not asked for")
-        return fields.mapValues { (name, items) -> value(name, items, record.getValue(name)) }
-    }
-
-    private fun value(
-        name: String,
-        items: Set<String>?,
-        value: JsonElement,
-    ): String {
-        if (items != null && value is JsonNull) return UNKNOWN
-        val text =
-            (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw NoFit("its field $name is no text")
-        return if (items == null || text in items) text else UNKNOWN
+        return fields.mapValues { (name, field) -> field.read(name, record.getValue(name)) }
     }
 
     companion object {

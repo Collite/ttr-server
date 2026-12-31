@@ -10,8 +10,8 @@ internal object RefusedKey {
     const val MAX_BYTES = 2_048
 
     /**
-     * [key], when it is one that the asked piece could have taken by [declared] and that is not too long; else null. A key
-     * that jsonb refuses would take the whole record with it.
+     * [key], when it is one that the asked piece could have taken by [declared] and that is not too long; else null.
+     * A key that jsonb refuses would take the whole record with it.
      */
     fun of(
         key: JsonElement?,

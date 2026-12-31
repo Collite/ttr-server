@@ -13,6 +13,8 @@ import org.tatrman.common.v1.Severity
 import org.tatrman.meta.v1.PageRequest
 import org.tatrman.ttr.metadata.LoadIssue
 import org.tatrman.ttr.metadata.MetadataLoader
+import org.tatrman.ttr.metadata.SchemaBinding
+import org.tatrman.ttr.metadata.SchemaBindings
 import org.tatrman.ttr.metadata.graph.ModelGraph
 import org.tatrman.ttr.metadata.model.Model
 import org.tatrman.ttr.metadata.model.ModelDescriptor
@@ -43,12 +45,16 @@ class ListMemberVocabulariesSpec :
          * The fixture served as production serves it: a live parse state, reset on the swap and — when
          * [parsed] — filled by the parse worker, so a query-backed entity has its saved query's plan.
          */
-        suspend fun served(parsed: Boolean = true): Triple<Model, QueryParseState, MetadataServiceImpl> {
+        suspend fun served(
+            parsed: Boolean = true,
+            bindings: Map<String, SchemaBinding> = emptyMap(),
+        ): Triple<Model, QueryParseState, MetadataServiceImpl> {
             val source =
                 FileBasedSource(
                     sourceId = "mv",
                     priority = 100,
                     storage = LocalFsStorage(id = "mv", rootPath = fixtureRoot),
+                    schemaBindings = bindings,
                 )
             val result = ModelReconciler(ModelDescriptor(id = "mv", name = "mv")).reconcile(listOf(source.load()))
             check(result.errors.isEmpty()) { "fixture failed to load: ${result.errors}" }
@@ -164,6 +170,20 @@ class ListMemberVocabulariesSpec :
             val svc = service()
             svc.all("MSSQL").single { it.category == "er.entity.store.state" }.readSql shouldContain "[stores]"
             svc.all("POSTGRESQL").single { it.category == "er.entity.store.state" }.readSql shouldContain "\"stores\""
+        }
+
+        "the read plan names the schema that the model binds the table to, for PostgreSQL too" {
+            val manifest = Files.createTempFile("modeler", ".toml")
+            Files.writeString(manifest, "[schemas.dbo]\ndatabase = \"shop\"\ndb-schema = \"Sales\"\n")
+            val svc =
+                try {
+                    served(bindings = SchemaBindings.read(manifest).first).third
+                } finally {
+                    Files.delete(manifest)
+                }
+            val state = svc.all("POSTGRESQL").single { it.category == "er.entity.store.state" }
+            state.readSql shouldContain "FROM \"Sales\".\"stores\""
+            svc.all("MSSQL").single { it.category == "er.entity.store.state" }.readSql shouldContain "[Sales].[stores]"
         }
 
         "RG-FUZ-001 — a composite key: listed, no key, no read plan" {

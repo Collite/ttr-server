@@ -10,6 +10,7 @@ import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.encodeURLPathPart
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
@@ -63,6 +64,7 @@ class WhyRoutesSpec :
             of: UUID = run,
             token: String = operator,
             user: String? = null,
+            step: String = "decide",
         ): String {
             var answer = ""
             testApplication {
@@ -82,7 +84,7 @@ class WhyRoutesSpec :
                     }
                 }
                 val got =
-                    client.get("/automation/runs/$of/steps/decide/why") {
+                    client.get("/automation/runs/$of/steps/${step.encodeURLPathPart()}/why") {
                         bearerAuth(token)
                         user?.let { header(ON_BEHALF_OF, it) }
                         parameter("key", key)
@@ -100,6 +102,13 @@ class WhyRoutesSpec :
                 ledger.isProtocolGetExpired(run)
                 why.of(run, "decide", key)
             }
+        }
+
+        "a step in a round of a loop is asked for by its whole path" {
+            val path = "per_block[2]/lines/seen/verdicts"
+            every { why.of(run, path, key) } returns JsonObject(emptyMap())
+            ask(step = path) shouldBe "200"
+            verify { why.of(run, path, key) }
         }
 
         "a decimal has every digit it has in the result" {

@@ -39,15 +39,25 @@ class DecideStep(
     ): String? {
         val name = step.recipe?.name
         val recipe = bundle.pieces[name]?.recipe?.recipe
+        val given = step.given.orEmpty()
+        val missing =
+            recipe
+                ?.given
+                .orEmpty()
+                .map { it.name }
+                .firstOrNull { it !in given }
         return when {
-            step.given.orEmpty().isNotEmpty() -> wholeSet(name)
             // One that is not served has no approval either, and the refusal says so.
             recipe == null -> null
             recipe.llmCalls.isNotEmpty() && !decisions.asksLlm ->
                 "the recipe $name asks an LLM, and no LLM gateway is set up"
             recipe.llmCalls.any { !it.readable } ->
-                "the recipe $name asks an LLM for an answer from a list of templates, and none can be read yet"
-            recipe.given.isNotEmpty() -> wholeSet(name)
+                "the recipe $name asks an LLM for an answer of a form that is not known here"
+            recipe.asksOfGiven.isNotEmpty() ->
+                "the recipe $name asks an LLM about the rows of a set that it is given, and no step can do that yet"
+            missing != null -> notGiven(name, piece, missing)
+            given.any { (_, from) -> Reference(piece, from).let { it.path == null || !it.ofSet } } ->
+                "the recipe $name is given what the manifest does not declare as a set"
             recipe.decision.ruleSets.isEmpty() ->
                 "the recipe $name decides by a switch of its own, and only a rule set can be performed yet"
             recipe.decision.engine != RecipeDecision.DUCKDB ->
@@ -63,8 +73,15 @@ class DecideStep(
         }
     }
 
-    private fun wholeSet(recipe: String?) =
-        "the recipe $recipe is given a set as a whole, and a step can only read one value of a set yet"
+    private fun notGiven(
+        recipe: String?,
+        piece: LoadedPiece,
+        set: String,
+    ) = if (SingleRecipe.runs(piece)) {
+        "the recipe $recipe decides over the set $set, which only a step of a workflow can give it"
+    } else {
+        "the recipe $recipe decides over the set $set, and the step does not give it"
+    }
 
     internal fun perform(
         bundle: Bundle,
@@ -163,6 +180,7 @@ class DecideStep(
                     key,
                     asOf,
                     time,
+                    given(c, place, step, call),
                 )
             val decided = decisions.decide(ask, call.large, call.sized)
             Outcome(answer(place, step, call, ask, decided), decided.inputs)
@@ -263,6 +281,19 @@ class DecideStep(
         val values = RunValues.read(c, call.run, place, references.values)
         return references.mapValues { (_, reference) -> ValuePerformers.bound(reference, values.getValue(reference)) }
     }
+
+    /** The sets that earlier steps answered, by the recipe's names for them. The decision itself reads their rows. */
+    private fun given(
+        c: Connection,
+        place: Place,
+        step: WorkflowStep,
+        call: StepCall,
+    ): Map<String, GivenSet> =
+        step.given.orEmpty().mapValues { (_, from) ->
+            val named = "the set $from"
+            val set = RunValues.set(c, call.run, place, Reference(place.piece, from), named)
+            GivenSet(set.path, set.rows) { held -> StagedSets.whole(staging, set, named, held) }
+        }
 
     /** When the run started, what is left of its time, and whether it is a dry one. */
     private class Started(

@@ -38,7 +38,6 @@ class TokenClaimsSpec :
                 val c = caller(realm.service(id, username = "service-account-desk"))
                 withClue(id) {
                     c.kind to c.principal shouldBe (TokenKind.SERVICE to id)
-                    c.isEngine(id) shouldBe true
                     granted(Who.Identity("clerk"), c) shouldBe (id == "desk")
                     granted(Who.User(id), c) shouldBe false
                 }
@@ -50,7 +49,6 @@ class TokenClaimsSpec :
                 val c = caller(token)
                 withClue(JWT.decode(token).claims) {
                     c.kind to c.principal shouldBe (TokenKind.PERSON to "ada")
-                    c.isEngine("desk") shouldBe false
                     granted(Who.Identity("clerk"), c) shouldBe false
                     granted(Who.User("ada"), c) shouldBe true
                 }
@@ -60,7 +58,6 @@ class TokenClaimsSpec :
         "a user name equal to the client id: a person" {
             val c = caller(realm.person("desk", claim = "desk"))
             c.kind to c.principal shouldBe (TokenKind.PERSON to "desk")
-            c.isEngine("desk") shouldBe false
             granted(Who.Identity("clerk"), c) shouldBe false
         }
 

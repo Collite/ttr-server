@@ -11,7 +11,6 @@ import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.NoSuchRun
 import org.tatrman.automation.ledger.NoRunBatch
 import org.tatrman.automation.ledger.ProtocolSealed
-import org.tatrman.automation.apply.RunBatchPlan
 import java.util.UUID
 
 /** Durable owner-scoped observation only. Polling never executes, retries or fails a run. */

@@ -72,6 +72,28 @@ class LlmGatewaySpec :
             }
         }
 
+        "the form of a call is the sum of the schema's bytes as they arrive, and the same each time it is made" {
+            StandInGateway().use { gateway ->
+                gateway.answering = { "{}" }
+                // The second has an item more, whose letters need more than one byte.
+                val more = SCHEMA.replace("\"unknown\"", "\"p\u0159ije\u010f\", \"unknown\"")
+                val calls =
+                    listOf(
+                        { question(sends = 1) },
+                        { question(1, LlmShape(mapOf("remark_type" to LlmField.FreeText), false, schema(more))) },
+                        { split() },
+                    )
+                val forms =
+                    calls.map { call ->
+                        shouldThrow<LlmFailure> { gateway.ask(call()) }
+                        val sent = gateway.asked.last()
+                        call().shape.form shouldBe sent.form
+                        sent.form
+                    }
+                forms.toSet() shouldHaveSize 3
+            }
+        }
+
         "an answer of several records is asked for inside an object, for no provider takes an array" {
             StandInGateway().use { gateway ->
                 gateway.says("""{"rows": [{"text": "wait", "kind": "hold"}, {"text": "thanks", "kind": "praise"}]}""")
@@ -400,14 +422,15 @@ private const val SCHEMA =
 
 private fun question(
     sends: Int = 2,
-    shape: LlmShape = LlmShape(mapOf("remark_type" to setOf("hold", "release_now")), false, schema(SCHEMA)),
+    shape: LlmShape =
+        LlmShape(mapOf("remark_type" to LlmField.ClosedItem(setOf("hold", "release_now"))), false, schema(SCHEMA)),
 ) = LlmQuestion("order_remark_type", "typing-small", MARKED, shape, sends)
 
 private fun split() =
     question(
         shape =
             LlmShape(
-                mapOf("text" to null, "kind" to setOf("hold")),
+                mapOf("text" to LlmField.FreeText, "kind" to LlmField.ClosedItem(setOf("hold"))),
                 true,
                 schema("""{"type": "array", "items": {"type": "object"}}"""),
             ),

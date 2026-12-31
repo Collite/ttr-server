@@ -732,8 +732,6 @@ spec:
                 secretKeyRef:
                   name: automation-bundle
                   key: token
-            - name: AUTOMATION_ENGINE_CLIENT_ID
-              value: "process-engine"
             - name: AUTOMATION_REPLICAS
               value: "1"
             - name: HOSTNAME
@@ -750,6 +748,8 @@ spec:
               value: "door"
             - name: AUTOMATION_PAUSED
               value: "false"
+            - name: AUTOMATION_CALLBACKS_WINDOW_HOURS
+              value: "24"
             - name: AUTOMATION_RAW_ENABLED
               value: "true"
             - name: TTR_CONN_AUTOMATION

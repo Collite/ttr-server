@@ -278,34 +278,6 @@ class LedgerBundles :
                 .any()
         }
 
-    override fun latestApproved(
-        kind: String,
-        obj: String,
-    ): String? =
-        transaction {
-            Approvals
-                .select(fpColumn(kind))
-                .where { (Approvals.kind eq kind) and (Approvals.obj eq obj) and (Approvals.status eq "approved") }
-                .orderBy(Approvals.at to SortOrder.DESC, Approvals.id to SortOrder.DESC)
-                .limit(1)
-                .firstOrNull()
-                ?.get(fpColumn(kind))
-        }
-
-    override fun latestToolchain(
-        kind: String,
-        obj: String,
-    ): String? =
-        transaction {
-            Approvals
-                .select(Approvals.toolchain)
-                .where { (Approvals.kind eq kind) and (Approvals.obj eq obj) and (Approvals.status eq "approved") }
-                .orderBy(Approvals.at to SortOrder.DESC, Approvals.id to SortOrder.DESC)
-                .limit(1)
-                .firstOrNull()
-                ?.get(Approvals.toolchain)
-        }
-
     /** One query: every approved row of [objects], each under the fingerprint its kind is judged by. */
     override fun snapshot(objects: Collection<String>): ApprovalReader {
         if (objects.isEmpty()) return ApprovalReader { _, _, _ -> false }
@@ -318,7 +290,6 @@ class LedgerBundles :
                         Approvals.fpText,
                         Approvals.fpValues,
                         Approvals.fp,
-                        Approvals.toolchain,
                         Approvals.approver,
                         Approvals.at,
                     ).where { (Approvals.status eq "approved") and (Approvals.obj inList objects.distinct()) }
@@ -330,12 +301,6 @@ class LedgerBundles :
             }
         val approved = rows.map { it.first }
         return object : ApprovalReader {
-            override fun latestToolchain(
-                kind: String,
-                obj: String,
-            ): String? =
-                rows.firstOrNull { it.first.first == kind && it.first.second == obj }?.second?.get(Approvals.toolchain)
-
             override fun given(
                 kind: String,
                 obj: String,
@@ -351,11 +316,6 @@ class LedgerBundles :
                 obj: String,
                 fp: String,
             ): Boolean = Triple(kind, obj, fp) in approved
-
-            override fun latestApproved(
-                kind: String,
-                obj: String,
-            ): String? = approved.firstOrNull { it.first == kind && it.second == obj }?.third
         }
     }
 

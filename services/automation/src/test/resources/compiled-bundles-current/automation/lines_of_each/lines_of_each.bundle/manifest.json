@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 5,
+  "kind": "workflow",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "lines_of_each",
+  "fingerprints": {
+    "text": "sha256:7cb82717b2846034091193abcf9771c2a990eda47be34c856f636b79363ec01c",
+    "values": "sha256:46a1b9ae5aea9a9a75c28e1db0d1c46dc30ce96cb7d434ed695fa8cc65854cdf",
+    "labels": "sha256:9f4f7c8b09e811c8155a7c917e90cf9134e05097d04190fea15ce752c4cf342a"
+  },
+  "uses": [
+    {
+      "kind": "operation",
+      "name": "read_blocks_of_order",
+      "fingerprint": "sha256:7df3c48fc37da83a24503eb12b576734c626f97bf6886c9bdf4ff962fe2fce66"
+    },
+    {
+      "kind": "operation",
+      "name": "read_missing_lines",
+      "fingerprint": "sha256:feacc4871a01d2cb079186ab53efd26cbda66cb918e53707ffd2be41141ad81e"
+    },
+    {
+      "kind": "workflow",
+      "name": "block_words",
+      "fingerprint": "sha256:5b78f7c2d2c482ee6408d6b4d59a02565360d6c5c36ff170de38eebf5ce4f2b9"
+    }
+  ],
+  "files": [
+    {
+      "path": "bpmn/lines_of_each.bpmn",
+      "sha256": "sha256:14adc2418038e732447a18d24b031213bef8a9c698a56e01b6ec102ebab381fd"
+    }
+  ],
+  "tests": [],
+  "workflow": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "properties": {
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "llm": "closed_static_list",
+    "bpmn": {
+      "file": "bpmn/lines_of_each.bpmn",
+      "sha256": "sha256:14adc2418038e732447a18d24b031213bef8a9c698a56e01b6ec102ebab381fd",
+      "binding": 1,
+      "processKey": "wf_lines_of_each_1feb1813a80f"
+    },
+    "steps": [
+      {
+        "kind": "call",
+        "name": "blocks",
+        "path": "blocks",
+        "operation": "read_blocks_of_order",
+        "write": false,
+        "retryable": true,
+        "in": {
+          "order_number": {
+            "ref": "request.order",
+            "set": false
+          }
+        },
+        "out": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "block_id",
+              "block_type"
+            ],
+            "properties": {
+              "block_id": {
+                "type": "integer"
+              },
+              "block_type": {
+                "type": "string"
+              }
+            }
+          },
+          "set": true
+        },
+        "timeout": {
+          "amount": 10,
+          "unit": "seconds"
+        },
+        "approval": "none",
+        "taint": "none",
+        "mode": "sync"
+      },
+      {
+        "kind": "for_each",
+        "name": "for_each_1",
+        "path": "for_each_1",
+        "over": "blocks",
+        "item": "block",
+        "bodyProcessKey": "wf_lines_of_each_1feb1813a80f__for_each_1",
+        "steps": [
+          {
+            "kind": "call",
+            "name": "lines",
+            "path": "for_each_1/lines",
+            "operation": "read_missing_lines",
+            "write": false,
+            "retryable": true,
+            "in": {
+              "order_number": {
+                "ref": "block.block_id",
+                "set": false
+              }
+            },
+            "out": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "block_id",
+                  "short_quantity"
+                ],
+                "properties": {
+                  "block_id": {
+                    "type": "integer"
+                  },
+                  "short_quantity": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "set": true
+            },
+            "approval": "none",
+            "taint": "none",
+            "mode": "sync"
+          },
+          {
+            "kind": "for_each",
+            "name": "per_line",
+            "path": "for_each_1/per_line",
+            "over": "lines",
+            "item": "line",
+            "bodyProcessKey": "wf_lines_of_each_1feb1813a80f__per_line",
+            "steps": [
+              {
+                "kind": "if",
+                "name": "if_1",
+                "path": "for_each_1/per_line/if_1",
+                "expr": "CAST((CAST(:line_short_quantity AS BIGINT) > CAST(10 AS BIGINT)) AS BOOLEAN)",
+                "in": {
+                  "line_short_quantity": {
+                    "ref": "line.short_quantity",
+                    "set": false
+                  }
+                },
+                "branches": [
+                  {
+                    "value": true,
+                    "branch": "then",
+                    "steps": [
+                      {
+                        "kind": "fail",
+                        "id": "ttr_fail_1",
+                        "message": "too many are missing"
+                      }
+                    ]
+                  },
+                  {
+                    "value": "else",
+                    "branch": "else",
+                    "steps": []
+                  }
+                ]
+              },
+              {
+                "kind": "do",
+                "name": "said",
+                "path": "for_each_1/per_line/said",
+                "workflow": {
+                  "name": "block_words",
+                  "fingerprint": "sha256:5b78f7c2d2c482ee6408d6b4d59a02565360d6c5c36ff170de38eebf5ce4f2b9",
+                  "processKey": "wf_block_words_985953508a6f"
+                },
+                "in": {
+                  "block": {
+                    "ref": "line.block_id",
+                    "set": false
+                  },
+                  "note": {
+                    "ref": "block.block_type",
+                    "set": false
+                  }
+                },
+                "out": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "return",
+        "id": "ttr_return_1",
+        "value": {
+          "order": "request.order"
+        }
+      }
+    ]
+  }
+}

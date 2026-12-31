@@ -2,44 +2,32 @@
 package org.tatrman.automation.ledger
 
 import io.kotest.assertions.nondeterministic.eventually
-import io.kotest.assertions.throwables.shouldThrow
-import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import org.jetbrains.exposed.v1.jdbc.update
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
-import org.tatrman.automation.api.AutomationException
-import org.tatrman.automation.api.ErrorCode
-import org.tatrman.automation.apply.*
-import org.tatrman.automation.bundle.ManifestVerdictSchema
+import org.tatrman.automation.runner.DryRunAction
 import org.tatrman.automation.runner.EvaluationResult
 import org.tatrman.automation.runner.RouteSummary
+import org.tatrman.automation.runner.RunBatchPlan
 import org.tatrman.automation.runner.VerdictSummary
-import org.tatrman.automation.writer.RowIdentity
-import org.tatrman.automation.writer.RowOutcome
-import java.time.Clock
+import org.tatrman.automation.writer.ApplyRow
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What the ledger makes of the rows a recipe run wrote, on a real Postgres: which rows a re-read of the same window finds
- * settled, and the writes entry of a run that was abandoned. The rows are planned by [ApplyPlanner]; [write] records the
- * outcomes a writer would have reported, and nothing is sent.
+ * What the upkeep makes of the runs that older versions left: the writes entry of a run that was abandoned after it
+ * wrote, and the end of a run that waits for a decision nobody can make any more. On a real Postgres; nothing is sent.
  */
 class RecordedWritesSpec :
     StringSpec({
@@ -47,41 +35,10 @@ class RecordedWritesSpec :
         val ds = LedgerTestDb.db.getDataSource()
         val clock = MutableClock(Instant.parse("2026-11-11T10:00:00Z"))
         val ledger = Ledger(Duration.ofMinutes(30), clock)
-        val planner = ApplyPlanner(clock)
         val log = LedgerLog()
         afterSpec { log.close() }
         val subject = "subject-wet"
         val principal = "svc-hartland-automation"
-        val schema =
-            ManifestVerdictSchema(
-                "release_order_verdict",
-                detail = "release_order_verdict_detail",
-                current = "release_order_verdict_current",
-            )
-        // Mirrors the fixture world's `writable:` (bundles/hartland/model/worlds/demo.ttrm, after ttr-demo#170).
-        val writable =
-            mapOf(
-                "erp_db" to
-                    listOf("order.state", "order.held_for", "return_request_line.state", "return_request_line.way"),
-                "automation_db" to
-                    listOf(
-                        "obligation",
-                        "state_history",
-                        "*_verdict",
-                        "*_verdict_detail",
-                        "*_verdict_current",
-                        "approvals",
-                    ),
-            )
-        val source =
-            PlanSource(
-                schema,
-                mapOf("er.entity.order" to "erp_db", "er.entity.return_request_line" to "erp_db"),
-                "automation_db",
-                obligationStorage = "automation_db",
-                historyStorage = "automation_db",
-                writable = writable,
-            )
 
         fun sql(text: String) =
             ds.connection.use { c ->
@@ -106,39 +63,6 @@ class RecordedWritesSpec :
         }
 
         fun key(order: String) = buildJsonObject { put("order_number", order) }
-
-        /** The planner's verdict row: `run`, `as_of` and `written_at` are the run's own. */
-        fun verdict(
-            run: UUID,
-            order: String,
-            route: String,
-            fp: JsonElement = JsonPrimitive("sha256:values"),
-            reason: String = "because",
-        ): ApplyRow {
-            val now =
-                clock
-                    .instant()
-                    .atOffset(ZoneOffset.UTC)
-                    .toLocalDateTime()
-                    .format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            return ApplyRow(
-                1,
-                "er.entity.release_order_verdict",
-                "insert",
-                key(order),
-                row =
-                    buildJsonObject {
-                        put("run", run.toString())
-                        put("as_of", now)
-                        put("order_number", order)
-                        put("route", route)
-                        put("verdict_reason", reason)
-                        put("parameters_fp", fp)
-                        put("run_as", principal)
-                        put("written_at", now)
-                    },
-            )
-        }
 
         fun hold(
             order: String,
@@ -169,124 +93,87 @@ class RecordedWritesSpec :
                 history = true,
             )
 
-        /** Numbers rows in order; [actions] name 0-based row indices per action (an action's set + transition = one CAS). */
-        class Planned(
-            val rows: List<ApplyRow>,
-            val actions: List<List<Int>>,
-            val keys: List<String>,
-        )
-
+        /** Numbers rows in order; [actions] name 0-based row indices per action. */
         fun planned(
             rows: List<ApplyRow>,
             actions: List<List<Int>> = emptyList(),
-            keys: List<String> =
-                rows
-                    .mapNotNull {
-                        (
-                            it.key?.get(
-                                "order_number",
-                            ) as? JsonPrimitive
-                        )?.content
-                    }.distinct(),
-        ) = Planned(rows.mapIndexed { i, r -> r.copy(seq = i + 1) }, actions, keys)
+        ): OldBatch {
+            val numbered = rows.mapIndexed { i, r -> r.copy(seq = i + 1) }
+            return OldBatch(
+                numbered,
+                actions.map { indices ->
+                    DryRunAction(
+                        numbered[indices.first()].key!!,
+                        "hold_sales",
+                        "hold",
+                        "transition",
+                        JsonObject(emptyMap()),
+                        indices.map { it + 1 },
+                        dryRun = false,
+                    )
+                },
+            )
+        }
 
-        /** Claim a wet run and journal plan() at evaluate; answers the run, ready for its close. */
+        /** An evaluated run of an older version, whose [batch] was not sent yet. */
         fun prepare(
-            build: (UUID) -> Planned,
-            deployment: String? = null,
+            batch: OldBatch,
             dryRun: Boolean = false,
-            program: String? = null,
-            port: JsonElement = JsonObject(emptyMap()),
             idempotencyKey: String? = null,
             protocol: String? = null,
             routeRows: Long = 1,
-            claim: (RunOpen) -> Claim = ledger::claimRun,
+            kind: String = RUN_KIND_RECIPE,
         ): UUID {
             val id =
-                claim(
-                    RunOpen(
-                        "release_order",
-                        program = program,
-                        port = port,
-                        deployment = deployment,
-                        runAs = principal,
-                        dryRun = dryRun,
-                        callerSubject = subject,
-                        idempotencyKey = idempotencyKey,
-                        openingProtocol =
-                            buildJsonObject {
-                                put("event", "opened")
-                                protocol?.let { put("protocol", it) }
-                            },
-                    ),
-                ).runId
-            val p = build(id)
-            val preview =
-                planner.plan(
-                    PreviewPlan(
-                        UUID.randomUUID().toString(),
-                        id.toString(),
-                        p.rows,
-                        p.actions.map { seqs ->
-                            DryRunAction(
-                                p.rows[seqs.first()].key!!,
-                                "hold_sales",
-                                "hold",
-                                "transition",
-                                JsonObject(emptyMap()),
-                                seqs.map {
-                                    it +
-                                        1
+                ledger
+                    .claimRun(
+                        RunOpen(
+                            "release_order",
+                            runAs = principal,
+                            dryRun = dryRun,
+                            callerSubject = subject,
+                            idempotencyKey = idempotencyKey,
+                            kind = kind,
+                            openingProtocol =
+                                buildJsonObject {
+                                    put("event", "opened")
+                                    protocol?.let { put("protocol", it) }
                                 },
-                                dryRun = false,
-                            )
-                        },
-                        source = source,
-                        candidateKeys = p.keys.map(::key),
-                    ),
-                )
-            ledger.completeEvaluation(
+                        ),
+                    ).runId
+            OldRuns.evaluated(
                 id,
                 EvaluationResult(
                     VerdictSummary(mapOf("hold_sales" to RouteSummary(routeRows, "arrow:x")), 0),
                     emptyList(),
                 ),
-                preview,
+                clock.now,
+                batch,
             )
             return id
         }
 
-        /**
-         * Records what a writer reports: a row the ledger holds as settled is skipped, a row of an undecided group waits,
-         * [answer] gives another outcome than applied.
-         */
-        fun write(
-            id: UUID,
-            answer: (ApplyRow) -> RowOutcome? = { null },
-        ) {
-            val state = ledger.applyState(id, subject)
-            ledger.recordApply(
-                state.batch,
-                state.plan.rows.filter { it.seq !in state.recorded }.mapNotNull { row ->
-                    val earlier = RowIdentity.of(row)?.let { state.settled[it] }
-                    when {
-                        earlier != null -> RowOutcome(row.seq, "skipped", RowOutcome.SETTLED, settledBy = earlier)
-                        row.group != null -> null
-                        else ->
-                            answer(row)
-                                ?: RowOutcome(row.seq, "applied", history = "applied".takeIf { row.history == true })
-                    }
-                },
-            )
-        }
+        fun batchOf(id: UUID): UUID = requireNotNull(storedRun(id)[Runs.batchId])
 
-        fun closeRun(
+        fun record(
             id: UUID,
-            answer: (ApplyRow) -> RowOutcome? = { null },
-        ) {
-            write(id, answer)
-            ledger.closeCommitted(id, subject)
-        }
+            seq: Int,
+            status: String,
+            error: String? = null,
+            history: String? = null,
+        ) = OldRuns.outcome(
+            batchOf(id),
+            seq,
+            status,
+            error,
+            history?.let { mapOf("history_outcome" to JsonPrimitive(it)) }.orEmpty(),
+        )
+
+        /** The requests of these rows left; their answers are not known. */
+        fun sent(
+            id: UUID,
+            vararg seqs: Int,
+        ) = seqs.forEach { record(id, it, "staged", "in-flight") }
 
         fun RunBatchPlan.status(seq: Int) = statuses.single { it.seq == seq }
 
@@ -299,502 +186,20 @@ class RecordedWritesSpec :
                 .payload
                 .jsonObject
 
-        fun order(row: ApplyRow) = (row.key!!["order_number"] as JsonPrimitive).content
-
-        fun window(to: Instant) = Watermark.port(Watermark.EPOCH, to, listOf("day"), watermark = true)
-
-        /** (entity, order_number, op) → (status, error), in `seq` order. */
-        fun outcomes(id: UUID): Map<Triple<String, String, String>, Pair<String, String?>> {
-            val batch = ledger.readRunBatch(id, subject)
-            return batch.rows.associate {
-                Triple(it.entity, (it.key!!["order_number"] as JsonPrimitive).content, it.op) to
-                    batch.status(it.seq).let { s -> s.status to s.error }
-            }
-        }
-
-        /** Puts P's watermark back, as if its last run had held it: the next run reads the same window again. */
-        fun heldBack() = sql("DELETE FROM automation.program_windows WHERE program = 'P'")
-
-        // ---- the close and its deadline ----
-
-        "applyState refuses an expired retry with close-deadline-exceeded rather than budget" {
-            val id = prepare({ _ -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) })
-            val deadline = ledger.applyState(id, subject).deadline
-            write(id)
-            clock.now = deadline
-            shouldThrow<AutomationException> { ledger.applyState(id, subject) }.code shouldBe
-                ErrorCode.CLOSE_DEADLINE_EXCEEDED
-            ledger.readRunBatch(id, subject).mode shouldBe "preview"
-        }
-
-        "expiry during wet sealing rolls back the writes entry, batch commit and seal" {
-            val id = prepare({ _ -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) })
-            write(id)
-            val deadline = ledger.applyState(id, subject).deadline
-            val before = ledger.readProtocol(id, subject)
-            val calls = AtomicInteger()
-            val ticking =
-                object : Clock() {
-                    override fun getZone(): ZoneId = ZoneOffset.UTC
-
-                    override fun withZone(zone: ZoneId): Clock = this
-
-                    override fun instant(): Instant = if (calls.incrementAndGet() >= 3) deadline else clock.now
-                }
-            shouldThrow<AutomationException> {
-                Ledger(Duration.ofMinutes(30), ticking).closeCommitted(id, subject)
-            }.code shouldBe ErrorCode.CLOSE_DEADLINE_EXCEEDED
-            calls.get() shouldBe 3
-            ledger.readProtocol(id, subject) shouldBe before
-            ledger.readRunBatch(id, subject).mode shouldBe "preview"
-            ledger.findRun(id)?.status shouldBe RunStatus.EVALUATED
-            ledger.readRunProgress(id, subject).endedAt shouldBe null
-            ledger.closeCommitted(id, subject).status shouldBe "closed"
-        }
-
-        "an apply that finished just inside the deadline still cannot commit after it" {
-            val id = prepare({ _ -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) })
-            write(id)
-            clock.now = ledger.applyState(id, subject).deadline
-            shouldThrow<AutomationException> { ledger.closeCommitted(id, subject) }.code shouldBe
-                ErrorCode.CLOSE_DEADLINE_EXCEEDED
-            ledger.readRunBatch(id, subject).mode shouldBe "preview"
-        }
-
-        // ---- a re-read of a window settles per row ----
-
-        "a re-read settles what an earlier run of the program applied, not what failed; per program" {
-            val t0 = clock.instant()
-            val first =
-                prepare(
-                    { run -> planned(listOf(verdict(run, "4711", "release"), release("4712"))) },
-                    program = "P",
-                    port = window(t0),
-                )
-            closeRun(first) { row ->
-                RowOutcome(row.seq, "failed", "worker_engine_unavailable").takeIf { row.entity == "er.entity.order" }
-            }
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
-            val other =
-                prepare({ run -> planned(listOf(verdict(run, "4713", "release"))) }, program = "Q", port = window(t0))
-            closeRun(other)
-
-            clock.now = t0.plus(Duration.ofHours(1))
-            val again =
-                prepare(
-                    { run ->
-                        planned(
-                            listOf(verdict(run, "4711", "release"), release("4712"), verdict(run, "4713", "release")),
-                        )
-                    },
-                    program = "P",
-                    port = window(clock.instant()),
-                )
-            closeRun(again)
-            val batch = ledger.readRunBatch(again, subject)
-            val byOrder = batch.rows.groupBy(::order) { row -> batch.status(row.seq).let { it.status to it.error } }
-            byOrder.getValue("4711").toSet() shouldBe setOf("skipped" to RowOutcome.SETTLED)
-            // The other program's run settles nothing here; the transition that failed is not settled either.
-            byOrder.getValue("4713").toSet() shouldBe setOf("applied" to null)
-            outcomes(again)[Triple("er.entity.order", "4712", "transition")] shouldBe ("applied" to null)
-            val settled = batch.statuses.count { it.error == RowOutcome.SETTLED }
-            writesEntry(again)["skipped"] shouldBe JsonPrimitive(settled)
-            writesEntry(again)["settled"] shouldBe JsonPrimitive(settled)
-            Watermark.lastTo("P", listOf("day")) shouldBe clock.instant()
-        }
-
-        "a request the worker rolled back holds; the re-read settles only the row that was refused" {
-            val t0 = clock.instant()
-            val plan = { _: UUID ->
-                planned(listOf(release("4711"), release("4712"), release("4713")), keys = emptyList())
-            }
-            val first = prepare(plan, program = "P", port = window(t0))
-            closeRun(first) { row ->
-                if (order(row) == "4712") {
-                    RowOutcome(row.seq, "failed", "row_writes_shape")
-                } else {
-                    RowOutcome(row.seq, "skipped", RowOutcome.ROLLED_BACK)
-                }
-            }
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
-
-            clock.now = t0.plus(Duration.ofHours(1))
-            val again = prepare(plan, program = "P", port = window(clock.instant()))
-            closeRun(again)
-            outcomes(again).values.toList() shouldBe
-                listOf("applied" to null, "skipped" to RowOutcome.SETTLED, "applied" to null)
-            Watermark.lastTo("P", listOf("day")) shouldBe clock.instant()
-        }
-
-        "a reverted batch's rows and the revert's inverse rows settle nothing" {
-            val plan = { _: UUID -> planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) }
-            val first = prepare(plan, program = "P", port = window(clock.instant()))
-            closeRun(first)
-            heldBack()
-            val undone = ledger.readRunBatch(first, subject)
-            // As an older version left a reverted run: the inverse rows in a batch of their own.
-            transaction {
-                val original = Runs.selectAll().where { Runs.id eq first }.single()[Runs.batchId]!!
-                val inverse = UUID.randomUUID()
-                Batches.insert {
-                    it[id] = inverse
-                    it[run] = first
-                    it[state] = "committed"
-                    it[rows] = undone.rows.size
-                    it[revOf] = original
-                }
-                for (item in undone.rows) {
-                    BatchRows.insert {
-                        it[batch] = inverse
-                        it[seq] = item.seq
-                        it[entity] = item.entity
-                        it[op] = item.op
-                        it[key] = item.key
-                        it[row] = item.storedRow()
-                        it[status] = "applied"
-                    }
-                }
-                Batches.update({ Batches.id eq original }) { it[state] = "reverted" }
-            }
-            clock.now = clock.now.plusSeconds(3600)
-            val again = prepare(plan, program = "P", port = window(clock.instant()))
-            ledger.applyState(again, subject).settled shouldBe emptyMap()
-        }
-
-        "an earlier run's unknown insert is reported as unknown to the re-read, never as settled" {
-            val t0 = clock.instant()
-            val first =
-                prepare({ run -> planned(listOf(verdict(run, "4711", "release"))) }, program = "P", port = window(t0))
-            closeRun(first) { RowOutcome(it.seq, "staged", RowOutcome.UNKNOWN) }
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
-
-            clock.now = t0.plus(Duration.ofHours(1))
-            val again =
-                prepare(
-                    { run -> planned(listOf(verdict(run, "4711", "release"))) },
-                    program = "P",
-                    port = window(clock.instant()),
-                )
-            val state = ledger.applyState(again, subject)
-            state.settled shouldBe emptyMap()
-            val mine = state.plan.rows.single { it.entity == "er.entity.release_order_verdict" }
-            state.unknown
-                .getValue(RowIdentity.of(mine)!!)
-                .single()
-                .row!!["run"] shouldBe JsonPrimitive(first.toString())
-        }
-
-        fun heldFor(department: String) =
-            ApplyRow(1, "er.entity.order", "update", key("4711"), set = buildJsonObject { put("held_for", department) })
-
-        /** A held row of run A decided after a debug replay B wrote the same order: A's value is the later write. */
-        fun lateCommit() {
-            val t0 = clock.instant()
-            val first =
-                prepare(
-                    { planned(listOf(heldFor("Sales").copy(group = key("4711"))), keys = emptyList()) },
-                    program = "P",
-                    port = window(t0),
-                )
-            closeRun(first)
-            ledger.findRun(first)?.status shouldBe RunStatus.WAITING
-            clock.now = t0.plus(Duration.ofHours(1))
-            val replay =
-                prepare(
-                    { planned(listOf(heldFor("AR")), keys = emptyList()) },
-                    program = "P",
-                    port = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = false),
-                )
-            closeRun(replay)
-            clock.now = t0.plus(Duration.ofHours(2))
-            ledger.recordApply(ledger.applyState(first, subject).batch, listOf(RowOutcome(1, "applied")))
-            ledger.decideHeld(first, key("4711"), "commit", "olga")
-            ledger.findRun(first)?.status shouldBe RunStatus.CLOSED
-            heldBack()
-            clock.now = t0.plus(Duration.ofHours(3))
-        }
-
-        "a changed value is re-applied, an unchanged one settles; what the run seeds does not count" {
-            fun heldFor(
-                order: String,
-                department: String,
-            ) = ApplyRow(
-                1,
-                "er.entity.order",
-                "update",
-                key(order),
-                set = buildJsonObject { put("held_for", department) },
-            )
-            val t0 = clock.instant()
-            val first =
-                prepare(
-                    { run ->
-                        planned(
-                            listOf(
-                                verdict(run, "4711", "hold_sales"),
-                                heldFor("4711", "Sales"),
-                                heldFor("4712", "Sales"),
-                            ),
-                            keys = listOf("4711"),
-                        )
-                    },
-                    program = "P",
-                    port = window(t0),
-                )
-            closeRun(first)
-            outcomes(first).values.toSet() shouldBe setOf("applied" to null)
-            heldBack()
-
-            // The re-read: 4711's department changed in the source (a new identity, sent); 4712's did not (settled).
-            // The verdict and its current pair differ from run 1's only in run, as_of and written_at: settled.
-            clock.now = t0.plus(Duration.ofHours(1))
-            val again =
-                prepare(
-                    { run ->
-                        planned(
-                            listOf(verdict(run, "4711", "hold_sales"), heldFor("4711", "AR"), heldFor("4712", "Sales")),
-                            keys = listOf("4711"),
-                        )
-                    },
-                    program = "P",
-                    port = window(clock.instant()),
-                )
-            closeRun(again)
-            val settled = "skipped" to RowOutcome.SETTLED
-            outcomes(again) shouldBe
-                mapOf(
-                    Triple("er.entity.release_order_verdict", "4711", "insert") to settled,
-                    Triple("er.entity.order", "4711", "update") to ("applied" to null),
-                    Triple("er.entity.order", "4712", "update") to settled,
-                    Triple("er.entity.release_order_verdict_current", "4711", "delete") to settled,
-                    Triple("er.entity.release_order_verdict_current", "4711", "insert") to settled,
-                )
-
-            // A changed verdict is a new identity, and so is the current delete before it: the pair is resent whole.
-            heldBack()
-            clock.now = clock.now.plus(Duration.ofHours(1))
-            val third =
-                prepare(
-                    { run -> planned(listOf(verdict(run, "4711", "release"))) },
-                    program = "P",
-                    port = window(clock.instant()),
-                )
-            closeRun(third)
-            outcomes(third).values.toSet() shouldBe setOf("applied" to null)
-        }
-
-        "a held group an operator rejected is not held, nor asked, again on the re-read" {
-            val t0 = clock.instant()
-            val plan = { _: UUID ->
-                planned(
-                    hold("4711").map { it.copy(group = key("4711")) } + release("4712"),
-                    listOf(listOf(0, 1)),
-                    keys = emptyList(),
-                )
-            }
-            val first = prepare(plan, program = "P", port = window(t0))
-            closeRun(first)
-            ledger.findRun(first)?.status shouldBe RunStatus.WAITING
-            ledger.decideHeld(first, key("4711"), "reject", "olga")
-            ledger.findRun(first)?.status shouldBe RunStatus.CLOSED
-            heldBack()
-
-            clock.now = t0.plus(Duration.ofHours(1))
-            val again =
-                prepare(plan, program = "P", port = window(clock.instant()))
-            closeRun(again)
-            // The rejected rows settle at the close (no group waits); 4712's release was applied by run 1.
-            ledger.findRun(again)?.status shouldBe RunStatus.CLOSED
-            outcomes(again).values.toSet() shouldBe setOf("skipped" to RowOutcome.SETTLED)
-            writesEntry(again).let {
-                it["held"] shouldBe null
-                it["settled"] shouldBe JsonPrimitive(3)
-            }
-        }
-
-        "a value that went A → B → A is re-applied — only the latest write of a key settles" {
-            fun heldFor(department: String) =
-                ApplyRow(
-                    1,
-                    "er.entity.order",
-                    "update",
-                    key("4711"),
-                    set = buildJsonObject { put("held_for", department) },
-                )
-            for ((i, department) in listOf("Sales", "AR", "Sales").withIndex()) {
-                clock.now = clock.now.plus(Duration.ofHours(1))
-                val id =
-                    prepare(
-                        { planned(listOf(heldFor(department)), keys = emptyList()) },
-                        program = "P",
-                        port = window(clock.instant()),
-                    )
-                closeRun(id)
-                withClue("run ${i + 1}: $department") {
-                    outcomes(id).values.single() shouldBe ("applied" to null)
-                }
-                heldBack()
-            }
-        }
-
-        "a current key whose verdict went A → B → A is rewritten — the pair is not settled on the first run's" {
-            for (reason in listOf("A", "B", "A")) {
-                clock.now = clock.now.plus(Duration.ofHours(1))
-                val id =
-                    prepare(
-                        { run -> planned(listOf(verdict(run, "4711", "release", reason = reason))) },
-                        program = "P",
-                        port = window(clock.instant()),
-                    )
-                closeRun(id)
-                withClue("reason $reason") { outcomes(id).values.toSet() shouldBe setOf("applied" to null) }
-                heldBack()
-            }
-        }
-
-        "a two-route current key where one route changes keeps both rows — the pair is resent whole" {
-            fun plan(holdReason: String) =
-                { run: UUID ->
-                    planned(
-                        listOf(
-                            verdict(run, "4711", "hold_sales", reason = holdReason),
-                            verdict(run, "4711", "release", reason = "R"),
-                        ),
-                    )
-                }
-            val first = prepare(plan("A"), program = "P", port = window(clock.instant()))
-            write(first)
-            ledger.closeCommitted(first, subject)
-            heldBack()
-            clock.now = clock.now.plus(Duration.ofHours(1))
-            // Only hold_sales's row changes; release's is as run 1 wrote it.
-            val again = prepare(plan("A2"), program = "P", port = window(clock.instant()))
-            write(again)
-            ledger.closeCommitted(again, subject)
-            val current = "er.entity.release_order_verdict_current"
-            ledger
-                .readRunBatch(again, subject)
-                .let { b -> b.rows.filter { it.entity == current }.map { b.status(it.seq).status } } shouldBe
-                listOf("applied", "applied", "applied")
-        }
-
-        "a settlement carries on — a run overlapping only the settling one asks no rejection again" {
-            val t0 = clock.instant()
-            val plan = { _: UUID ->
-                planned(
-                    hold("4711").map { it.copy(group = key("4711")) } + release("4712"),
-                    listOf(listOf(0, 1)),
-                    keys = emptyList(),
-                )
-            }
-            val first = prepare(plan, program = "P", port = window(t0))
-            closeRun(first)
-            ledger.decideHeld(first, key("4711"), "reject", "olga")
-            heldBack()
-            // Run 2 overlaps run 1 and settles all three rows (the group's by run 1's rejection).
-            val t1 = t0.plus(Duration.ofHours(1))
-            clock.now = t1
-            val second = prepare(plan, program = "P", port = window(t1))
-            closeRun(second)
-            outcomes(second).values.toSet() shouldBe setOf("skipped" to RowOutcome.SETTLED)
-            // Run 3 reads [t0, t2): it overlaps run 2's [epoch, t1) but not run 1's [epoch, t0).
-            sql("UPDATE automation.program_windows SET last_to = '$t0' WHERE program = 'P'")
-            clock.now = t1.plus(Duration.ofHours(1))
-            val third =
-                prepare(
-                    plan,
-                    program = "P",
-                    port = Watermark.port(t0, clock.instant(), listOf("day"), watermark = true),
-                )
-            closeRun(third)
-            ledger.findRun(third)?.status shouldBe RunStatus.CLOSED
-            outcomes(third).values.toSet() shouldBe setOf("skipped" to RowOutcome.SETTLED)
-            // The original decision is carried, not just "settled": the group's rows name run 1's rejection.
-            rows(
-                "SELECT br.op, br.row -> 'settled_by' ->> 'run', br.row -> 'settled_by' ->> 'status', " +
-                    "br.row -> 'settled_by' ->> 'error' FROM automation.batch_rows br " +
-                    "JOIN automation.batches b ON b.id = br.batch WHERE b.run = '$third' ORDER BY br.seq",
-            ) shouldBe
-                listOf(
-                    listOf("update", "$first", "skipped", RowOutcome.REJECTED),
-                    listOf("transition", "$first", "skipped", RowOutcome.REJECTED),
-                    listOf("transition", "$first", "applied", null),
-                )
-        }
-
-        "a held row committed after a debug replay is the later write — the replay's value is resent" {
-            lateCommit()
-            val again =
-                prepare(
-                    { planned(listOf(heldFor("AR")), keys = emptyList()) },
-                    program = "P",
-                    port = window(clock.instant()),
-                )
-            closeRun(again)
-            outcomes(again).values.single() shouldBe ("applied" to null)
-        }
-
-        "the mirror case, the late-committed held value is the one that settles the re-read" {
-            lateCommit()
-            val again =
-                prepare(
-                    { planned(listOf(heldFor("Sales")), keys = emptyList()) },
-                    program = "P",
-                    port = window(clock.instant()),
-                )
-            closeRun(again)
-            outcomes(again).values.single() shouldBe ("skipped" to RowOutcome.SETTLED)
-        }
-
-        "rows a run applied before it failed close-deadline-exceeded settle the re-read" {
-            val t0 = clock.instant()
-            val first =
-                prepare(
-                    { run -> planned(listOf(verdict(run, "4711", "release"))) },
-                    program = "P",
-                    port = Watermark.port(Watermark.EPOCH, t0, listOf("day"), watermark = true),
-                )
-            write(first)
-            // The close comes too late: the run applied its rows, never sealed, and the sweep abandons it.
-            clock.now = ledger.applyState(first, subject).deadline
-            shouldThrow<AutomationException> { ledger.closeCommitted(first, subject) }.code shouldBe
-                ErrorCode.CLOSE_DEADLINE_EXCEEDED
-            clock.now = clock.now.plus(Duration.ofHours(1))
-            ledger.abandonExpiredRuns() shouldContain first
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
-
-            val again =
-                prepare(
-                    { run -> planned(listOf(verdict(run, "4711", "release"), release("4712"))) },
-                    program = "P",
-                    port = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true),
-                )
-            closeRun(again)
-            val batch = ledger.readRunBatch(again, subject)
-            val outcome = batch.statuses.associate { it.seq to (it.status to it.error) }
-            batch.rows
-                .filter { (it.key!!["order_number"] as JsonPrimitive).content == "4711" }
-                .map { outcome.getValue(it.seq) }
-                .toSet() shouldBe setOf("skipped" to RowOutcome.SETTLED)
-            Watermark.lastTo("P", listOf("day")) shouldBe clock.instant()
-        }
-
         // ---- a run abandoned after it wrote ----
 
-        fun held4711() = planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList())
+        fun held4711() = planned(hold("4711"), listOf(listOf(0, 1)))
 
         /** Past the run's budget and its grace: the next sweep, or a claim of its key, abandons it. */
         fun expire() {
             clock.now = clock.now.plus(Duration.ofHours(1))
         }
 
-        /** A wet run whose rows went out in time and whose close came too late: `evaluated`, the batch `preview`. */
+        /** A run whose two rows were applied in time and whose close never came. */
         fun stranded(idempotencyKey: String? = null): UUID {
-            val id = prepare({ held4711() }, idempotencyKey = idempotencyKey)
-            write(id)
-            clock.now = ledger.applyState(id, subject).deadline
-            shouldThrow<AutomationException> { ledger.closeCommitted(id, subject) }.code shouldBe
-                ErrorCode.CLOSE_DEADLINE_EXCEEDED
+            val id = prepare(held4711(), idempotencyKey = idempotencyKey)
+            record(id, 1, "applied")
+            record(id, 2, "applied", history = "applied")
             expire()
             return id
         }
@@ -807,15 +212,6 @@ class RecordedWritesSpec :
             .sections[name]
             .orEmpty()
             .map { it.payload }
-
-        fun batchOf(id: UUID) =
-            transaction {
-                Runs
-                    .selectAll()
-                    .where { Runs.id eq id }
-                    .single()[Runs.batchId]
-                    .toString()
-            }
 
         fun closures(id: UUID) =
             section(id, "automation").filter { it.jsonObject["event"] == JsonPrimitive("abandoned") }
@@ -833,7 +229,7 @@ class RecordedWritesSpec :
             id: UUID,
             reason: String,
         ): String {
-            val run = transaction { Runs.selectAll().where { Runs.id eq id }.single() }
+            val run = storedRun(id)
             val counts =
                 listOf("rows", "applied", "failed", "skipped", "unknown", "unsent", "held")
                     .joinToString(" ") { "$it=${writesEntry(id)[it] ?: 0}" }
@@ -850,10 +246,10 @@ class RecordedWritesSpec :
         }
 
         "a run the clock abandons after its rows were applied seals a writes entry that counts them" {
-            val unsent = prepare({ held4711() })
+            val unsent = prepare(held4711())
             val id = stranded()
             ledger.abandonExpiredRuns() shouldContain id
-            ledger.findRun(id)?.status shouldBe RunStatus.ABANDONED
+            runStatus(id) shouldBe RunStatus.ABANDONED
             writesEntry(id) shouldBe
                 Json.parseToJsonElement(
                     """
@@ -890,39 +286,32 @@ class RecordedWritesSpec :
                     set = buildJsonObject { put("way", "credit") },
                 )
             val id =
-                prepare({
+                prepare(
                     planned(
                         (1..5).map(::line) +
                             (1..6).map { release("T$it") } +
                             (1..3).map { release("H$it").copy(group = group) },
-                        keys = emptyList(),
-                    )
-                })
-            val batch = ledger.applyState(id, subject).batch
+                    ),
+                )
             // Row 4 is in flight, row 5 never left, rows 12 and 13 wait for a decision; row 14 of their group did leave.
-            ledger.beginApply(batch, listOf(4))
-            ledger.recordApply(
-                batch,
-                listOf(
-                    RowOutcome(1, "applied"),
-                    RowOutcome(2, "failed", "no-row"),
-                    RowOutcome(3, "skipped", RowOutcome.SETTLED),
-                    RowOutcome(6, "applied", history = "applied"),
-                    RowOutcome(7, "applied", "history-failed: door-transport", history = "failed"),
-                    RowOutcome(8, "applied", "history-unknown-outcome: door-transport", history = "unknown"),
-                    RowOutcome(9, "applied", history = RowOutcome.HISTORY_PENDING),
-                    RowOutcome(10, "staged", RowOutcome.UNKNOWN),
-                    RowOutcome(11, "failed", RowOutcome.STALE_STATE),
-                    RowOutcome(14, "applied"),
-                ),
-            )
+            sent(id, 4)
+            record(id, 1, "applied")
+            record(id, 2, "failed", "no-row")
+            record(id, 3, "skipped", "settled")
+            record(id, 6, "applied", history = "applied")
+            record(id, 7, "applied", "history-failed: door-transport", history = "failed")
+            record(id, 8, "applied", "history-unknown-outcome: door-transport", history = "unknown")
+            record(id, 9, "applied", history = "pending")
+            record(id, 10, "staged", "unknown-outcome")
+            record(id, 11, "failed", "stale-state")
+            record(id, 14, "applied")
             expire()
             ledger.abandonExpiredRuns() shouldContain id
             val entry = writesEntry(id)
             entry shouldBe
                 Json.parseToJsonElement(
                     """
-                    {"event": "abandoned", "batch": "$batch", "state": "deadline-exceeded",
+                    {"event": "abandoned", "batch": "${batchOf(id)}", "state": "deadline-exceeded",
                      "rows": 14, "applied": 6, "failed": 2, "skipped": 1, "unknown": 2, "unsent": 1,
                      "held": 2, "groups": 1, "staleState": 1, "settled": 1, "reconciled": 0,
                      "history": {"applied": 1, "failed": 1, "unknown": 2},
@@ -939,12 +328,12 @@ class RecordedWritesSpec :
             logged(id).substringAfter("started=").substringAfter(" ") shouldBe
                 "rows=14 applied=6 failed=2 skipped=1 unknown=2 unsent=1 held=2"
             // The rows themselves are not touched: the unanswered history request still reads as pending.
-            ledger.readRunBatch(id, subject).status(9).history shouldBe RowOutcome.HISTORY_PENDING
+            ledger.readRunBatch(id, subject).status(9).history shouldBe "pending"
         }
 
         "a run with one row in flight and none applied is sealed too: that row may have been written" {
-            val id = prepare({ held4711() })
-            ledger.beginApply(ledger.applyState(id, subject).batch, listOf(1, 2))
+            val id = prepare(held4711())
+            sent(id, 1, 2)
             expire()
             ledger.abandonExpiredRuns() shouldContain id
             sealedOnce(id)
@@ -953,8 +342,8 @@ class RecordedWritesSpec :
         }
 
         "an abandoned run that sent nothing, or only planned, keeps its protocol as it was" {
-            val unsent = prepare({ held4711() })
-            val dry = prepare({ held4711() }, dryRun = true)
+            val unsent = prepare(held4711())
+            val dry = prepare(held4711(), dryRun = true)
             val before = listOf(unsent, dry).map { ledger.readProtocol(it, subject).sections }
             expire()
             ledger.abandonExpiredRuns().toSet() shouldBe setOf(unsent, dry)
@@ -976,7 +365,7 @@ class RecordedWritesSpec :
                     ),
                 ) as Claim.Claimed
             claim.abandoned shouldBe old
-            ledger.findRun(old)?.status shouldBe RunStatus.ABANDONED
+            runStatus(old) shouldBe RunStatus.ABANDONED
             sealedOnce(old)
             writesEntry(old)["applied"] shouldBe JsonPrimitive(2)
             ledger.abandonExpiredRuns() shouldBe emptyList()
@@ -988,9 +377,8 @@ class RecordedWritesSpec :
         }
 
         "a claim that waited for the old run's lock counts what was recorded meanwhile" {
-            val old = prepare({ held4711() }, idempotencyKey = "engine:waited")
-            val batch = ledger.applyState(old, subject).batch
-            ledger.beginApply(batch, listOf(1, 2))
+            val old = prepare(held4711(), idempotencyKey = "engine:waited")
+            sent(old, 1, 2)
             expire()
             val pool = Executors.newSingleThreadExecutor()
             try {
@@ -1017,7 +405,7 @@ class RecordedWritesSpec :
                             rows("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") shouldBe
                                 listOf(listOf("1"))
                         }
-                        ledger.recordApply(batch, listOf(RowOutcome(1, "applied"), RowOutcome(2, "applied")))
+                        listOf(1, 2).forEach { record(old, it, "applied") }
                         c.rollback()
                         waiting
                     }
@@ -1029,27 +417,12 @@ class RecordedWritesSpec :
             }
         }
 
-        "the caller of a sealed abandoned run still hears run-abandoned, and a late close appends nothing" {
-            val id = stranded()
-            ledger.abandonExpiredRuns() shouldContain id
-            shouldThrow<AutomationException> { ledger.checkRunExecution(id, subject) }.code shouldBe
-                ErrorCode.RUN_ABANDONED
-            val sealed = ledger.readProtocol(id, subject).sections
-            shouldThrow<IllegalRunTransition> { ledger.closeCommitted(id, subject) }
-            // A writer that stalled past the sweep keeps its outcome in the batch; the sealed entry is a snapshot.
-            ledger.recordApply(UUID.fromString(batchOf(id)), listOf(RowOutcome(1, "failed", "door-transport")))
-            ledger.readRunBatch(id, subject).status(1).status shouldBe "failed"
-            ledger.readProtocol(id, subject).sections shouldBe sealed
-        }
-
         "one batch with unreadable row evidence does not hold up the other runs of a sweep" {
-            val odd = prepare({ held4711() })
-            val good = prepare({ held4711() })
+            val odd = prepare(held4711())
+            val good = prepare(held4711())
             for (id in listOf(odd, good)) {
-                ledger.recordApply(
-                    ledger.applyState(id, subject).batch,
-                    listOf(RowOutcome(1, "applied"), RowOutcome(2, "applied", history = "applied")),
-                )
+                record(id, 1, "applied")
+                record(id, 2, "applied", history = "applied")
             }
             sql("UPDATE automation.batch_rows SET row = '\"text\"' WHERE batch = '${batchOf(odd)}' AND seq = 1")
             sql(
@@ -1063,30 +436,13 @@ class RecordedWritesSpec :
             writesEntry(good).getValue("history").jsonObject["applied"] shouldBe JsonPrimitive(1)
         }
 
-        "an abandoned run leaves the watermark where it was, and the next window reads the range again" {
-            val port = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true)
-            val id = prepare({ held4711() }, program = "P", port = port)
-            write(id)
+        "an abandoned run that fired no route keeps its on_route protocol" {
+            val id = prepare(held4711(), protocol = "on_route", routeRows = 0)
+            listOf(1, 2).forEach { record(id, it, "applied") }
             expire()
             ledger.abandonExpiredRuns() shouldContain id
             sealedOnce(id)
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
-            val next = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true)
-            ledger.findRun(prepare({ held4711() }, program = "P", port = next))?.status shouldBe RunStatus.EVALUATED
-        }
-
-        "an on_route protocol is dropped at a close without a route, and kept when the run was abandoned" {
-            val closed = prepare({ held4711() }, protocol = "on_route", routeRows = 0)
-            write(closed)
-            ledger.closeCommitted(closed, subject).status shouldBe "closed"
-            section(closed, "writes") shouldBe emptyList()
-
-            val abandoned = prepare({ held4711() }, protocol = "on_route", routeRows = 0)
-            write(abandoned)
-            expire()
-            ledger.abandonExpiredRuns() shouldContain abandoned
-            sealedOnce(abandoned)
-            section(abandoned, "decision").size shouldBe 1
+            section(id, "decision").size shouldBe 1
         }
 
         "a sweep passes over a run whose row another transaction holds, and seals it on the next pass" {
@@ -1131,7 +487,7 @@ class RecordedWritesSpec :
                 } finally {
                     pool.shutdownNow()
                 }
-                ledger.findRun(old)?.status shouldBe RunStatus.ABANDONED
+                runStatus(old) shouldBe RunStatus.ABANDONED
                 sealedOnce(old)
             }
         }
@@ -1145,35 +501,27 @@ class RecordedWritesSpec :
 
         "a run waiting on held groups fails at the first sweep: its undecided rows are rejected" {
             val t0 = clock.instant()
-            val plan = { _: UUID ->
-                planned(
-                    group("4711", hold("4711")) + group("4713", hold("4713")) + group("4714", hold("4714")) +
-                        release("4712") + release("4715"),
-                    listOf(listOf(0, 1), listOf(2, 3), listOf(4, 5)),
-                    keys = emptyList(),
+            val id =
+                prepare(
+                    planned(
+                        group("4711", hold("4711")) + group("4713", hold("4713")) + group("4714", hold("4714")) +
+                            release("4712") + release("4715"),
+                        listOf(listOf(0, 1), listOf(2, 3), listOf(4, 5)),
+                    ),
                 )
-            }
-            val port = Watermark.port(Watermark.EPOCH, t0, listOf("day"), watermark = true)
-            val id = prepare(plan, program = "P", port = port)
-            // 4715 holds the watermark, so the waiting run holds the window.
-            closeRun(id) { if (order(it) == "4715") RowOutcome(it.seq, "failed", "door-transport") else null }
-            ledger.findRun(id)?.status shouldBe RunStatus.WAITING
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
-            ledger.decideHeld(id, key("4713"), "reject", "olga")
-            // A commit of 4714 was interrupted: its first row may have been written, its second never left.
-            val batch = UUID.fromString(batchOf(id))
-            ledger.beginApply(batch, listOf(5))
+            record(id, 7, "applied")
+            record(id, 8, "failed", "door-transport")
+            OldRuns.close(id, "held", t0)
+            val batch = batchOf(id)
+            // 4713 was decided; a commit of 4714 was interrupted: its first row may have been written, its second never left.
+            val decision = Json.parseToJsonElement("""{"decision":"reject","at":"$t0","by":"olga"}""")
+            for (seq in 3..4) OldRuns.outcome(batch, seq, "skipped", "rejected", mapOf("decided" to decision))
+            sent(id, 5)
             val seals = seals(id)
             val decided = ledger.readRunBatch(id, subject).statuses.filter { it.seq in 3..4 }
 
-            fun next(): UUID {
-                val port = Watermark.port(Watermark.EPOCH, clock.instant(), listOf("day"), watermark = true)
-                return prepare(plan, program = "P", port = port)
-            }
-            clock.now = t0.plus(Duration.ofSeconds(1))
-            shouldThrow<AutomationException> { next() }.code shouldBe ErrorCode.WINDOW_OPEN
-
             // No clock of its own: the run is one second old.
+            clock.now = t0.plus(Duration.ofSeconds(1))
             ledger.failWaitingRuns() shouldBe listOf(id)
             transaction {
                 val run = Runs.selectAll().where { Runs.id eq id }.single()
@@ -1181,7 +529,7 @@ class RecordedWritesSpec :
                 run[Runs.endedAt]!!.toInstant() shouldBe clock.now
                 run[Runs.error].toString() shouldBe """{"code":"held-undecided"}"""
             }
-            val rejected = "skipped" to RowOutcome.REJECTED
+            val rejected = "skipped" to "rejected"
             val statuses = ledger.readRunBatch(id, subject).statuses
             statuses.sortedBy { it.seq }.map { it.status to it.error } shouldBe
                 listOf(
@@ -1189,7 +537,7 @@ class RecordedWritesSpec :
                     rejected,
                     rejected,
                     rejected,
-                    "staged" to RowOutcome.IN_FLIGHT,
+                    "staged" to "in-flight",
                     rejected,
                     "applied" to null,
                     "failed" to "door-transport",
@@ -1220,25 +568,17 @@ class RecordedWritesSpec :
             log.failed().single { "run=$id " in it } shouldBe
                 "waiting run failed: run=$id recipe=release_order groups=2 started=$t0"
 
-            // Neither a watermark nor a second pass.
-            Watermark.lastTo("P", listOf("day")) shouldBe Watermark.EPOCH
             ledger.failWaitingRuns() shouldBe emptyList()
-            ledger.findRun(next())?.status shouldBe RunStatus.EVALUATED
         }
 
         "a waiting run that cannot be failed is passed over, and the ones after it are failed" {
             fun waiting(order: String): UUID =
-                prepare({ planned(group(order, hold(order)), listOf(listOf(0, 1)), keys = emptyList()) }).also {
-                    closeRun(it)
-                    ledger.findRun(it)?.status shouldBe RunStatus.WAITING
+                prepare(planned(group(order, hold(order)), listOf(listOf(0, 1)))).also {
+                    OldRuns.close(it, "held", clock.now)
+                    runStatus(it) shouldBe RunStatus.WAITING
                     clock.now = clock.now.plus(Duration.ofSeconds(1))
                 }
 
-            fun sql(text: String) =
-                ds.connection.use { c ->
-                    c.autoCommit = true
-                    c.createStatement().use { it.execute(text) }
-                }
             val stuck = waiting("4711")
             val next = waiting("4713")
             sql(
@@ -1251,51 +591,33 @@ class RecordedWritesSpec :
                         "WHEN (OLD.id = '$stuck') EXECUTE FUNCTION automation.refuse_update()",
                 )
                 ledger.failWaitingRuns() shouldBe listOf(next)
-                ledger.findRun(stuck)?.status shouldBe RunStatus.WAITING
+                runStatus(stuck) shouldBe RunStatus.WAITING
             } finally {
                 sql("DROP FUNCTION automation.refuse_update() CASCADE")
             }
             ledger.failWaitingRuns() shouldBe listOf(stuck)
         }
 
-        "an interrupted hold of a verified expiry is abandoned, and none of its rows counts as applied" {
-            val plan = { _: UUID -> planned(group("4711", hold("4711")), listOf(listOf(0, 1)), keys = emptyList()) }
-            val original = prepare(plan)
-            closeRun(original)
-
-            fun expiry(task: String) =
-                prepare(
-                    { planned(hold("4711"), listOf(listOf(0, 1)), keys = emptyList()) },
-                    claim = {
-                        ledger.claimExpiredHold(
-                            original,
-                            key("4711"),
-                            buildJsonObject { put("task", task) },
-                            active = true,
-                            taskStartedAt = clock.instant(),
-                            hold =
-                                it.copy(
-                                    kind = RUN_KIND_PERFORM,
-                                    engine = EngineColumns("instance", "4711", "deployment", task, null, null),
-                                ),
-                        )
-                    },
-                )
-            val id = expiry("task-1")
-            ledger.findRun(original)?.status shouldBe RunStatus.CLOSED
+        "an interrupted hold of an expired task is abandoned, and none of its rows counts as applied" {
+            val id = prepare(held4711(), kind = RUN_KIND_PERFORM)
             // The request left, its answer never came.
-            ledger.beginApply(UUID.fromString(batchOf(id)), listOf(1, 2))
+            sent(id, 1, 2)
             ledger.abandonExpiredRuns() shouldBe emptyList()
 
             expire()
             ledger.abandonExpiredRuns() shouldBe listOf(id)
-            ledger.findRun(id)?.status shouldBe RunStatus.ABANDONED
+            runStatus(id) shouldBe RunStatus.ABANDONED
             sealedOnce(id)
             writesEntry(id).let {
                 it["applied"] shouldBe JsonPrimitive(0)
                 it["unknown"] shouldBe JsonPrimitive(2)
             }
-            outcomes(id).values.toSet() shouldBe setOf("staged" to RowOutcome.IN_FLIGHT)
+            ledger
+                .readRunBatch(id, subject)
+                .statuses
+                .map { it.status to it.error }
+                .toSet() shouldBe
+                setOf("staged" to "in-flight")
             logged(id) shouldBe lineOf(id, "deadline")
             ledger.failWaitingRuns() shouldBe emptyList()
         }

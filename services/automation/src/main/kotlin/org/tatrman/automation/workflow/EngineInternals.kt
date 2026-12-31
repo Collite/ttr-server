@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.ProcessEngineException
 import org.cibseven.bpm.engine.ProcessEngineServices
@@ -80,7 +81,8 @@ internal class EngineInternals(
     private fun renewAll() {
         try {
             inFlight.keys.forEach(::renewQuietly)
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // Only the report of a failed renewal can end here, when there is no memory for it. The next pass renews.
         }
     }
@@ -111,20 +113,27 @@ internal class EngineInternals(
     /**
      * Runs a step under its job's lock and renews the lock until the step ends. Only the jobs of steps in flight are
      * renewed: renewing all of this process's jobs would keep a failed one locked for ever.
+     *
+     * [begun]: the block is a part of what the job does after its step. As long as the lock is ours it goes on, also in a
+     * process that is stopping.
      */
     fun <T> hold(
         job: String?,
+        begun: Boolean = false,
         block: () -> T,
     ): T {
         if (job == null) return block()
         // The engine hands a job back without counting a try when it sees this exception.
-        if (!renew(job, lockTime.dividedBy(10))) {
-            throw OptimisticLockingException("the lock of job $job was lost before its step began")
+        if (!renew(job, if (begun) Duration.ZERO else lockTime.dividedBy(10))) {
+            val how = if (begun) "while it went on" else "before its step began"
+            throw OptimisticLockingException("the lock of job $job was lost $how")
         }
         inFlight.merge(job, 1, Int::plus)
         try {
             // Asked after the job is in flight: [handBack] either sees it there, or stops it here.
-            if (draining) throw OptimisticLockingException("job $job is not begun, because this replica is stopping")
+            if (draining && !begun) {
+                throw OptimisticLockingException("job $job is not begun, because this replica is stopping")
+            }
             return block()
         } finally {
             if (inFlight.computeIfPresent(job) { _, calls -> (calls - 1).takeIf { it > 0 } } == null) lost -= job
@@ -183,6 +192,7 @@ internal class EngineInternals(
                 work(c)
             }
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: it would stand in the way of the step's own end.
             log.warn("the job {} could not be {}: {}{}", job, what, e.javaClass.simpleName, e.code())
             null
@@ -196,6 +206,7 @@ internal class EngineInternals(
                 log.warn("the lock of job {} is no longer ours", job)
             }
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: the locks of the other steps are renewed all the same.
             log.warn("the lock of job {} could not be renewed: {}{}", job, e.javaClass.simpleName, e.code())
         }
@@ -314,10 +325,14 @@ internal class DrainingJobExecutor(
         acquiring = false
         // First of all: an active executor locks the job of the run's next step for itself.
         isActive = false
-        acquireJobsRunnable.stop()
-        stopJobAcquisitionThread()
-        threadPoolExecutor.queue.clear()
-        threadPoolExecutor.shutdown()
+        try {
+            acquireJobsRunnable.stop()
+            stopJobAcquisitionThread()
+        } finally {
+            // Without it no wait for the steps would ever end.
+            threadPoolExecutor.queue.clear()
+            threadPoolExecutor.shutdown()
+        }
     }
 
     /** False when a step is still in flight after [grace]. */
@@ -340,6 +355,8 @@ internal class HandBacks(
         job: String?,
         exception: Throwable?,
     ) {
+        // Here is every error of a job that no step has taken: of its entry, of an end of a run, of the engine's own commit.
+        exception?.let(EndOfMemory::tell)
         if (generateSequence(exception) { it.cause }.take(10).none { it is PlaceTaken }) {
             engine.exceptionWhileExecutingJob(job, exception)
         }

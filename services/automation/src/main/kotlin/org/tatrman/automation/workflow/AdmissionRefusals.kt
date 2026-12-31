@@ -3,6 +3,7 @@ package org.tatrman.automation.workflow
 
 import kotlinx.serialization.json.JsonObject
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.databaseError
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
@@ -36,6 +37,7 @@ class AdmissionRefusals(
                 )
             }
         } catch (e: Exception) {
+            EndOfMemory.tell(e)
             // Without the exception: the database's message can quote the key.
             log.error(
                 "automation: the refusal {} of a request could not be recorded{}",

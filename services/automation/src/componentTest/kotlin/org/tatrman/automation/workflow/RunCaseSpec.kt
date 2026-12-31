@@ -185,7 +185,7 @@ class RunCaseSpec :
         "a dry run with a read, a decision by a key, a batch and a write is a case with every answer it was given" {
             served { b ->
                 // The callback is no part of the case: its address can hold a secret.
-                val callback = """{"address": "https://shop.example/done?token=s3cret", "correlation": "c-1"}"""
+                val callback = """{"address": "https://shop.example/done/7f3a", "correlation": "c-1"}"""
                 val run = b.done(more = """$DRY, "origin": "a spec", "callback": $callback""")
                 val sealed =
                     b.rig.runs
@@ -252,6 +252,38 @@ class RunCaseSpec :
                     case.at("result").jsonObject.forEach { (name, value) -> value shouldBe sealed.getValue(name) }
                     case.at("result", "status") shouldBe json("\"partial\"")
                     case.at("result", "returned", "route") shouldBe json("\"active\"")
+                }
+            }
+        }
+
+        "the set that a decision is given stands in the case under the step that read it, and there alone" {
+            val rows = parts().rows.toList() + (AGREED to listOf(listOf(5L, false)))
+            for (keyed in listOf(false, true)) {
+                WorkflowRig.reset()
+                if (keyed) {
+                    dir.resolve(WorkflowBundles.manifest("decide_given")).let {
+                        it.writeText(
+                            it.readText().replace(
+                                Regex("\"key\": *\\{ *}"),
+                                "\"key\": {\"block_id\": \"lines.block_id\"}",
+                            ),
+                        )
+                    }
+                }
+                served(PartsDoor(*rows.toTypedArray())) { b ->
+                    val run = b.done(GIVEN, """{"order": 3}""", id = "given-$keyed")
+                    val (status, text) = b.case(run)
+                    withClue(text) {
+                        status shouldBe "200"
+                        json(text).at("responses", "lines") shouldBe
+                            json("""{"rows": [{"block_id": 5, "short_quantity": 2}]}""")
+                        val reads = json(text).at("responses", "verdicts", "reads").jsonObject
+                        reads.values.single() shouldBe
+                            json("""[{"block_id": 5, "substitute_agreed": false}]""")
+                        "${json(text).at("result", "decisions")}" shouldContain "2 pieces short"
+                    }
+                    b.rig.execute("UPDATE automation.runs SET staging_released_at = clock_timestamp()")
+                    b.case(run).first shouldBe "410 staging-released"
                 }
             }
         }
@@ -514,7 +546,7 @@ class RunCaseSpec :
             }
         }
 
-        "a batch whose rows were not kept has no case, and neither has a run that asked an LLM" {
+        "a batch whose rows were not kept has no case, nor one whose record does not say what an LLM answered" {
             served { b ->
                 fun with(
                     more: String,
@@ -532,9 +564,10 @@ class RunCaseSpec :
                 }
                 with("""{"inputsRef": {"notKept": true, "why": "too large"}}""", "large").first shouldBe
                     "409 inputs_not_kept"
-                val (status, text) = with("""{"llmCalls": [{"relation": "typing", "asked": []}]}""", "typed")
-                status shouldBe "409 case_not_available"
-                text shouldContain "the step decide asked an LLM"
+                // What is left of the calls names the relation that an LLM answered.
+                val calls = """[{"relation": "typing", "call": "order_remark_type", "form": "sha256:0"}]"""
+                with("""{"llmCalls": {"notKept": true, "bytes": 2000000, "calls": $calls}}""", "typed").first shouldBe
+                    "409 inputs_not_kept"
             }
         }
 
@@ -629,6 +662,8 @@ private const val SLOT = "model/maya/1"
 private const val DRY = """, "dryRun": true"""
 private const val TRY = """"workflow": "try_block""""
 private const val ONE = """"workflow": "one_of_a_set""""
+private const val GIVEN = """"workflow": "decide_given""""
+private val AGREED = listOf("block_id", "substitute_agreed")
 private const val CHECKED = """"workflow": "checked_block""""
 private const val STATE = """"recipe": "still_blocked""""
 
@@ -645,4 +680,5 @@ private val WORLD =
     def deployment tried { workflow: try_block, run_as: caller }
     def deployment one { workflow: one_of_a_set, run_as: caller }
     def deployment checked { workflow: checked_block, run_as: caller }
+    def deployment given { workflow: decide_given, run_as: caller }
     """

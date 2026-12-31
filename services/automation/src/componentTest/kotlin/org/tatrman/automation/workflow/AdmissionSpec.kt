@@ -207,7 +207,6 @@ class AdmissionSpec :
                     "workflow_unknown",
                     plain.copy(more = """, "deployment": "pick_payment""""),
                 ),
-                Refused("a loop", 501, "workflow_not_supported", plain.copy(workflow = "release_order", key = ORDER)),
                 Refused(
                     "on behalf of a user, and none",
                     422,
@@ -379,7 +378,8 @@ class AdmissionSpec :
             "bundle_not_loaded last" to plain,
         )) {
             "of two reasons the earlier one is the answer: $codes" {
-                served { r ->
+                // Of the workflows that are asked for, `release_order` alone has a loop.
+                served(lacking { it.kind == "for_each" }) { r ->
                     ask(Ask(chat, id = "used")).status.value shouldBe 202
                     r.rig.execute("UPDATE automation.approvals SET status = 'superseded' WHERE object = 'answer_only'")
                     r.rig.execute("DELETE FROM automation.bundle_files")
@@ -421,6 +421,25 @@ class AdmissionSpec :
                 val answer = ask(Ask(chat, more = callback("https://chat.example/")))
                 answer.code() shouldBe "callback_address_not_allowed"
                 answer.error()["detail"] shouldBe JsonObject(mapOf("delivery" to JsonPrimitive("poll")))
+            }
+        }
+
+        "a callback's address with a query is refused, and the answer says that it is the query" {
+            served {
+                val answer = ask(plain.copy(more = callback("https://process-engine.hartland.example/engine-rest?a=b")))
+                answer.status.value to answer.code() shouldBe (422 to "callback_address_not_allowed")
+                answer.error()["detail"] shouldBe JsonObject(mapOf("reason" to JsonPrimitive("query")))
+            }
+        }
+
+        "a message to a process needs the correlation that names it" {
+            served { r ->
+                for (without in listOf("", """, "correlation": null""", """, "correlation": " """")) {
+                    val more = callback("https://process-engine.hartland.example/engine-rest", without)
+                    val answer = ask(plain.copy(more = more))
+                    withClue(without) { answer.status.value to answer.code() shouldBe (400 to "bad-request") }
+                }
+                r.nothingStarted()
             }
         }
 
@@ -833,7 +852,7 @@ class AdmissionSpec :
             }
         }
 
-        "a loop is refused whatever the performers say, also in a called workflow" {
+        "a loop that cannot be carried out refuses by its path, also in a called workflow" {
             dir.manifest("ask_first") {
                 it
                     .replace(
@@ -842,11 +861,13 @@ class AdmissionSpec :
                     ).replace(dir.processKey("answer_only"), dir.processKey("release_order"))
                     .replace(dir.text("answer_only"), dir.text("release_order"))
             }
-            served { r ->
+            served(lacking { it.kind == "for_each" }) { r ->
                 val caller = ask(plain.copy(workflow = "ask_first", key = TEXTS, more = """, "deployment": "ask_a""""))
-                caller.code() shouldBe "workflow_not_supported"
+                caller.status.value to caller.code() shouldBe (501 to "workflow_not_supported")
                 caller.detail().text("step") shouldBe "answer/per_block"
                 r.nothingStarted()
+                val own = ask(plain.copy(workflow = "release_order", key = ORDER))
+                own.detail().text("step") shouldBe "per_block"
             }
         }
 
@@ -872,7 +893,7 @@ class AdmissionSpec :
             }
         }
 
-        "a step that reads a set as a whole is refused before the run, and one that reads one value of it is not" {
+        "a step that hands on a set as a whole is refused before the run, and one that reads one value of it is not" {
             val reads =
                 object : Performers by ValuePerformers {
                     override fun within(bundle: Bundle) = this
@@ -882,14 +903,16 @@ class AdmissionSpec :
                         step: WorkflowStep,
                     ) = if (step.kind in setOf("call", "decide")) null else ValuePerformers.lacks(piece, step)
                 }
+            served(reads) { ask(blocked).status.value shouldBe 202 }
+            WorkflowRig.reset()
+            dir.declare("release_blocked_order", "steps.5.in", """{"reason": {"ref": "block", "set": true}}""")
             served(reads) { r ->
-                val whole = ask(Ask(chat, workflow = "trailing_names", key = ORDER, more = PLAIN_NAMES))
+                val whole = ask(blocked)
                 whole.status.value to whole.code() shouldBe (501 to "workflow_not_supported")
-                whole.detail().text("step") shouldBe "b_"
+                whole.detail().text("step") shouldBe "answer"
                 whole.detail().text("lacks") shouldBe
-                    "it reads the set a_ as a whole, and a step can only read one value of a set yet"
+                    "it hands on the set block as a whole, and none can be yet"
                 r.nothingStarted()
-                ask(blocked).status.value shouldBe 202
             }
         }
 
@@ -1191,7 +1214,10 @@ private val PERSONAL =
     def grant { who: role.order_desk, workflow: trailing_names, as: on_behalf_of }
     """.trimEnd()
 
-private fun callback(address: String) = """, "callback": {"address": "$address"}"""
+private fun callback(
+    address: String,
+    correlation: String = ", \"correlation\": \"p-1\"",
+) = """, "callback": {"address": "$address"$correlation}"""
 
 /** Beside the compiled world's own client, grant and deployment. */
 private val MORE =

@@ -63,7 +63,7 @@ require the bearer. `{id}` is a run UUID.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness: `{"status":"UP"}`. `503 DOWN` when the workflow engine can take up no job any more, which only a restart of the service repairs ([when memory runs out](#when-memory-runs-out)); not while the service starts or stops. |
-| GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
+| GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`; `503 DOWN` too from the moment at which [the replica stops](#a-replica-that-stops). |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `previews` has the caller's own [previews](#a-trial-on-a-preview), and `"previewsIncomplete": true` stands beside it only when the preview authority gave no answer about one of them in time: ask again. `?bundle=<id>` describes a loaded preview bundle. |
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
@@ -102,7 +102,7 @@ require the bearer. `{id}` is a run UUID.
 A run is its client's: to any other client it is `404 request_unknown`, like an id that nobody has used. The run of a direct call is
 [its caller's alone](#a-direct-call), and [a trial](#a-trial-on-a-preview) is its person's alone.
 
-A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
+A run starts when every step of its workflow is of a kind this version carries out: `let`, `if` and `switch`, a `call` whose operation is of the kind `query` or `llm` or a `procedure` that writes, a `decide` with a rule set, and the ends `return` and `fail`. Any other workflow is answered `501 workflow_not_supported`. See [Who may ask for a run](#who-may-ask-for-a-run), [Values between steps](#values-between-steps), [Calls](#calls) and [Decisions](#decisions).
 
 **Queries and lists**
 
@@ -156,9 +156,32 @@ exception details and inherited diagnostic context.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
-| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
+has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
+
+**The entities without a binding** (`obligation`, `state_history`, `approvals`, the verdicts) have no schema in the model. Under
+a rule on a schema `validate` therefore refuses them, with `relation_undecided`, to every caller outside the ops roles, a
+workflow's own identity included, and so it does with a table that has the name of one of the service's own. An estate opens them
+in one of two ways: it binds the entities in its model, or it sets `ops.onlyByName = true`, which puts the word
+[`only-by-name`](validate.md#a-schema-in-which-no-connection-opens) into the rules on the three schemas.
+
+- **What must be true before you set it:** no connection of the estate opens in `automation`, `engine` or `pgmq`, by its
+  `default-schema` or by the `search_path` of its login, and no other schema of the model is bound to one of them.
+- **The entities `run` and `deployment` over `query` beside this word:** an estate can have both where the model has them on tables
+  (`def table`) and binds the schemas of these ([`db-schema`](translate.md)); then no connection has to open in them.
+- **It works on the route alone.** An estate that writes its rules itself, in `policies.fragment` of the chart or in `validate`'s
+  own values, writes the word itself.
+- **Either way opens the view `approvals` too,** to every caller without a rule against it.
+
+In the schema that `AUTOMATION_PG_SCHEMAS` names for a world, the service makes a view `approvals` onto its own table. It
+shows who approved what, and their notes. The view is read-only in the database, whichever user reads it. The ops
+policies do not cover the view, because the workflows read it under their own identity. An estate that wants it closed to
+others names it in a rule of its own, with that identity and the ops roles exempt: `exact` with `db..approvals`, for the
+model gives it no schema.
 
 **The pause**
 
@@ -223,7 +246,7 @@ harmless:
 - The same id with another content is `409 request_id_conflict`. An id is never freed, also not by a failed run: another
   try is a new request with a new id.
 
-`callback` is recorded and not called yet.
+With a `callback` the client is [sent the result](#the-callback) when the run has ended.
 
 ### Who may ask for a run
 
@@ -250,7 +273,8 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | `403 no_grant` | no `def grant` on the workflow, or on the recipe (or `*` of the same), matches the caller with the deployment's `run_as` as its `as` |
 | `409 not_approved` | a piece the run needs is not approved as it is served; `detail` has its `kind`, `name` and `fingerprint`. In a trial it is not asked of what the preview changed, except of an LLM call that [asks another model](#a-trial-on-a-preview) |
 | `422 key_invalid` | the key does not fit the workflow's declared request, or has only some of a recipe's key columns, or another name; `detail.problems` lists why. A decimal with more digits than its declaration allows does not fit (*Decimals* below) |
-| `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port), or the client's `delivery` is `poll` |
+| `422 callback_address_not_allowed` | the address is not one of the client's `callback_addresses` or under one (same scheme, host and port); or it has a query, and `detail.reason` is `query`; or the client's `delivery` is `poll`, which `detail.delivery` says |
+| `400 bad-request` | the callback of a client with `callback_format: camunda7_message` has no `correlation`; without it the message would reach any process that waits for one of its name |
 | `503 bundle_not_loaded` | the replica serves no bundle (answered before the client is looked up), or the files of the one it serves are gone; with `Retry-After` |
 | `422 bundle-invalid` | a trial, and the engine refuses a workflow file of the preview; `detail.diagnostics` names it, as the answer of a refresh does |
 
@@ -277,7 +301,8 @@ a new approval, and so does its move to another world. [What must be approved](#
 client, the caller, the code, and the request id, the name asked for and the key as far as they could be read. It is deleted after
 `retention.protocolDays`. A `401`, `503 draining` and `503 paused` leave none.
 
-**A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
+<a id="a-replica-that-stops"></a>
+**A replica that stops.** From the stop signal on, `/ready` answers `503`, and every call that is not a read is answered `503 draining` with
 `Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
 `engine.longestStepSeconds`. The replica begins no other: the jobs it holds are free for the other replicas at once, and
 they go on with its runs. A replica that is killed instead leaves its steps locked for `engine.lockSeconds`.
@@ -316,18 +341,40 @@ cannot be started again in the same process. When an error has ended it, the log
 service is restarted; Kubernetes does that after three failed probes, which the chart asks every 15 seconds by default. The runs
 go on where they were.
 
+**After its memory has run out the process ends itself.** The same error can have ended a thread of a library, such as the connection
+to `query` or the client for the LLM gateway, and later calls would hang. So once the service has met an
+`OutOfMemoryError`, in a step, a request or its own periodic work, and written down what became of it, or a thread has ended by one,
+the replica [stops](#a-replica-that-stops) as after a stop signal: the steps in flight end, among them every write that was sent, and
+then the process exits. Kubernetes starts it again, and the runs go on.
+
+- **What an operator sees:** one line at `ERROR`, `automation: the memory of this process ran out; …`, and a restart of the container
+  with the **exit code 3**. A container that Kubernetes ended for its memory limit has `OOMKilled` and 137 instead.
+- **When it comes again and again,** look for the line next to it: `run …: the memory ran out in the step …` names the run and the step.
+  Such a step is not tried again once its failure is written down, so one large step ends one replica once, as a rule. A request
+  that needs too much is answered `500` and ends a replica as such a step does. What the answer of a query may hold is bounded by
+  `query.maxLimit` and by [the size of a message](#the-size-of-a-message). When only a thread of a library met the error, standard
+  error has `Exception in thread "…" java.lang.OutOfMemoryError`, or the virtual machine's own line about it.
+  Many restarts mean many such runs or requests: make what they read smaller, lower
+  [`decide.maxHeldShare`](#configuration), which refuses a decision before the memory ends, or give the service
+  [more memory](#the-size-of-a-message).
+- **It takes** `engine.longestStepSeconds` and 30 seconds at the most. After that the process is ended even if something still hangs. While it
+  stops, `/health` stays `UP`, and until Kubernetes has seen `/ready` it still sends requests here; what is no read is answered `503 draining`.
+- **What does not end it:** the memory that DuckDB takes outside the heap for a decision, and what `query` or another service says of its own
+  memory. Those fail the step only.
+- **What it does not notice:** a connection that hangs after an error of another kind. Then only the steps that use it fail, by their `timeout`.
+
 **Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;
 another replica then enters the step too. A send that was refused, failed or never left says nothing of the other replica's send:
 the replica that sent last ends the step, and the protocol has what the other one met, as `other_entry`. The first end stands.
 
 A step that is entered after the run's deadline does not run. A run ends once, by its last step, a failed step or its
 deadline, and the first end wins. The result says `done`, `partial` or `failed`. `partial` is a run that came to
-its end and has [candidates without a route](#decisions). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
+its end and has [candidates without a route](#decisions) or [rounds of a loop that failed](#a-loop-over-a-set). A failed run names the `step`, the `kind` (`step`, `fail`, `deadline`,
 `cancelled`, `paused`, `refused_candidate` or `no_candidate`) and a `message`. `effects` lists every write that may have happened, `done_confirmed` or `done_not_confirmed`
 with `why` (`no_answer`: the answer was lost; `restart`: the process that sent it ended; `target_error`; `undeclared_code`; `deadline`: it was
 in flight when the deadline sealed the run, and no send before it had lost its answer, by a restart or otherwise; when several sends
-were lost, it is the first one's), and those that were `refused` or, in a
-dry run, `skipped`.
+were lost, it is the first one's), and those that were `refused`, that wait for [a person's approval](#a-write-that-a-person-has-to-approve)
+(`needs_approval`) or, in a dry run, were `skipped`.
 
 **What the message says.** A failure that came from outside the service, from the query service, a database, the identity provider
 or the staging store, is told by its code and the service's own sentence for it, as
@@ -423,7 +470,8 @@ The step's record in the protocol has `heldBy` and what its last send met. A dry
 dry run is held where its real run would be.
 
 **A dry run.** With `dryRun: true` in the request, or `dry_run` at the deployment, reads are made and no write is sent: its
-effect is `skipped` and the run goes on. A request can make a run dry, never the other way. What the write would have
+effect is `skipped` and the run goes on. Only a write that [a person has to approve](#a-write-that-a-person-has-to-approve) ends the
+run, or its round of a loop, in a dry one as in any other. A request can make a run dry, never the other way. What the write would have
 answered is null, so a `return` that requires it fails the run. In the protocol the steps after a skipped write have
 `afterSkippedWrite`.
 
@@ -482,6 +530,8 @@ The client that asked for a run can cancel it, by its run id or by its own reque
 that run starts**, on any replica. The answer comes at once and the run ends a little later:
 
 - A write that was already sent is not recalled. Its step runs to its end, and `effects` says what became of the write.
+- The verdicts of a `decide` that is under way when the cancel comes can still be written to
+  [the verdict table](#the-verdict-table), once: they belong to that step and not to a write of the workflow. They are not sent again.
 - No later step is entered. The run ends `failed` with the kind `cancelled`, also when no step was left to run: a cancelled run
   never ends `done`. So a failed run can have a write that is `done_confirmed`.
 - Until then both reads answer as the cancel did, with `"cancelled": true`.
@@ -501,6 +551,53 @@ send it again.
 says who was let in: the principals and roles of the caller and of the user who takes part, the mode, the first
 grant in the model's order that matched (`"workflow": "*"` for a grant on every workflow), the deployment as the model declares it,
 and the run's deadline and whether it is dry. Neither has a token. [Who reads them](#the-protocol-of-a-workflow-run).
+
+### The callback
+
+A client whose `delivery` is `callback` can name an address in its request: `"callback": {"address": "…", "correlation": "…"}`. When the
+run has ended, however it ended, its result is sent there. A cancelled, a failed and a dry run are sent too; a client reads `status` and
+`dryRun`, and `effects` as well: a run that is `done` can have ended at a write that waits for approval (`needs_approval`). A trial and
+a direct call take no callback.
+
+**The result comes at least once.** It is stored for sending in the transaction that ends the run, so neither a stop nor a crash of a
+replica loses it. After a crash it can come twice, **with the same `X-Ttr-Delivery`: drop what you have had already.** The result stays
+readable at `/automation/requests/{runId}` in any case.
+
+| `callback_format` | What is sent |
+|---|---|
+| `webhook` | `POST <address>` with the whole result as JSON, and `correlation` in it when the request had one. The headers `X-Ttr-Run-Id` and `X-Ttr-Delivery` name the run and the delivery. Any `2xx` is taken for delivered |
+| `camunda7_message` | `POST <address>/message`, the message `callback_message` of the REST API of Camunda 7: the `address` is that API's root, as `https://…/engine-rest`. `correlation` is the `processInstanceId`, or the `businessKey` with `correlate_by: business_key`. It sets the process variables `ttr_run_id`, `ttr_status` and `ttr_result`, the whole result as type `Json`, for which the receiving engine needs its Spin plugin |
+
+- **When it is tried again.** After every other answer, a `400` too, because a process may not have reached its waiting step yet; after a
+  redirect, which is never followed; and when no answer has begun within 10 s. The first pause is 5 s, and each further one twice as long,
+  up to 15 minutes. `callbacks.windowHours` after the run's end it is given up, but not before it was tried once, however long no replica
+  ran; an attempt during which the replica itself ended does not count for that, one that sent nothing for want of its credential does. A
+  replica makes at most four calls at once, and two to one client.
+- **When it is given up at once.** The client is read from the served bundle at each attempt, and a replica on which the one that is served
+  now does not load sends nothing. It is not sent any more when the model no longer has the client, no longer gives it callbacks or no
+  longer allows the address, and when the client's credential may not be sent.
+- **When its replica does not survive it.** A replica whose memory runs out while it sends a result ends itself and is started again. The
+  result is tried again after the usual pause, and from then on alone: while it is out its replica sends nothing else. So is every result
+  that was out when a replica ended. After the fifth time in a row that its replica ended while it was sent alone it is given up, also
+  before the window is over. The client still finds it at `/automation/requests/{runId}`.
+- **The credential.** `callback_credential` names a `TTR_CONN_<NAME>` of the service: `<user>:<password>` is sent as basic, a value that
+  begins with `Bearer ` as it stands, any other without a colon as a bearer token. **Only a credential that is named in
+  `callbacks.credentials` is ever sent**, because the model names both the address and the credential; one that is named there may go to
+  every address the model allows. A client with another one is not called back, not without the credential either, and the warnings of the
+  refresh name it. A client without a `callback_credential` is sent its results without an `Authorization`. While an allowed one is not set,
+  the result waits and is tried again. The value is in no log and in no protocol.
+- **The address** has no query, for it is stored and shown to operators. The certificate of an `https` address is always checked: one of
+  a private authority must be in the trust store of the service's Java. **To an `http` address, which the model may allow, the result and the
+  credential travel readable:** use one only inside a network you trust. Where a network policy limits what leaves the pod, let these
+  addresses through.
+- **What an operator sees.** Each attempt is an entry `callback` in the section `addendum` of the run's protocol, with the status or
+  the reason, never with the receiver's own words. The table `automation.outbox` has one row for each such run with its `state`
+  (`pending`, `delivered`, `undelivered`), its `attempts` and its `last_error`. The gauges `automation_callbacks_pending` and
+  `automation_callbacks_undelivered` count the rows of the whole ledger, and every replica reports the same numbers.
+- **[The pause](#the-pause) does not hold a callback.** A replica that is stopping takes no new one and lets its calls end.
+- **Runs of an older version** are not sent: neither those that ended before the update nor one that an old replica ends during it. Fetch
+  their results. One that began before it and ends after it is sent, but not to an address with a query, nor to a Camunda 7 process
+  without a `correlation`: it is `undelivered` at once.
 
 ### The pause
 
@@ -534,8 +631,13 @@ does not have and a value of a step that did not run are null.
 - **One value of a set.** A step may read one column of a set of rows as a single value, `block.block_type` for one. No row gives
   null, and one row gives its value. **More than one row fails the step that reads it**: the message names the value, the step that
   answered the set and the number of rows. The rows are read from the staging store at that moment. When they are no longer kept
-  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline. A set as a whole cannot be read by a step yet, and a workflow that
-  does so is not admitted.
+  (`retention.stagingHours`), or what is stored is broken, the step fails at once. When the store does not answer, the step is tried again until the run's deadline.
+- **A whole set.** A `let`, an `if` and a `switch` may read a set as a table, for one `count(*) FROM lines`. The table has the columns and
+  types that the operation declares, also when the set has no row. The rows are read from the staging store like one value. All the sets
+  of one expression may hold in memory what [one decision](#large-decisions) may, and a larger one fails the step; a large one waits for the
+  place of a large decision. The protocol has the set's reference and its number of rows, and none of the rows. A
+  [`decide` whose recipe is given a set](#a-decision-over-a-set) reads one too. To hand a set on as a whole to a `do` or a `call` is not
+  possible yet, and a workflow that does so is not admitted.
 - **`let`, `if`, `switch`.** The expression is the SQL the compiler wrote, evaluated in a DuckDB database of its own, in memory,
   that reaches no file. An `if` without a true answer takes its `else`. A `switch` takes the first case with the same value, else its
   `else`; null is equal to no case.
@@ -564,8 +666,7 @@ The branch a step took is kept with its answer, so a step that is entered again 
 
 ### A workflow that runs another
 
-A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn. A `do` inside a loop is
-not carried out yet, as no loop is.
+A `do` runs another workflow of the same bundle as a part of the run, and that one may run others in turn.
 
 - **The path.** A step of the called workflow stands under the step that runs it: `answer/message` is the step `message` of the
   workflow that the step `answer` runs. Results, failures, the protocol, `why` and `automation.effects` all name it so. In the address of
@@ -580,6 +681,32 @@ not carried out yet, as no loop is.
 - **The deadline, the cancel and the pause** are the run's, and hold inside as they do outside.
 - **In the protocol** the `do` has an entry when it ends, with the `inputs` it gave. `unread` has the ones that could not be read, each
   with the reason, and `failedAt` the path of what failed inside.
+
+### A loop over a set
+
+A `for each` carries out its steps once for each row of a set, one round after the other, in the order of the rows.
+
+- **The path.** `per_block[2]/release` is the step `release` in the third round of the loop `per_block`: rounds are counted from 0. A loop
+  without a name has the one the compiler gives it, `for_each_1`. In the address of `why`, `[` and `]` are written `%5B` and `%5D`. A write
+  has a key of its own in each round. A round that is entered again, after a restart for one, does not send again what was answered.
+- **The item** is the round's row. A step names a column of it, `block.block_id`, also in a loop inside the loop. It is read from the staging
+  store when the step reads it, so an item that cannot be read fails that step.
+- **What a round came to.** A step that fails, a `fail` and a failed `do` end their round, and the next one begins. In `rounds` of the
+  result each has its loop as `step`, its number as `round`, its `item` and its `outcome`: `done`, `failed`, or `partial` when a candidate in it was
+  refused or a round of a loop inside it failed. A failed one also has `failedAt`, the path of what failed; it is absent when the
+  deadline met the round while a step of it waited for an answer. `effects`, `decisions` and `refused` have the entries of all
+  rounds.
+- **What the loop came to.** When some rounds failed, the run goes on and ends `partial`. **When every round failed, the loop fails, and the
+  run ends there:** `failure` names the loop, how many rounds it had, and what failed in the first one. A set without rows gives no
+  round, and the loop succeeds.
+- **What the caller sees of an item.** Only the columns that the steps of the loop name; `{}` when they name none, or when the item could not be
+  read. The whole row is in the protocol, in the entry that the round gets at its end. The round that
+  was under way when the run ended has none.
+- **How many rounds.** Before its first round a loop adds its rows to the rounds that the run has begun until then, in all its loops and in
+  the workflows it calls. When that is more than `engine.maxRounds`, the loop fails, and the message has the numbers. **With a loop inside a
+  loop a run can have more rounds than the setting,** for those that the outer one has still ahead are not counted. With a setting of 6, an
+  outer loop of 5 rows may begin, and in its first round one of 4 rows: together 9 rounds.
+- **The deadline, the cancel and the pause** end the run also from within a round. In its result the round that was under way is `failed`.
 
 ### Calls
 
@@ -637,6 +764,25 @@ database is reached.
 - **Time.** The database is told to give up one second before the time of the send is over, so that its own answer still arrives.
 - **In the protocol** the step has its `inputs`, the `route` its call went to and, when the procedure answered, `returned`: every output it gave,
   whatever the code.
+
+#### A write that a person has to approve
+
+The compiler marks a write with `approval: required` when what it writes follows from an answer that an LLM has filled in, in a
+workflow that says `llm: closed_list_with_params`. Such a write is never sent by the run.
+
+- **The run ends there**, as `done`, or as `partial` when a decision before had refused a candidate. A workflow that another one runs
+  ends that one too. Its entry in `effects` has the effect `needs_approval`, the `operation` and `values`: every parameter by its name as it would have
+  been sent, null where the step gives none. The key that the service would have made is not among them. There is no `returned`.
+- **In a loop only its round ends there.** That round is `done`, or `partial` as above, and the next one begins. So a run can have several
+  writes that wait, each in `effects` with the path of its round, `per_block[2]/release`. The run goes on after the loop, and when it
+  reaches its `return` it has its `returned`.
+- **Nothing waits.** The service keeps no proposal and resumes no run. Whoever asked shows the values to a person, and after their yes
+  sends a new request, to a workflow that takes the values as its input and makes the write.
+- **A value that does not fit** its parameter, by type, digits, length or because it is missing, fails the step: nobody could approve it.
+- **In a dry run and in a trial it is the same**, and not `skipped`: the result shows what a person would be given. What a write that was
+  skipped before it would have answered is null there too, and when this one requires that value, the dry run fails.
+- **A pause does not hold it**, for nothing leaves. A cancel and the deadline do. When one of them comes right after it, the run is `failed`
+  and still has the effect, so ask a person only about a run that is `done` or `partial`.
 
 #### A direct call
 
@@ -726,7 +872,7 @@ A call that is let in leaves its run, as every other, and a [protocol](#the-prot
 
 A `decide` performs a recipe of the commit: for one candidate, named by its key, or for every candidate the recipe finds. This
 version performs recipes that decide by a rule set, also over texts that [an LLM has read](#what-an-llm-is-asked). A recipe with a
-`switch` of its own or with a set that is handed to it is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
+`switch` of its own is not admitted. Where its verdicts are kept is said by `verdicts.sink`: see [The verdict table](#the-verdict-table).
 
 - **What it reads, and as whom.** Each part of the decision is read once, through `query`, as the identity the run was admitted
   with, at most four at a time. With a key, a part is read for that candidate only where that cannot change the answer: not when a context
@@ -750,6 +896,10 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   when a read was refused. It is not sent again; only a read that had no token yet, because the identity provider was not
   reached, is tried again. A refused read is told by [its code](#workflow-runs), as any text from outside. It fails too when two candidates have one key (`duplicate-key`), or one has none (`null-key`); nothing is
   decided for the others then. With a key, only the key that was asked for is looked at: another candidate's does not fail the step.
+- **An answer that fits its candidates.** The step fails when the decision's own statement answers a row without a key, a row about no
+  candidate, more than one row for a candidate, or none for one. In a table with `mode: all` a candidate may have several rows. That
+  holds for the whole answer, also when one key was asked for; two other candidates with one key then have a row each. Keys that are times
+  are compared to the microsecond. The message has the four numbers and no key, and so has the protocol, as `misfits`. It is not tried again: it is a fault of the compiled statement.
 - **When.** Every evaluation is as of the start of the run. It may take `engine.longestStepSeconds` in all, the reads and the decision, and no more than what
   is left of the run's time. A step that is entered again before it ended decides anew, and its verdicts replace the earlier ones.
 - **A candidate without a route.** `refused` in the result names it with the `reason`, `no_row`, `two_rows` or `missing_input`, and
@@ -768,12 +918,32 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
   decision by a key with more than 500,000 values; the protocol then has their size. Nor are those of a decision without a key that the store did not take. The decision and its step stand either way.
 - **Numbers.** A number with more than 38 digits, in a parameter or in a row, fails the step, which names it.
 
+#### A decision over a set
+
+A recipe can say that a workflow gives it a set, beside what it reads by itself: a `call` reads the missing lines of an order, and the
+`decide` after it decides over them. The recipe names the set and its columns; the workflow says which step's answer it is. A commit in
+which the set lacks one of these columns, or has it in a type that does not fit, is not loaded; the message names both.
+
+- **What the decision gets.** Every row of the set, also for one candidate; the rule set takes the candidate's own rows by the key. A set
+  may have several rows for one candidate, or none. A set without a row is an empty one. A step that did not run has answered none, and the
+  `decide` fails. The candidates are never the rows of a given set: the recipe finds them itself.
+- **It is read where it is staged.** The query of the first step is not sent again, also when the `decide` is entered again on another
+  replica. When the rows are no longer kept, or what is stored is broken, the `decide` fails before it reads anything. When the store does
+  not answer, the step is tried again until the run's deadline.
+- **How much.** At most `query.maxLimit` rows; for more the step fails, and says how many there are and which step answered them. What
+  the rows hold counts as the recipe's own reads do: see [Large decisions](#large-decisions).
+- **What the protocol has.** `given` names for each set the recipe's name for it (`part`), the `step` that answered it and the number of
+  `rows`, and `withoutCandidate` and `withoutKey` as for a read. The rows are kept with those that the recipe read itself. So [why
+  not](#why-not) does not ask for the staged set again.
+- **Only in a workflow.** Asked for by itself, such a recipe is refused with `501 workflow_not_supported`, for nobody gives it the set. So is
+  a recipe that asks an LLM about the rows of a given set.
+
 #### What an LLM is asked
 
 A recipe can have an LLM say what a text means, such as what a customer's remark asks for. The model's answer is one of the items
-that the `def llm_call` lists; the rule set decides over the items, not the LLM. It needs a gateway: without `llm.gatewayUrl` a
-workflow or a recipe that asks an LLM is refused when it is asked for. A call that answers from a list of templates is
-refused with every setting.
+that the `def llm_call` lists; the rule set decides over the items, not the LLM. A workflow can ask [by a step of its own](#a-step-that-asks-an-llm)
+as well. It needs a gateway: without `llm.gatewayUrl` a
+workflow or a recipe that asks an LLM is refused when it is asked for.
 
 - **What is asked.** One question for each row of a candidate, with the row's values in the prompt. The same prompt is sent once and
   its answer counts for every row that has it. A row whose texts are all blank is not sent. It gives one record: each item
@@ -796,19 +966,29 @@ refused with every setting.
 - **What fits.** An item that is not in its list, or a `null` for it, is `unknown`. Everything else has to have the form: no field
   less or more, none twice, no text around it, not cut off, and not longer than 2 MiB. Where one text can have several records there is
   at least one.
+- **A template with its parameters.** A field of a `def template_list` is asked for as one of the templates, each with its parameters. What is
+  sent has two things more, whether the manifest has them or not: the template `unknown`, for a text that asks for none of them, and null
+  for a parameter that the text does not give. **The prompt has to say both, and how a date is written** (`2026-12-30`), for the form that is
+  sent has no `format`. A template that is not in the list is `unknown`; one with other parameters than its own, or with a value of
+  another type, does not fit. In a recipe the rules read the name of the template, or `unknown`, and the parameters are in the protocol alone.
 - **When it is asked again.** After an answer that does not fit, past the gateway's cache; after `429`, not before the time that the
   gateway names; and after `5xx` or no answer. `retry` of the call counts every send, or `calls.defaultRetry` where it says nothing, and its
   `timeout` covers them all, without the wait until one of the `llm.callsAtOnce` places is free.
 - **All or none.** When one question ends without an answer that fits, the step fails with its [code](#workflow-runs) and nothing is
   decided. The questions that are still under way are given up.
 - **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
-  it that the LLM named, and the item. What a call does not have is left out. The client reads the texts too.
+  it that the LLM named, and the item or the template. What a call does not have is left out. The client reads the texts too.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
-  often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
-  had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
+  often it was sent, up to `staging.maxOutputBytes`; above it the record has the size, and of each call all but its questions and answers.
+  A question without an answer has the code in `failed`, or `given-up` when another one had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
   rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
   are none. No text is in the service's log.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
+- **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
+  sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
+  the service, or a model compiled with another one of the compiler, can ask in another form, and the approval stays. So compare `form`
+  before and after such an update, and where it differs, look at the answers again. A call that asked nobody has no `form`, and neither has
+  one in a protocol that was written before this version.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.
 
@@ -818,7 +998,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
 
 - **What is large.** A `decide` whose parts hold more than `decide.smallBytes` together in the heap. The size is known only after the reads,
   so the service goes by what it has seen: the same recipe, unchanged and in an unchanged model, with a key or without one, and with the
-  rows of the same principal in the same world. One that this process has not made yet counts as large, and one that was large once stays
+  rows of the same principal in the same world, and with the sets of the same steps when it is [given some](#a-decision-over-a-set). One that this process has not made yet counts as large, and one that was large once stays
   so until the process ends. A small one is made beside any other. The key is not part of the mark: a recipe that reads few rows with one
   key and many with another is small until it was large once. What an LLM answers does not count here, unless the decision fails because
   it holds too much.
@@ -835,7 +1015,7 @@ A decision holds all its rows in memory, so each replica makes one large decisio
   time goes on. The waiting ones get the place in the order in which they first asked. A cancel ends such a run at its next offer, about
   seven seconds later. With several replicas, a free one takes a decision that a busy one gave back only after 5 to 20 seconds, because
   the busy one often takes it again first and gives it back once more.
-- **What else takes the place.** A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
+- **What else takes the place.** A step whose expression reads [a whole set](#values-between-steps), by the same rule as a decision. A question "[why not](#why-not)" and a [golden case](#a-run-as-a-golden-case), when they load more than 1 MiB of
   kept rows. They get it only when it is free and nobody waits for it; otherwise they are answered `503 why_busy`.
 - **What one may hold.** At most `decide.maxHeldShare` percent of the largest heap, counted by the values and the texts while the rows come.
   A number or a date counts 29 bytes, a time about 80 to 100, a decimal 109, a text one or two bytes for each character and about 45 more.
@@ -847,6 +1027,23 @@ A decision holds all its rows in memory, so each replica makes one large decisio
 - **What is not bounded:** the `call`s of queries. Each may hold an answer up to the [message limit](#the-size-of-a-message), and several of
   them at once can fill the memory. Their reads and those of a `decide` have a connection to `query` of their own, so that they do not break
   a procedure call or a write of verdicts that is under way.
+
+#### A step that asks an LLM
+
+A `call` of an operation of the kind `llm` puts one question, with the arguments of the step as the parameters of the prompt. What is sent,
+what fits, when it is asked again and what is kept are as [for a recipe](#what-an-llm-is-asked), and the call needs the same approval.
+
+- **What it answers.** One row with the columns of the operation's `response`, each the text of the field of that name. A call that `returns: rows`
+  answers a [set](#values-between-steps), which is staged. The load does not compare the two; a workflow whose `response` has a column that is no field of the
+  call, or one that is not a text, is refused when it is asked for.
+- **A template** is one text with its parameters in the order of the model, a missing one as null:
+  `{"template":"change_quantity","params":{"quantity":5}}`, or the plain word `unknown`. So a person who has to approve a write reads what it was
+  filled with. An `if` that compares this text with the name of a template is never true: a rule set can tell the templates apart, in a recipe.
+- **A text that is missing or blank** is not sent: a field of a closed list or of a template list is `unknown`, a free text is the text as it was read.
+- **How often and how long.** The operation or the step may say `retry` and `timeout`, and so may the `def llm_call`. The smaller holds.
+- **In the protocol** the step has its `inputs` and `llmCalls`, both whole: `staging.maxOutputBytes` bounds a decision's record, not this
+  one. `form` is there as [for a recipe](#what-an-llm-is-asked). The result has nothing of the question. Of the answer it has what the
+  workflow returns, and the values of a [write that a person has to approve](#a-write-that-a-person-has-to-approve).
 
 ### The verdict table
 
@@ -1094,7 +1291,7 @@ caller of their client.
 
 ### Why not
 
-`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as is a `/` in the path) answers for a candidate that a `decide` decided about,
+`GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as are a `/`, a `[` and a `]` in the path) answers for a candidate that a `decide` decided about,
 in a workflow or by itself. With a key that is the one candidate it was asked for; without one it is any that it found:
 
 ```json
@@ -1150,15 +1347,18 @@ check the same piece again without a database:
 
 - **`request`** is what was sent, without who sent it and without its `callback`, whose address can hold a secret.
 - **`responses`** has an entry for each step that asked somebody: a `call` that read has its `rows`; a `decide` has the rows of each part it
-  `reads`; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
-  A step that only computes has none. A row has its values by the names of the columns, each written as in the protocol.
+  `reads`, and not those of [a set it is given](#a-decision-over-a-set), which stand under the step that answered them; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
+  A step that only computes has none, nor has a write that [a person has to approve](#a-write-that-a-person-has-to-approve): the result has its values.
+  What an LLM answered is there without the prompt: of a `call` as its `rows`, and of a `decide` beside `reads`, as
+  `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them. So a check of the case asks no LLM. A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
-- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects.
+- **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects, and the `rounds` when it had some.
 - **A case holds what the piece decides.** So a run that failed has one only when the piece itself said so: by a `fail` of its text, because
   its candidates were refused, or because there was none. Every other failed run has none: one that was cancelled, ran out of its time or
   was ended by the pause, and one in which a step failed, be it by a database, the staging store, a lack of memory or an expression that
-  has no value. A decision whose key has no value reads nothing, so a run that ended there has none either.
+  has no value. So it is too for a run that came to its end and had a round that failed in such a way.
+  A decision whose key has no value reads nothing, so a run that ended there has none either.
 - **Who reads it.** Who may ask [why not](#why-not): a caller with a role in `ops.roles`, and of [a trial](#a-trial-on-a-preview) also its person, with
   their token. The client that made the request reads the result and not the case, which has rows as the deployment's identity read
   them. **It holds live data**: where it is kept, and who reads it there, is up to whoever keeps it.
@@ -1169,8 +1369,8 @@ check the same piece again without a database:
 |---|---|
 | `403 identity`, `404 request_unknown` | as for [why not](#why-not) |
 | `503 why_busy` | another case is made or another question answered at this moment, or the place of a large decision is taken; with `Retry-After` |
-| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed; a step of it has no answer; a decision of it [asked an LLM](#what-an-llm-is-asked), whose answers a case does not have yet; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
-| `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not) |
+| `409 case_not_available` | the run has not ended, was not a dry one, is a [direct call](#a-direct-call), or failed by something else than what the piece decides: a cancel, the end of its time, the pause or a step that failed, also in a round of a loop; a step of it has no answer; or the case is larger than `staging.maxOutputBytes`. The message says which, with the step or the size |
+| `409 inputs_not_kept` | the rows of a decision were not kept, for the reasons under [Why not](#why-not), or what an LLM was asked for it was too large to be kept |
 | `410 staging-released` | what a step read [is no longer there](#how-long-staged-rows-are-kept) |
 | `410 protocol-expired` | the run ended `retention.protocolDays` ago or longer |
 | `503 connector-unavailable` | the staging store cannot be reached; with `Retry-After` |
@@ -1204,14 +1404,14 @@ these seven, in this order. Each is a list of `{seq, at, payload}` by `seq`, and
 | `admission` | who was let in, by which grant, and to which settings |
 | `cancel` | who asked for the cancel of the running run, and when |
 | `pins` | what the run is performed from |
-| `step` | each step's end; for a `let`, an `if`, a `switch`, a `do`, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
+| `step` | each step's end, and that of each round of a loop with its item; for a `let`, an `if`, a `switch`, a `do`, a loop, a call or a decision also what it read and what came of it. An `other_entry` is what another entry into the same step met, in another replica or in the same one |
 | `result` | the result, as the client reads it |
-| `addendum` | what came after the end: a `late_answer`, a cancel |
+| `addendum` | what came after the end: a `late_answer`, a cancel, each attempt of a [`callback`](#the-callback) |
 
 - **Who reads it.** A caller with a role in `ops.roles`, whoever started the run. Everybody else gets the same `403 identity` as for
   a run that does not exist, also the client that asked for the run. **The entries are answered as they are stored: texts of
-  databases and services can name a host or a schema.** The address of a callback is kept and shown whole in `request`, its query
-  string included.
+  databases and services can name a host or a schema.** The address of a callback is kept and shown whole in `request`; one
+  that an older version took can have a query.
 - **The link in the result.** `protocol` in every result is the path of this document. It is for an operator: a client without
   the role that follows it gets the `403`.
 - **The times.** `at` is when the entry was written, with the run locked, so the times tell what came first across the sections, and
@@ -1417,8 +1617,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DOOR_IRIS_URL` (`door.irisUrl`) | unset | Base URL of the agent front for the `golem` lane of `POST /automation/query`; unset disables that lane. |
 | `query.defaultLimit` / `maxLimit` / `maxTableRows` | `1000` / `10000` / `500` | `POST /automation/query`: rows per answer, ceiling, and the `table` variable's row limit. `maxLimit` is also the most rows a workflow's call may read; a read of a `decide` must stay under it. |
 | `AUTOMATION_PG_SCHEMAS` (`pgSchemas`) | empty | `world=schema` pairs: where refresh creates each world's model tables in the service's database. An unmapped world refuses refresh with `422 bundle-invalid`. |
-| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. |
-| `AUTOMATION_WORLD_ZONES` (`worldZones`) | empty | `world=Region/City` pairs: the zone an `expect` row's `due` date is computed in. Unmapped worlds use UTC; a fixed offset or unknown zone stops the start. |
+| `AUTOMATION_PG_DOOR_ROLE` (`pgDoorRole`) | unset | Database role granted USAGE and DML on the created model tables; unset grants none. An estate in which anything is `writable` gives the door a database user of its own and names it here. |
 | `AUTOMATION_AUTH_JWKS_URL` (`auth.jwksUrl`) | required | The realm's JWKS URL. |
 | `AUTOMATION_AUTH_ISSUER` (`auth.issuer`) | required | Required `iss`. |
 | `AUTOMATION_AUTH_AUDIENCE` (`auth.audience`) | unset | Required `aud` when set. |
@@ -1443,15 +1642,18 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_STAGING_PREFIX` / `_REGION` / `_ANONYMOUS` | `automation/staging` / `us-east-1` / `false` | Namespace in the store, S3 region, anonymous S3. S3 credentials come from the AWS default provider chain. |
 | `AUTOMATION_STAGING_EXPIRY_HOURS` (`staging.expiryHours`) | `72` | With `redis`, every output goes by itself this long after it was written, a net under the service's own clean-up. It must be longer than `retention.stagingHours`, or the service does not start. With `seaweed` set a lifecycle rule on the bucket; `local` has no expiry. |
 | `AUTOMATION_STAGING_MAX_OUTPUT_BYTES` (`staging.maxOutputBytes`) | `16777216` | The largest output a step may stage, in every kind of store. A larger one fails its step, naming the step and the size, and nothing is written; so does a write the store refuses, as when it is full. The rows that a decision was made from are only not kept then, and the step goes on. It is also the size of the largest [golden case](#a-run-as-a-golden-case). |
-| `AUTOMATION_ENGINE_URL` / `_CA` / `_CLIENT_ID` (`engine.*`) | unset / unset / `process-engine` | The process engine's REST base, its CA (PEM path) and the IdP client it is called as; `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
+| `AUTOMATION_ENGINE_URL` / `_CA` (`engine.*`) | unset / unset | The process engine's REST base and its CA (PEM path); `engine.timeout` `5s`. Unset leaves out the check of the deployed definitions. This is the engine outside; the next rows are the one inside the service. |
 | `HOSTNAME` (`engine.replica`) | the host's name | The name that owns the locks of the workflow jobs this process runs. Unique among live processes; a process that starts under the name of a dead one takes over its jobs at once. |
 | `AUTOMATION_ENGINE_THREADS` (`engine.threads`) | `10` | Workflow steps in flight at most (1 to 256). |
 | `engine.deadlineThreads` / `deadlineEveryMs` | `2` / `500` | Threads beside the step threads that seal a run at its deadline (0 to 16), and how often each looks. With `0` a run whose deadline passes while every step thread is in a call is sealed late. |
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
+| `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | The most rounds that a [loop](#a-loop-over-a-set) may bring its run to when it begins (1 to 10,000). One that would bring it to more fails before its first round. With a loop inside a loop a run can have more. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
+| `AUTOMATION_CALLBACKS_WINDOW_HOURS` (`callbacks.windowHours`) | `24` | How long after a run's end [its result is still tried](#the-callback), from 1 to 720 hours. |
+| `AUTOMATION_CALLBACKS_CREDENTIALS` (`callbacks.credentials`) | empty | The names `TTR_CONN_<NAME>`, comma-separated and with or without the prefix, that may be sent with [a callback](#the-callback). A client that names another is not called back. |
 | `AUTOMATION_DECIDE_SMALL_BYTES` (`decide.smallBytes`) | `2097152` | A `decide` whose parts hold at most so many bytes together in the heap is made beside any other; of the larger ones one at a time. See [Large decisions](#large-decisions). |
-| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide` may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
+| `AUTOMATION_DECIDE_MAX_HELD_SHARE` (`decide.maxHeldShare`) | `55` | What the rows of one `decide`, or the sets that one expression reads, may hold in memory, in percent of the largest heap (1 to 100). More fails the step. |
 | `AUTOMATION_LLM_GATEWAY_URL` (`llm.gatewayUrl`) | unset | The LLM gateway that [recipes ask](#what-an-llm-is-asked). Unset: a workflow or a recipe that asks an LLM is refused. With it the next two are required, or the service does not start. |
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |
@@ -1460,7 +1662,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
-| `budgets.syncDefault` / `batchDefault` / `displayRows` / `detailLimit` | `60s` / `30m` / `200` / `200` | Default sync wait, default run budget, page size cap, detail rows per key. A program can pin its own budgets. |
+| `budgets.syncDefault` / `batchDefault` / `displayRows` | `60s` / `30m` / `200` | Default sync wait, default run budget, page size cap. A program can pin its own budgets. |
 | `automation.clock.skew` | `0` | Offset applied to the service clock (tests). |
 | `AUTOMATION_PAUSED` (`paused`) | `false` | The installation's own switch of [the pause](#the-pause). |
 | `AUTOMATION_RAW_ENABLED` (`raw.enabled`) | `true` | `false` takes `POST /automation/raw/procedure` away: `404`. |
@@ -1468,6 +1670,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` | empty | Realm roles whose callers read the protocols of runs, also of runs that others opened, and the ops artefacts. Empty: nobody reads a protocol by the route. Names are compared exactly, upper and lower case too: a misspelt one opens nothing, and nothing says so. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.ops.roles = ["<operator role>"]`, with the name its own realm gives that role. It needs `AUTOMATION_AUTH_AUDIENCE`, or the service does not start. |
+| `ops.onlyByName` | `false` | `true` is the estate's word that none of its connections opens in the schemas `automation`, `engine` and `pgmq`; it goes into the offered [ops policies](#http-routes) and changes nothing else. It has no environment variable, and it needs `AUTOMATION_AUTH_AUDIENCE`, as `ops.roles`. |
 | `ops.readerSubjects` / `ops.importDeployments` | empty | Which service subjects read the ops artefacts too, and which may import runs for which deployments. |
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.EndOfMemory
 import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,6 +38,7 @@ class GrpcMetadataStatus(
                 .sourcesList
                 .associate { it.id to it.version }
         } catch (e: Exception) {
+            EndOfMemory.tell(e)
             log.debug("automation: metadata GetStatus failed: {}", e.message)
             null
         }

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+// A decision about each block, and one in a workflow it runs that may refuse some of its lines.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow judge_each {
+    request: order_asked
+    result:  order_seen
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    per_block := for each block in blocks {
+        verdict := decide still_blocked(block_id: block.block_id)
+        lines   := do lines_inside(order: request.order)
+    }
+    return { order: request.order }
+}

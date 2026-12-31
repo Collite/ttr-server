@@ -23,8 +23,8 @@ import org.tatrman.translate.v1.UnparseRequest
 
 /**
  * SB-ttr-server-P2 · S2.1 T1 (5) (SB-C5, C6, C7, C8): a table the snapshot binds to a physical schema is written under it
- * by `UnparseFromRelNode` for SQL Server, through the translate service's own path (metadata snapshot →
- * [MetadataServiceModelHandleProvider] → translate-snapshot → the translator). Postgres drops the namespace, bound or not.
+ * by `UnparseFromRelNode` for SQL Server and for Postgres, through the translate service's own path (metadata snapshot →
+ * [MetadataServiceModelHandleProvider] → translate-snapshot → the translator). Unbound, Postgres writes the bare name.
  */
 class PhysicalSchemaUnparseSpec :
     StringSpec({
@@ -98,7 +98,7 @@ class PhysicalSchemaUnparseSpec :
             return unparsed.output
         }
 
-        "(5) tsql writes a bound table as [Virtualni_Univerzita].[Studium]; Postgres is unchanged, bound or not" {
+        "(5) a bound table is written with its schema, for tsql and for Postgres; an unbound one as before" {
             val bound = service("Virtualni_Univerzita")
             val unbound = service(null)
 
@@ -111,7 +111,9 @@ class PhysicalSchemaUnparseSpec :
             mssql shouldBe unbound.sql(SqlDialect.MSSQL).replace("[dbo].[Studium]", "[Virtualni_Univerzita].[Studium]")
 
             val postgres = bound.sql(SqlDialect.POSTGRESQL)
-            postgres shouldBe unbound.sql(SqlDialect.POSTGRESQL)
-            postgres shouldNotContain "Virtualni_Univerzita"
+            postgres shouldContain "\"Virtualni_Univerzita\".\"Studium\""
+            val bare = unbound.sql(SqlDialect.POSTGRESQL)
+            bare shouldNotContain "dbo"
+            postgres shouldBe bare.replace("\"Studium\"", "\"Virtualni_Univerzita\".\"Studium\"")
         }
     })

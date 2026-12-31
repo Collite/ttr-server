@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.migrateLedger
 import java.time.Duration
+import java.time.Instant
 
 /**
  * AU contracts §2 against a real Postgres: Flyway migrates a clean database, every
@@ -33,13 +34,14 @@ class LedgerSchemaSpec :
                 exec(sql) { rs -> buildList { while (rs.next()) add(read(rs)) } } ?: emptyList()
             }
 
-        "Flyway applies V1–V30 on a clean database; a second migrate applies nothing" {
-            LedgerTestDb.firstMigration shouldBe 30
+        "Flyway applies V1–V31 and V33 on a clean database; a second migrate applies nothing" {
+            val versions = (1..31) + 33
+            LedgerTestDb.firstMigration shouldBe versions.size
             rows(
                 "SELECT version, success FROM automation.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
             ) {
                 it.getString(1) to it.getBoolean(2)
-            } shouldContainExactly (1..30).map { it.toString() to true }
+            } shouldContainExactly versions.map { it.toString() to true }
             migrateLedger(db) shouldBe 0
         }
 
@@ -103,7 +105,7 @@ class LedgerSchemaSpec :
             LedgerTestDb.reset()
             val ledger = Ledger(Duration.ofMinutes(30))
             val run = ledger.claimRun(RunOpen(recipe = "release_order")).runId
-            ledger.appendProtocol(run, ProtocolSection.AUTOMATION, JsonObject(emptyMap()))
+            OldRuns.write(run, ProtocolSection.AUTOMATION, JsonObject(emptyMap()), Instant.now())
 
             for (sql in listOf(
                 "UPDATE automation.run_protocol SET payload = '{}'::jsonb",
@@ -123,6 +125,20 @@ class LedgerSchemaSpec :
         /** AU contracts §2, column for column (S3.2: the engine-run columns and `program_windows`). */
         val CONTRACT_COLUMNS =
             mapOf(
+                "outbox" to
+                    listOf(
+                        "id",
+                        "run_id",
+                        "client",
+                        "format",
+                        "address",
+                        "correlation",
+                        "state",
+                        "attempts",
+                        "losses",
+                        "next_at",
+                        "last_error",
+                    ),
                 "runs" to
                     listOf(
                         "id",
@@ -196,7 +212,8 @@ class LedgerSchemaSpec :
                     ),
                 "bundle_files" to listOf("bundle_id", "path", "sha256", "content"),
                 "served_bundles" to listOf("slot", "bundle_id", "since", "preview"),
-                "admission_refusals" to listOf("id", "at", "client", "principal", "request_id", "workflow", "code"),
+                "admission_refusals" to
+                    listOf("id", "at", "client", "principal", "request_id", "workflow", "code", "key"),
             )
     }
 }

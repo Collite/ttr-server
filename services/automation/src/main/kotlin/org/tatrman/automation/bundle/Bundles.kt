@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.pause
 import org.tatrman.automation.rest
+import org.tatrman.ttr.metadata.model.WorldClient
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -195,6 +197,7 @@ class Bundles(
                 refused = null
                 log.info("automation: served now follows {}", bundle.id)
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 refreshFailed = true
                 refused = slot.bundleId to clock.instant().plus(TRY_AGAIN)
                 refreshed(NOT_FOLLOWED)
@@ -206,6 +209,18 @@ class Bundles(
                 )
             }
         }
+    }
+
+    /**
+     * The clients of the bundle that the replicas serve now, for work that no request begins: this replica takes a new one
+     * first. Null when nothing is served, and while the new one does not load here: the earlier one no longer holds then.
+     */
+    fun clients(): List<WorldClient>? {
+        if (servedSlot() != null) {
+            follow()
+            if (servedSlot() != null) return null
+        }
+        return served?.worlds?.values?.flatMap { it.clients }
     }
 
     /** The shared slot when it is ahead of this replica. The slot of another branch is not this configuration's. */
@@ -322,15 +337,6 @@ class Bundles(
         val entry = candidate(id, caller)
         confirmAccess(id, entry)
         return entry.bundle
-    }
-
-    fun previewAccess(
-        id: String,
-        caller: Caller,
-    ): PreviewAccess {
-        val entry = candidate(id, caller)
-        authorizeAccess(id, entry)
-        return PreviewAccess(entry.bundle, entry.proof) { confirmAccess(id, entry) }
     }
 
     /** The preview of [branch] as it is now, for the person it is of; null for everybody else, and when there is none. */
@@ -464,6 +470,7 @@ class Bundles(
             try {
                 source.checkout(branch)
             } catch (e: CheckoutFailedException) {
+                EndOfMemory.tell(e)
                 refreshFailed = true
                 log.warn("automation: refresh of {} failed: {}", branch, e.message)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, e.message ?: "checkout failed")
@@ -539,7 +546,8 @@ class Bundles(
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
                     load(checkout, BundleKind.PREVIEW).also { files = BundleFiles.read(checkout.root, it.passedOver) }
                 }
-            } catch (_: CheckoutFailedException) {
+            } catch (e: CheckoutFailedException) {
+                EndOfMemory.tell(e)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")
             }
         if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()
@@ -627,6 +635,7 @@ internal fun CoroutineScope.launchPreviewEviction(
         try {
             bundles.evictIdlePreviews()
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: it would end the evictions until the next start. There may be no memory to report it, and what
             // the report ends with, which can be this same error, is let go.
             try {

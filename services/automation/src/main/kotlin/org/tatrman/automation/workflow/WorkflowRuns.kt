@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.identity.CallerVerifier
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -141,7 +142,11 @@ class WorkflowRuns(
 
     /** For the record of a refusal: the body may be anything. */
     private fun asked(body: String): AdmissionRefusals.Asked {
-        val json = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull().orEmpty()
+        val json =
+            runCatching { Json.parseToJsonElement(body) as? JsonObject }
+                .onFailure(EndOfMemory::tell)
+                .getOrNull()
+                .orEmpty()
 
         fun text(name: String) = (json[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val (kind, name) =

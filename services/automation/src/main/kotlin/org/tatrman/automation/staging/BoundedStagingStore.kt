@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.staging
 
+import org.tatrman.automation.EndOfMemory
 import io.lettuce.core.RedisCommandExecutionException
 import io.lettuce.core.RedisLoadingException
 import org.slf4j.LoggerFactory
@@ -40,6 +41,7 @@ class BoundedStagingStore(
             store.putIfAbsent(path, bytes)
         } catch (e: Exception) {
             if (!refusal(e)) throw e
+            EndOfMemory.tell(e)
             log.warn("the store refuses {} bytes at {}", bytes.size, path, e)
             throw StagingRefused("the store refuses its ${bytes.size} bytes", e)
         }
