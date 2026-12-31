@@ -87,6 +87,14 @@ outside this repo could notice is in.
   the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
   also sees the graph of their own preview. A migration builds two indexes on the table of runs.
   **Update with all replicas stopped (`Recreate`).**
+- **`automation`: the table of a rule set can be read.** `GET /automation/rule-sets/{name}/table` answers the inputs, the columns, the rows and
+  the routes that a rule set decides by, of the same bundles and for the same people as a workflow's graph. The compiler writes them
+  from 0.23.4 on. For recipes that were compiled before, the answer is `409 table_not_available`, and its `detail` names them: compile
+  one of them again. The table asks for no new approval by itself. More in the [reference](docs/reference/units/automation.md#the-table-of-a-rule-set).
+- **`automation`: no route hands out a manifest any more.** `GET /automation/recipes/{r}` and `GET /automation/programs/{p}/manifest` are gone,
+  and so are the field `manifest` of the descriptor's `programs[]` and the codes `program-unknown` and `manifest-unavailable`. Since
+  only bundles of version 5 are loaded, the two answered `404` for every name, and the field was `null`. **Before the update** look
+  whether a client of yours asks for them, or needs the field to be there. A workflow's graph and a rule set's table are there in their place.
 - **`automation`: a person reviews a share of the decisions.** The `review` of a deployment, until now read and not used, says by route
   which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
   `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`

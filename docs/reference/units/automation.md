@@ -76,9 +76,7 @@ require the bearer. `{id}` is a run UUID.
 | GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`; `503 DOWN` too from the moment at which [the replica stops](#a-replica-that-stops). |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `previews` has the caller's own [previews](#a-trial-on-a-preview), and `"previewsIncomplete": true` stands beside it only when the preview authority gave no answer about one of them in time: ask again. `?bundle=<id>` describes a loaded preview bundle. |
-| GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
 | GET | `/automation/deployments/{d}` | One served deployment: run-as, registry cell, unapproved objects, coverage, staleness. |
-| GET | `/automation/programs/{p}/manifest` | The program's recipe `manifest.json`, byte for byte, with an ETag. `?bundle=<id>` reads a preview bundle. |
 | POST | `/automation/refresh` | Reload the served bundle from git, for every replica: `{bundle, commit, changed, warnings}`. A commit with a bundle that is wrong is `422 bundle-invalid`, and `diagnostics` names every finding ([what is loaded](#what-is-loaded)). `409 refresh-in-progress` while another refresh runs, or when one on another replica was quicker. `?branch=<name>` loads an authorized preview. The served bundle needs a role in `AUTOMATION_AUTH_REFRESH_ROLES`, a preview one in `AUTOMATION_PREVIEWS_REFRESH_ROLES`, else `403 refresh-forbidden` ([who refreshes what](#who-refreshes-what)). An authorized new preview at capacity receives `429 previews-full`. |
 
 **Past runs** (reads only; nothing here starts or changes a run)
@@ -107,6 +105,7 @@ require the bearer. `{id}` is a run UUID.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/automation/workflows/{name}/graph?slot=<slot>` | The steps of a workflow and what leads from one to another. `runId=<id>` in the place of `slot` takes the bundle of that run. See [A workflow's graph](#a-workflows-graph). |
+| GET | `/automation/rule-sets/{name}/table?slot=<slot>` | What a rule set decides by: its inputs, columns, rows and routes. `runId=<id>` in the place of `slot` takes the bundle of that run. See [The table of a rule set](#the-table-of-a-rule-set). |
 | GET | `/automation/instances` | The runs, the newest first, each with the step it is in. See [The instances](#the-instances). |
 | GET | `/automation/instances/{runId}` | One of them with all its steps. |
 
@@ -1472,6 +1471,44 @@ and so is any other name in the query.
 `404 workflow_unknown`: the bundle has no workflow of this name. `404 bundle_unknown`: the run's bundle is no longer kept; its files go some
 time after nothing has used them. `422 bundle-invalid`: its files are there, and this version of the service does not take them; `diagnostics`
 says why. An operator who looks at a preview does not keep it longer.
+
+### The table of a rule set
+
+`GET /automation/rule-sets/{name}/table` answers what a rule set decides by, so that whoever approves a decision or asks about one can
+read it:
+
+```json
+{
+  "bundleId": "…", "ruleSet": "line_band", "fingerprint": "sha256:…",
+  "table": {
+    "inputs": [{"name": "quantity", "type": "int", "set": false}, {"name": "low", "type": "int", "set": false},
+               {"name": "high", "type": "int", "set": false}],
+    "columns": ["quantity"],
+    "mode": "exclusive",
+    "rows": [{"row": 1, "cells": ["< low"], "route": "short", "because": "{quantity} is under {low}"},
+             {"row": 2, "cells": ["> high"], "route": "over", "because": "{quantity} is over {high}",
+              "values": [{"name": "too_many", "value": "quantity - high"}]}]
+  }
+}
+```
+
+- **`table`** is what the compiler wrote into the recipes that use the rule set, handed on as it is; the schema of the manifest
+  (`ruleTable`) describes each field. `row` is the number that a verdict and its explanation have; a verdict by `otherwise` has the one
+  after the last row. Beside what is above it can have `bindings`, `otherwise`, and `"form": "if"` for the branches of an `if`: then a row
+  has its condition as the one cell, and `columns` is empty.
+- **It has the rules, and no value of a deployment:** a parameter stands there by its name. It says nothing of a file or a line.
+- A recipe that decides by a `switch` of its own uses no rule set, and that table is not here.
+
+Which bundle it is, and who may see it, is as for [a workflow's graph](#a-workflows-graph). Whoever may not see the bundle is told
+that, and not whether the rule set is in it.
+
+| Status, code | When |
+|---|---|
+| `404 rule_set_unknown` | no recipe of the bundle uses a rule set of this name. So it is too for one that stands in the repository and that no recipe uses |
+| `409 table_not_available` | the recipes that use it were compiled by a compiler before 0.23.4, which wrote no table: `detail.recipes` names them. **Compile one of them again.** Writing the table moves no fingerprint of a recipe, so it asks for no new approval by itself |
+| `409 table_not_available`, with `detail.fingerprints` | the recipes were compiled with different texts of the rule set, one before a change of it and one after: `detail.fingerprints` has the recipes of each text. **Compile all of `detail.recipes` again** |
+
+The bundle of a run is kept as it was. So a `409` for a `runId` stays, whatever is compiled later.
 
 ### The instances
 

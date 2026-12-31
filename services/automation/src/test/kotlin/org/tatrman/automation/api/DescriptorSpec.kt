@@ -2,6 +2,7 @@
 package org.tatrman.automation.api
 
 import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempdir
 import org.tatrman.automation.bundle.ApprovalFixture
@@ -173,21 +174,22 @@ class DescriptorSpec :
             }
         }
 
-        "GET /automation/recipes/{r}: the manifest's recipe; an unknown one is 404 recipe" {
+        "no route hands out a manifest: the paths of two that did are like any that is not there" {
             testApplication {
                 service(served())
-                val r = get("/automation/recipes/release_order")
-                r.status shouldBe HttpStatusCode.OK
-                val body = Json.parseToJsonElement(r.bodyAsText()).jsonObject
-                body["recipe"]!!.jsonObject["key"]!!.jsonArray.single() shouldBe JsonPrimitive("order.order_number")
-                body["verdictSchema"]!!.jsonObject["entity"] shouldBe JsonPrimitive("release_order_verdict")
-                val missing = get("/automation/recipes/nope")
-                missing.status shouldBe HttpStatusCode.NotFound
-                missing.errorCode(missing.bodyAsText()) shouldBe "recipe"
+                val nothing = get("/automation/nothing_of_the_kind")
+                nothing.status shouldBe HttpStatusCode.NotFound
+                for (path in listOf("recipes/release_order", "programs/morning_release/manifest")) {
+                    withClue(path) {
+                        val gone = get("/automation/$path")
+                        gone.status shouldBe nothing.status
+                        gone.bodyAsText() shouldBe nothing.bodyAsText()
+                    }
+                }
             }
         }
 
-        "published golden paths and labels survive refresh and authenticated recipe and descriptor reads" {
+        "published golden paths and labels survive a refresh, and the labels are in the descriptor" {
             val root = BundleFixture.copy()
             val path = root.resolve("automation/release_order/release_order.bundle/manifest.json")
             val manifest = Json.parseToJsonElement(Files.readString(path)).jsonObject
@@ -200,17 +202,10 @@ class DescriptorSpec :
             val updated = JsonObject(recipe + mapOf("tests" to tests, "fingerprints" to fingerprints))
             Files.writeString(path, JsonObject(manifest + ("recipe" to updated)).toString())
             testApplication {
-                service(served(root))
-                val detail = get("/automation/recipes/release_order")
-                detail.status shouldBe HttpStatusCode.OK
-                val published =
-                    Json
-                        .parseToJsonElement(detail.bodyAsText())
-                        .jsonObject
-                        .getValue("recipe")
-                        .jsonObject
-                published["tests"] shouldBe tests
-                published["fingerprints"] shouldBe fingerprints
+                val sources = served(root)
+                service(sources)
+                val loaded = checkNotNull(sources.bundles.served).recipes.getValue("release_order")
+                loaded.recipe.tests shouldBe listOf("tests/release.yaml")
                 val descriptor = get("/automation/")
                 descriptor.status shouldBe HttpStatusCode.OK
                 val described =

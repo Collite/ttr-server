@@ -2,6 +2,7 @@
 package org.tatrman.automation.bundle
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /** What the manifest of a `kind: recipe` holds beside its head, as far as this service performs it. */
 @Serializable
@@ -43,7 +44,7 @@ data class ManifestGiven(
 @Serializable
 data class RecipeDecision(
     /** Empty when the recipe decides by a `switch` of its own. */
-    val ruleSets: List<NamedFingerprint> = emptyList(),
+    val ruleSets: List<UsedRuleSet> = emptyList(),
     /** By the rule set. */
     val mode: Map<String, String> = emptyMap(),
     /** What decides; when it is not written, the database of this service. */
@@ -65,6 +66,16 @@ data class RecipeDecision(
         private const val ALL = "all"
     }
 }
+
+/** A rule set that a recipe decides by. */
+@Serializable
+data class UsedRuleSet(
+    val name: String,
+    /** Of all that the [table] shows. */
+    val fingerprint: String,
+    /** Its inputs, columns, rows and routes, as the compiler wrote them; null from a compiler before 0.23.4. */
+    val table: JsonObject? = null,
+)
 
 /** The verdict of a rule set: one statement, over the results of the [parts] it names. */
 class DecisionIsland(

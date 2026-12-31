@@ -25,9 +25,7 @@ import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.LoadedRecipe
-import org.tatrman.automation.bundle.ManifestRecipe
 import org.tatrman.automation.bundle.ManifestFingerprints
-import org.tatrman.automation.bundle.ManifestVerdictSchema
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.RegistryCell
@@ -116,8 +114,6 @@ data class ProgramDescriptor(
     val schedule: String?,
     val deliver: JsonElement?,
     val fingerprint: String,
-    /** S3.4: `/automation/programs/<p>/manifest`, or null when the program has no manifest (D-209). */
-    val manifest: String?,
 )
 
 @Serializable
@@ -172,15 +168,6 @@ data class AskedApproval(
     val fingerprint: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val served: Boolean = true,
-)
-
-/** `GET /automation/recipes/{r}`: the manifest's recipe object, its approvals (P2) and the verdict schema. */
-@Serializable
-data class RecipeDetail(
-    val bundle: String,
-    val recipe: ManifestRecipe,
-    val approvals: List<JsonObject>,
-    val verdictSchema: ManifestVerdictSchema?,
 )
 
 /** `GET /automation/deployments/{d}`: the deployment, which fingerprints lack an approval, its runs (S1.1 / S3.2). */
@@ -249,19 +236,6 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respond(describe(sources, caller, preview))
     }
-    get("/automation/recipes/{r}") {
-        val bundle = sources.bundles.served
-        val r = call.parameters["r"].orEmpty()
-        val recipe = bundle?.recipes?.get(r) ?: throw AutomationException(ErrorCode.RECIPE, "no recipe $r is served")
-        call.respond(
-            RecipeDetail(
-                bundle.id,
-                recipe.recipe,
-                approvals = emptyList(),
-                verdictSchema = recipe.recipe.verdictSchema,
-            ),
-        )
-    }
     get("/automation/deployments/{d}") {
         val bundle = sources.bundles.served
         val d = call.parameters["d"].orEmpty()
@@ -294,7 +268,6 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
             ),
         )
     }
-    programRoutes(sources.bundles)
     post("/automation/refresh") {
         // A refresh swaps what every deployment runs, and a preview clones a branch: an operator's or the CI's call,
         // not any verified caller's. A preview is that person's for whom the client asks.
@@ -431,7 +404,6 @@ private fun programOf(
         schedule = null,
         deliver = null,
         fingerprint = bundle.programFps.getValue(p.qname.name),
-        manifest = manifestLink(bundle, p),
     )
 
 /** Each world's identity rules: its own grants and identities (review-114 — never another world's). */
