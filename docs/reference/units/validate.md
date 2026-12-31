@@ -121,8 +121,9 @@ value: the answer, and also every filter, join, sort, group and aggregate.
 `column_denied`, also one that does not ask for the column. To leave the other columns open, use `mask`.
 
 **A rule on a column of an entity is about the questions that name this entity.** It does not hold for its table, and not in
-another entity that is made from it by a stored query. A rule on rows does hold there. A rule on a column of the table holds for
-every question that reads the table, also through an entity in which the column has another name.
+another entity that is made from it by a stored query. Where a rule on rows has to hold for every question, put it on the table
+too. A rule on a column of the table holds for every question that reads the table, also through an entity in which the column
+has another name.
 
 **Update `validate` before `translate`, or both together,** where a rule on tables is loaded. A plan can have a part that an older
 `validate` does not know. A caller under a rule is refused such a plan with `plan_part_unknown`.
