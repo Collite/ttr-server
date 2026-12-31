@@ -691,6 +691,27 @@ class ApprovalRoutesSpec :
             }
         }
 
+        "the record of a call whose score was taken over has the check that the score is from" {
+            changed.withCases(CALL, REMARK, wait("one"), of = "release_comment_block")
+            one { rig ->
+                rig.gateway.answering = { HOLD }
+                val first = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK"))
+                rig.done(first)
+                val measure = listOf(MeasuredCall(REMARK, "typing-small"))
+                val second = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null, measure)
+                rig.done(second)
+                val before = needed().single { it.text("kind") == CALL && it.text("object") == REMARK }
+                val checks = before.getValue("checks").jsonArray.map { it.jsonObject.text("id") }
+                checks shouldBe listOf("$second")
+                val record = approve(rig.used(CALL, REMARK, "release_comment_block"))
+                withClue(record.text) {
+                    record.status shouldBe 201
+                    val scores = record.json.getValue("scores").jsonArray
+                    scores.map { it.jsonObject.text("checkId") } shouldBe listOf("$first")
+                }
+            }
+        }
+
         "an LLM call without a golden set is not approved, and the refusal says that it has none" {
             one { rig ->
                 approve(rig.used(CALL, REMARK, "release_comment_block")).let {

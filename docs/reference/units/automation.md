@@ -269,7 +269,7 @@ Both need [a role](#identity) in `ops.pauseRoles`, else `403 identity`; it is em
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/automation/checks` | `{"slot": "main", "pieces": ["recipe:still_blocked"]}` starts a check: `202 {"checkId"}`. For a caller with a role in `ops.checkRoles`, else `403 identity`; it is empty by default, and then nobody may. |
+| POST | `/automation/checks` | `{"slot": "main", "pieces": ["recipe:still_blocked"]}` starts [a check](#a-check-of-golden-cases): `202 {"checkId"}`. `pieces` can be left out, and then `measure` can name LLM calls to be measured beside what has changed. For a caller with a role in `ops.checkRoles`, else `403 identity`; it is empty by default, and then nobody may. |
 | GET | `/automation/checks/{checkId}` | What the check has come to. For a role in `ops.checkRoles` or `ops.approveRoles`, and for the person of a preview the checks of that preview; for everybody else `404 check_unknown`. |
 
 See [A check of golden cases](#a-check-of-golden-cases).
@@ -1496,7 +1496,7 @@ A person can try a workflow or a recipe of [their own preview](#who-refreshes-wh
   or that nothing served uses, needs no approval when a served and approved call asks the same model; the prompt may be another. Otherwise
   the call needs its own approval, and without it the answer is `409 not_approved`, before anything is read or sent. So does a call whose
   model cannot be told. The names of the models are compared as the model repository writes them.
-  **A first call to a new model** can be [approved](#an-approval) on the preview, when it has a golden set and a check that names the call has
+  **A first call to a new model** can be [approved](#an-approval) on the preview, when it has a golden set and a check that names the call, in `pieces` or in `measure`, has
   measured it. After that the model can be tried.
 - **The run stays with the bundle the preview had.** A later refresh of the preview does not change it. A caller that wants to try
   exactly what it looked at sends that bundle's id as `bundleId`, and gets `409 preview_moved` when the preview has another one.
@@ -1788,8 +1788,13 @@ expected. It travels with the piece, in the `tests/` of its bundle. A check runs
   built: the SQL of its rules can be another then, though no text has moved and no approval is asked. For that alone no golden set is measured.
   So after an update of the compiler `withoutCases` names every recipe and workflow that has no case, and `ttrp checks` does not end with 0
   until each has one. When nothing differs, the check is `done` with empty lists.
+- **`measure`** names LLM calls whose [golden sets](#the-golden-set-of-an-llm-call) are to be measured beside the pieces that the service
+  finds, changed or not: `{"slot": "model/pricing/12", "measure": [{"llmCall": "order_remark_type", "model": "small-7"}]}`. It goes only
+  without `pieces`. An entry lets the texts go to its model and to no other, and what is measured already is not sent again, so a
+  pipeline can send the same entries each time. While a change of the model is on its way, name the call twice, once with each. An entry for
+  a call that the slot does not have is `404 piece_unknown`: take it out with the change that removes the call.
 - **While no `main` is served,** no preview is checked: `503 bundle_not_loaded`.
-- **One check at a time for a slot.** The same question while it runs answers the id of the running one. With other pieces, or after
+- **One check at a time for a slot.** The same question while it runs answers the id of the running one. With other pieces or other entries of `measure`, or after
   the slot got another bundle, it is `409 check_running` with that id in `detail.checkId`.
 
 The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
@@ -1840,8 +1845,8 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 | Status, code | When |
 |---|---|
 | `403 identity` | the caller has no role in `ops.checkRoles` |
-| `400 bad-request` | the body has another field, no `slot`, an empty `pieces`, or a name without its kind |
-| `404 slot_unknown`, `404 piece_unknown` | there is no such preview, or the slot does not have this piece |
+| `400 bad-request` | the body has another field, no `slot`, an empty `pieces` or `measure` or both of them, a name without its kind, or an entry of `measure` without its call or its model |
+| `404 slot_unknown`, `404 piece_unknown` | there is no such preview, or the slot does not have this piece or this LLM call |
 | `503 bundle_not_loaded` | the replica serves no `main`; with `Retry-After` |
 | `409 check_running` | another check of the slot runs |
 | `404 check_unknown` | there is no such check, or it is not for this caller |
@@ -1871,7 +1876,13 @@ sends as the call declares, and counts the texts that were answered as expected:
   refused, the set was not finished in `checks.scoreTimeout`, or a case can never be right. Such a case is found before anything is sent.
 - **Which model the texts go to.** Without being asked the service sends them only to a model that an approved LLM call of the served
   bundle asks. For any other the entry has a `reason`, and nothing is sent. Whoever names the call in `pieces` lets its texts go to that
-  model, approved or not.
+  model, approved or not. An entry of `measure` does so for the model that it names: when the call asks another one, nothing is sent and
+  `reason` has both. It takes nothing away: a model that an approved call asks is asked as without the entry.
+- **What is measured already.** For a call of `measure` the last score that a finished check of any slot has is taken over, for each set
+  by itself, when the text of the call, the set and the `form` are the same. Then nothing is sent, whatever model the entry names, and the score has
+  `checkId`, the check that measured it. Which texts were `wrong` is in that check's answer. A score that is taken over counts for
+  `passed` and for an approval like any other. A call in `pieces`, and a changed one that no entry names, is measured each time; so name
+  it in `pieces` when you want a new number, for instance after the provider has changed the model behind its name.
 - **`passed` for an LLM call** is a finished measurement of each of its sets, whatever the number is. Whether it is enough says the person
   who [approves](#an-approval) the call.
 - **One entry for each set and each `form`.** The form is the checksum of the schema that is sent. A recipe's is as old as its bundle and

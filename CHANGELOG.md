@@ -35,6 +35,11 @@ outside this repo could notice is in.
   texts go to a model that an approved call asks already, and to another one only when the check names the call. New settings:
   `checks.maxScoreCases`, `checks.scoreTimeout` and `checks.scorePerMinute`. More in the
   [reference](docs/reference/units/automation.md#the-golden-set-of-an-llm-call).
+- **`automation`: a check can measure LLM calls beside what has changed.** `POST /automation/checks` takes `measure` in place of `pieces`:
+  `[{"llmCall": "order_remark_type", "model": "small-7"}]`. The golden sets of these calls are measured too, changed or not, and their
+  texts may go to the model that is named, approved or not. What a finished check has measured of them is not sent again: the score
+  has `checkId`, the check that it is from. So the first change of a new installation can have the score that an approval needs without
+  naming all its pieces. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
 - **`automation`: a change can be approved on its preview, before it is merged.** `POST /automation/approvals` approves a piece as `main` or a preview
   serves it, when the check of its golden cases has passed; `GET /automation/approvals/needed` says what a slot has without an approval, with the
   check and the scores of each piece and whether an approval of it was withdrawn; `GET /automation/approvals` who approved what, and `POST
