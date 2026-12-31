@@ -50,8 +50,9 @@ been sent to the database, and the same request may come again. All statements o
 not name its model, the write is refused in the same way.
 
 **Large calls at the same time.** With the charts' values four reads of 33 MB at once were answered, and of eight at once most failed.
-Of four or more large writes at once nearly all failed; two or three were not measured. So send them one after the other. The figures
-are on the page of [query](query.md#large-calls-at-the-same-time).
+Eight can also reach the memory limit of the pod and end it, and every call that is under way there fails with it. Large writes reach
+the worker only as far as `query` has [room for them](query.md#room-for-large-requests), and each replica of `query` has a room of its
+own. The figures are on the page of [query](query.md#large-calls-at-the-same-time).
 
 **Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
 names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one

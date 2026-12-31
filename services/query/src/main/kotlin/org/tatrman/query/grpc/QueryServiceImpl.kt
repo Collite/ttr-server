@@ -141,7 +141,14 @@ class QueryServiceImpl(
     val activeRunCount: Int
         get() = activeRuns.get()
 
-    override fun run(request: RunRequest): Flow<ResultBatch> = answerTo(request.withoutMarks())
+    override fun run(request: RunRequest): Flow<ResultBatch> =
+        flow {
+            if (LargeRequests.refused) {
+                emit(errorBatch(QUERY_UNAVAILABLE, NO_ROOM, ensureCorrelationId(request.context)))
+            } else {
+                LargeRequests.during { emitAll(answerTo(request.withoutMarks())) }
+            }
+        }
 
     private fun answerTo(request: RunRequest): Flow<ResultBatch> {
         if (isRowWrites(request)) {
@@ -712,7 +719,14 @@ class QueryServiceImpl(
         )
     }
 
-    override suspend fun compile(request: RunRequest): CompileResponse {
+    override suspend fun compile(request: RunRequest): CompileResponse =
+        if (LargeRequests.refused) {
+            unavailable(QUERY_UNAVAILABLE, NO_ROOM, ensureCorrelationId(request.context))
+        } else {
+            LargeRequests.during { compiled(request) }
+        }
+
+    private suspend fun compiled(request: RunRequest): CompileResponse {
         val asked = request.withoutMarks()
         val context = ensureCorrelationId(asked.context)
         return try {
@@ -1777,6 +1791,8 @@ class QueryServiceImpl(
         private const val VALIDATOR_UNAVAILABLE = "validator_unavailable"
         private const val QUERY_UNAVAILABLE = "query_unavailable"
         private const val OUT_OF_MEMORY = "the query service ran out of memory"
+        private const val NO_ROOM =
+            "the query service is busy with other large requests and has no room for this one now; nothing has run"
 
         /** The gRPC library's words, on either side of a call, for a message over the limit. */
         private const val OVER_LIMIT = "gRPC message exceeds maximum size"

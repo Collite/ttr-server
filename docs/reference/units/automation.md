@@ -548,7 +548,7 @@ service is updated to it is told as `step-broken`.
 | `procedure_request_invalid` | the call carried what a procedure call cannot have |
 | `procedure_shape` | the call or its answer does not fit the procedure |
 | `query_failed` | the query service failed and gave no reason |
-| `query_unavailable` | the query service ran out of memory |
+| `query_unavailable` | the query service had no memory left for it |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
 | `relation_undecided` | a policy names a schema, and this relation's schema is decided later |
 | `role_source_unavailable` | the roles of the identity could not be read |
@@ -913,7 +913,7 @@ Of every call:
 
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
   send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429,
-  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, `query` ran out of memory (`query_unavailable`), or it gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
+  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, `query` had no memory left for it (`query_unavailable`), or it gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
 - **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
   the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a
@@ -1348,6 +1348,8 @@ The table is one of the places [where a candidate's key is kept](#where-a-candid
 - **When the answer is lost** it reads and sends again, after 200 ms and then twice as long each time, within the step's time. When that
   is over, the step fails, and the protocol has `no_answer` under `verdictTable`: the rows may be there. A row that the database
   refuses undoes the whole request; it is sent once more. A refusal of the policy fails the step at once.
+- **When `query` has no room for it** ([`query_unavailable`](query.md#room-for-large-requests)), nothing of it has run, and it is sent again
+  with the same waits. When the step's time is over, the step fails.
 - **When memory runs out while the rows are being written**, [the step fails](#when-memory-runs-out) and the protocol says nothing of
   the table: the rows may be there, as a copy of a decision that the journal does not have.
 - **The table is a copy of the journal.** The run's result and `automation.ops` say whether a decision of a run stands. The rows are
@@ -1428,17 +1430,19 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
     widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
     caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time most of eight
-    such reads failed, and nearly all of four or more large writes; two or three were not measured:
+    such reads failed. Of large writes `query` takes as many as it has [room for](query.md#room-for-large-requests), and a step sends a
+    refused one again: four of 14 MB at once were all written, within 64 seconds, and of eight five within the 120 seconds of a step:
     [the figures](query.md#large-calls-at-the-same-time).
   - **What sends large calls at the same time.** One replica sends the large writes of its decisions one after the other, for it makes
     [one large decision at a time](#large-decisions). Several replicas do not wait for each other, and the `call`s of queries are not held
     apart in one replica either. So with several replicas, or with workflows that read much by a `call`, start the large ones at
     different times.
-  - **Many large steps at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
+  - **Many large reads at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
     Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
     limit. With the smaller heap before, single calls failed instead.
-  - **What their pods hold.** Up to about 180 MiB after the start, up to about 900 MiB under the widest steps, and up to about 680 MiB
-    still when the work is done. The charts' request is 512 MiB, so leave room on the node, or raise the request.
+  - **What their pods hold.** Up to about 180 MiB after the start. With one caller up to about 900 MiB under the widest steps, and up to
+    about 680 MiB still when the work is done; after the work of eight callers up to about 850 MiB. The charts' request is 512 MiB, so
+    leave room on the node, or raise the request.
   - **Charts without a share** leave the heap at a quarter of the memory limit, 256 MiB of 1 GiB. `worker-mssql` is one of them, and it was
     not measured.
   - **A wide `decide` needs more than its message, also when it is under half of the limit.** Many small columns take many times their
