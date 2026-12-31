@@ -1443,7 +1443,7 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
     limit. With the smaller heap before, single calls failed instead.
   - **What their pods hold.** Up to about 180 MiB after the start. With one caller up to about 900 MiB under the widest steps, and up to
-    about 680 MiB still when the work is done; after the work of eight callers up to about 850 MiB. The charts' request is 512 MiB, so
+    about 680 MiB still when the work is done; after the work of eight callers up to about 890 MiB. The charts' request is 512 MiB, so
     leave room on the node, or raise the request.
   - **Charts without a share** leave the heap at a quarter of the memory limit, 256 MiB of 1 GiB. `worker-mssql` is one of them, and it was
     not measured.
