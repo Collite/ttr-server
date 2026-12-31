@@ -165,8 +165,9 @@ class ReviewedRunsSpec :
             block: (BundleReplica) -> Unit,
         ) = replica(RoundsDoor(parts()) { listOf(listOf(1L, "stock"), listOf(2L, "stock")) }).use {
             it.refresh()
+            val rig = it.rig
             // Without a start a run is admitted, and no step of it is entered.
-            if (start) it.rig.engine.start() else it.rig.workflows.all().forEach(it.rig.engine::deploy)
+            if (start) rig.engine.start() else rig.workflows.all().forEach(rig.engine::deploy)
             block(it)
         }
 

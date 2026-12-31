@@ -322,14 +322,16 @@ class OperatorsQueriesSpec :
                 hash: String,
                 drawn: String,
                 judged: String? = null,
-                kept: String = "2100-01-01T00:00:00Z",
+                kept: String = "2100-06-01T00:00:00Z",
             ) {
+                val own = UUID.randomUUID().toString()
+                names[own] = "item $hash"
                 val verdict = judged?.let { "'wrong', 'a private note', 'rita', 'i', 's', '2026-03-01T${it}Z'" }
                 execute(
-                    "INSERT INTO automation.review_items (run_id, step_path, candidate_hash, candidate, route, " +
+                    "INSERT INTO automation.review_items (id, run_id, step_path, candidate_hash, candidate, route, " +
                         "because, rate, drawn_at, kept_until, verdict, note, reviewer, reviewer_issuer, " +
-                        "reviewer_subject, at) VALUES ('${id("first")}', 'v', '$hash', '{\"line\": 1}', 'release', " +
-                        "'in stock', 0.05, '2026-03-01T${drawn}Z', '$kept', " +
+                        "reviewer_subject, at) VALUES ('$own', '${id("first")}', 'v', '$hash', " +
+                        "'{\"line\": 1}', 'release', 'in stock', 0.05, '2026-03-01T${drawn}Z', '$kept', " +
                         "${verdict ?: "NULL, NULL, NULL, NULL, NULL, NULL"})",
                 )
             }
@@ -339,18 +341,22 @@ class OperatorsQueriesSpec :
             item("next", "11:00:00")
             item("over", "10:10:00", kept = "2026-04-01T00:00:00Z")
             item("judged", "08:00:00", judged = "10:59:59")
+            item("judged before", "08:30:00", judged = "10:00:00")
             item("judged next", "10:15:00", judged = "11:00:00")
             item("judged and over", "08:00:00", judged = "10:20:00", kept = "2026-04-01T00:00:00Z")
             val row = listOf("lists", "lists", "v", """{"line": 1}""", "release", "in stock")
             ask("review_open", *period).let { rows ->
+                rows.runs() shouldBe listOf("item open later", "item open")
                 rows.runs(at = 1) shouldBe listOf("first", "first")
                 rows.map { it.subList(2, 8) } shouldBe listOf(row, row)
                 rows.map { it[8]?.toBigDecimal()?.compareTo("0.05".toBigDecimal()) } shouldBe listOf(0, 0)
-                rows.map { it[9]?.substring(11, 16) } shouldBe listOf("10:30", "10:00")
+                // The texts have the time zone of the machine; the year is the same in each.
+                rows.map { it.subList(9, 11).map { at -> at?.take(4) } } shouldBe List(2) { listOf("2026", "2100") }
             }
-            ask("review_done", *period).single().let {
-                it.subList(2, 10) shouldBe row + listOf("wrong", "rita")
-                withClue("$it") { it.none { text -> "private" in text.orEmpty() } shouldBe true }
+            ask("review_done", *period).let { rows ->
+                rows.runs() shouldBe listOf("item judged", "item judged before")
+                rows.map { it.subList(2, 10) } shouldBe List(2) { row + listOf("wrong", "rita") }
+                withClue("$rows") { rows.flatten().none { "private" in it.orEmpty() } shouldBe true }
             }
         }
 
