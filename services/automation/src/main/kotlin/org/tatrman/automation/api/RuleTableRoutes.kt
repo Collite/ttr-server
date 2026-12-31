@@ -30,7 +30,8 @@ internal fun ruleTable(
 ): JsonObject {
     val used =
         bundle.pieces.values.flatMap { piece ->
-            val sets = piece.recipe?.recipe?.decision?.ruleSets.orEmpty()
+            val decision = piece.recipe?.recipe?.decision
+            val sets = decision?.ruleSets.orEmpty()
             sets.filter { it.name == name }.map { piece.name to it }
         }
     if (used.isEmpty()) {
