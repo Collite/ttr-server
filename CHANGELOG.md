@@ -22,6 +22,9 @@ outside this repo could notice is in.
   Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
+- **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
+  gets `relation_undecided` for a relation of another schema that leads there. More in the
+  [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
   with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
