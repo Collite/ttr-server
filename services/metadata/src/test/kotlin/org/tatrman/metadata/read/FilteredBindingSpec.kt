@@ -124,6 +124,28 @@ class FilteredBindingSpec :
                     .let { it.line shouldBe 6 }
             }
         }
+
+        "an entity that is bound to two tables is an issue of the load, and the model is served" {
+            withModel { root ->
+                Files.writeString(
+                    root.resolve("more_db.ttrm"),
+                    "model db schema dbo\n\ndef table U { columns: [ def column STAV { type: int } ] }\n",
+                )
+                Files.writeString(
+                    root.resolve("more_binding.ttrm"),
+                    "model binding\n\ndef er2db_entity C_again { entity: er.entity.C, target: { table: db.dbo.U } }\n",
+                )
+                val f = Fixture(root)
+                f.refresh()
+                val issue =
+                    f
+                        .status()["issues"]!!
+                        .jsonArray
+                        .map { it.jsonPrimitive.content }
+                        .single { "C_map" in it }
+                for (part in listOf("er.entity.C", "C_again", "db.dbo.T", "db.dbo.U")) issue shouldContain part
+            }
+        }
     })
 
 /** The invented model: a table, three entities; A filters by SQL, B by a map, C has none. */

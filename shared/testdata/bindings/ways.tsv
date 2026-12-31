@@ -1,0 +1,16 @@
+# How a binding may write what it binds and what it leads to. Every lookup of the server is asked all of these:
+# translate-snapshot (translate), validate, metadata. The table is `db.dbo.t_sale`, the entity `er.entity.sale`.
+# The binding stands in the package of the table.
+# way	package of the entity	package of the table	entity	target
+bare	shop	shop	er.entity.sale	db.dbo.t_sale
+package	shop	shop	shop.er.entity.sale	shop.db.dbo.t_sale
+package of two parts	shop.model	shop.model	shop.model.er.entity.sale	shop.model.db.dbo.t_sale
+package of three parts	shop.sales.model	shop.sales.model	shop.sales.model.er.entity.sale	shop.sales.model.db.dbo.t_sale
+kind	shop	shop	er.entity.sale	db.dbo.table.t_sale
+package and kind	shop	shop	shop.er.entity.sale	shop.db.dbo.table.t_sale
+package of two parts and kind	shop.model	shop.model	shop.model.er.entity.sale	shop.model.db.dbo.table.t_sale
+package of three parts and kind	shop.sales.model	shop.sales.model	shop.sales.model.er.entity.sale	shop.sales.model.db.dbo.table.t_sale
+package and kind of the table alone	shop	shop	er.entity.sale	shop.db.dbo.table.t_sale
+package of the entity, kind of the table	shop	shop	shop.er.entity.sale	db.dbo.table.t_sale
+two packages	er_sales	db_sales	er_sales.er.entity.sale	db_sales.db.dbo.t_sale
+two packages and kind	er_sales	db_sales	er_sales.er.entity.sale	db_sales.db.dbo.table.t_sale

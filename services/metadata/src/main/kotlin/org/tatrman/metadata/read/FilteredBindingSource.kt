@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.metadata.read
 
+import org.tatrman.metadata.grpc.toDomain
 import org.tatrman.metadata.grpc.toProto
+import org.tatrman.metadata.scope.BINDING_AMBIGUOUS
 import org.tatrman.metadata.scope.bindingPackages
 import org.tatrman.metadata.scope.bindingNames
+import org.tatrman.metadata.scope.declaringPackages
+import org.tatrman.metadata.scope.scoped
+import org.tatrman.metadata.scope.sharedBy
+import org.tatrman.translate.snapshot.withoutPackage
 import org.tatrman.ttr.metadata.model.Binding
 import org.tatrman.ttr.metadata.model.Er2DbEntityMapping
 import org.tatrman.ttr.metadata.model.MappingTarget
@@ -24,9 +30,9 @@ import org.tatrman.ttr.metadata.source.SourceSnapshot
  * reconciler, the parse worker and `/status` treat it like an authored one. This is the legacy loader's synthesis
  * (`ParseGate` S-6) and ttr-gen's output, with the same name and SQL.
  *
- * Never silent: unsupported filters, query targets, and targets shadowed by a declaration from another package
- * produce a warning at the authored `whereFilter`. A synthesized name that collides with an existing query is a
- * load error there, and the authored query and table target stay as they are.
+ * Never silent: unsupported filters, query targets, targets shadowed by a declaration from another package and a table
+ * that several packages declare produce a warning at the authored `whereFilter`. A synthesized name that collides with
+ * an existing query is a load error there, and the authored query and table target stay as they are.
  */
 internal class FilteredBindingSource(
     private val source: ModelSource,
@@ -39,8 +45,11 @@ internal fun synthesizeFilteredBindings(snapshot: SourceSnapshot): SourceSnapsho
     if (filtered.isEmpty()) return snapshot
     val packageOf = bindingPackages(snapshot.loadedFiles)
 
-    val tableNames = snapshot.tables.values.bindingNames(packageOf)
-    val viewNames = snapshot.views.values.bindingNames(packageOf)
+    val ofTables = snapshot.tables.values.bindingNames(packageOf)
+    val ofViews = snapshot.views.values.bindingNames(packageOf)
+    val tableNames = ofTables.or(ofViews)
+    val viewNames = ofViews.or(ofTables)
+    val declaring = declaringPackages(snapshot.loadedFiles)
     val queries = LinkedHashMap(snapshot.queries)
     val retargeted = HashMap<Er2DbEntityMapping, Er2DbEntityMapping>()
     val warnings = mutableListOf<LoadWarning>()
@@ -68,22 +77,31 @@ internal fun synthesizeFilteredBindings(snapshot: SourceSnapshot): SourceSnapsho
                 warnings +=
                     at("$label: whereFilter is not applied — its target is a query, not a table or a view")
             else -> {
-                val tableTarget = mapping.target is MappingTarget.Table
-                val names = if (tableTarget) tableNames else viewNames
-                val bare = physical.copy(`package` = "")
-                val declaration = if (tableTarget) snapshot.tables[bare] else snapshot.views[bare]
+                val names = if (mapping.target is MappingTarget.Table) tableNames else viewNames
+                val target = names.resolve(physical.toProto())?.toDomain()
                 // Keep the authored target visible to scope checks when an unqualified SQL scan
                 // would read the same-name declaration from a different package.
-                if (physical != bare && declaration != null && names.resolve(physical.toProto()) != bare.toProto()) {
+                val read = names.resolve(physical.toProto().withoutPackage())?.toDomain()
+                if (read != null && read != target) {
+                    val file = (snapshot.tables[read] ?: snapshot.views[read])?.sourceFile.orEmpty()
                     warnings +=
                         at(
-                            "$label: whereFilter is not applied — target ${physical.`package`}.${physical.dotted()} " +
-                                "is shadowed by ${bare.dotted()} in package '${packageOf(declaration.sourceFile)}'",
+                            "$label: whereFilter is not applied — target ${physical.scoped()} is shadowed by " +
+                                "${read.dotted()} in package '${packageOf(file)}'",
                         )
                     continue
                 }
+                target
+                    ?.let { snapshot.tables[it] ?: snapshot.views[it] }
+                    ?.let { sharedBy(physical, it, declaring, packageOf) }
+                    ?.let { warnings += at("$BINDING_AMBIGUOUS: $label: $it") }
 
-                val sql = (filter as WhereFilter.Sql).sql
+                val sql =
+                    (filter as WhereFilter.Sql)
+                        .sql
+                        .trim()
+                        .trimEnd(';')
+                        .trimEnd()
                 val name =
                     QualifiedName(
                         schemaCode = SchemaCode.DB,
@@ -108,7 +126,7 @@ internal fun synthesizeFilteredBindings(snapshot: SourceSnapshot): SourceSnapsho
                         sourceFile = mapping.sourceFile,
                         binding = Binding.BoundSynthetic("whereFilter on $label"),
                         sourceLanguage = "SQL",
-                        sourceText = "SELECT * FROM ${physical.name} WHERE ${sql.trim().trimEnd(';').trimEnd()}",
+                        sourceText = "SELECT * FROM ${(target ?: physical).name} WHERE $sql",
                     )
                 retargeted[mapping] = mapping.copy(target = MappingTarget.SqlQuery(name))
             }
