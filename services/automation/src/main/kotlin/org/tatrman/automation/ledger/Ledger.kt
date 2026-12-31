@@ -1123,8 +1123,7 @@ class Ledger(
                         Runs.routeHistory,
                         Runs.endedAt,
                         Runs.protocolDeletedAt,
-                    )
-                    .where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
+                    ).where { (Runs.id eq runId) and (Runs.callerSubject eq subject) }
                     .firstOrNull() ?: throw NoSuchRun(runId)
             if (!run.isSealedRecipeRun()) return@transaction null
             if (routeHistory(run) != RouteHistoryAvailability.AVAILABLE) throw ProtocolSealed(runId)

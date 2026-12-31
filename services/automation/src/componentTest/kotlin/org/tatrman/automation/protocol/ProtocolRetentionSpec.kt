@@ -43,6 +43,7 @@ import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.protocolRoutes
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
@@ -404,19 +405,17 @@ class ProtocolRetentionSpec :
             ): Pair<HttpStatusCode, String> {
                 var answer: Pair<HttpStatusCode, String>? = null
                 clock.now = now
+                val keys = HttpJwksKeySource(realm.jwksUrl)
+                val verifier = CallerVerifier(JwksBearerVerifier(keys, issuer = TestRealm.ISSUER))
                 testApplication {
                     application {
                         install(ContentNegotiation) { json() }
                         install(StatusPages) { installAutomationErrors() }
-                        install(Authentication) {
-                            val keys = HttpJwksKeySource(realm.jwksUrl)
-                            AutomationBearerProvider.register(
-                                this,
-                                CallerVerifier(JwksBearerVerifier(keys, issuer = TestRealm.ISSUER)),
-                            )
-                        }
+                        install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                         val read = ProtocolRecorder(Ledger(Duration.ofMinutes(30), clock, Duration.ofDays(days)))
-                        routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(read, setOf("ops")) } }
+                        routing {
+                            authenticate(AUTOMATION_AUTH) { protocolRoutes(read, setOf("ops"), ownRoles(verifier)) }
+                        }
                     }
                     val response = client.get("/automation/runs/$run/protocol") { bearerAuth(operator) }
                     answer = response.status to response.bodyAsText()
