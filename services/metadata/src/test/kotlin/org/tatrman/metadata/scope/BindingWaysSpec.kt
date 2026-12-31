@@ -44,12 +44,15 @@ import org.tatrman.translator.orchestrator.ParseResult
 import org.tatrman.translator.orchestrator.TranslateResult
 import org.tatrman.translator.orchestrator.Translator
 import org.tatrman.ttr.metadata.graph.ModelGraph
+import org.tatrman.ttr.metadata.model.AttributeMappingTarget
+import org.tatrman.ttr.metadata.model.ErSchema
 import org.tatrman.ttr.metadata.model.ModelDescriptor
 import org.tatrman.ttr.metadata.reconcile.ModelReconciler
 import org.tatrman.ttr.metadata.registry.MetadataRegistry
 import org.tatrman.ttr.metadata.source.FileBasedSource
 import org.tatrman.ttr.metadata.source.LoadedFile
 import org.tatrman.ttr.metadata.source.LocalFsStorage
+import org.tatrman.ttr.metadata.world.EntityBindings
 import org.tatrman.ttr.yaml.CanonicalYaml
 import java.io.File
 import java.nio.file.Files
@@ -199,6 +202,11 @@ class BindingWaysSpec :
                 "$way, $from: the catalog leads from the entity to its table" {
                     served(yaml, sales(names)).mapsTo("er.entity.sale") shouldContainExactly
                         listOf(ReadEdge("er.entity.sale", "db.dbo.t_sale", "MAPS_TO"))
+                }
+
+                "$way, $from: the lookup of the compiler leads to the same table and columns" {
+                    served(yaml, sales(names)).leadsOfTheCompiler("sale") shouldContainExactly
+                        listOf("db.dbo.t_sale", "db.dbo.t_sale.o_id", "db.dbo.t_sale.o_note")
                 }
             }
 
@@ -591,6 +599,20 @@ private class ServedModel(
             .read(registry.read()!!)
             .edges
             .filter { it.from == entity && it.type == "MAPS_TO" }
+
+    /** The table of [entity] and the columns of its attributes, by the library that the compiler reads a model with. */
+    fun leadsOfTheCompiler(entity: String): List<String> {
+        val model = registry.read()!!.model
+        val bindings = EntityBindings(model)
+        val found =
+            model.schemas.values
+                .filterIsInstance<ErSchema>()
+                .flatMap { it.entities.values }
+                .single { it.qname.name == entity }
+        val columns = found.attributes.flatMap { bindings.of(it) }.map { it.target }
+        return bindings.of(found).map { bindings.target(it.target.written).dotted() } +
+            columns.filterIsInstance<AttributeMappingTarget.Column>().map { bindings.target(it.qname).dotted() }
+    }
 
     fun bindingWarnings() = bindingWarnings(registry.read()!!.model, files)
 
