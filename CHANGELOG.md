@@ -62,6 +62,11 @@ outside this repo could notice is in.
   **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
   know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
 - **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
+- **`query`: large requests that come at the same time are taken as far as the heap has room for them.** A `Run` or a `Compile` of 256 KiB or
+  more that finds no room is not read and is answered at once with `query_unavailable`: nothing has run, and it can be sent again.
+  `automation` does so by itself for the writes of a step. New setting: `QUERY_LARGE_REQUESTS_HEAP_PERCENT` (75), what they may need
+  together, in percent of the heap; with the chart's values it is about 12 MiB of messages. More in the
+  [reference](docs/reference/units/query.md#room-for-large-requests).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and

@@ -535,7 +535,7 @@ service is updated to it is told as `step-broken`.
 | `procedure_request_invalid` | the call carried what a procedure call cannot have |
 | `procedure_shape` | the call or its answer does not fit the procedure |
 | `query_failed` | the query service failed and gave no reason |
-| `query_unavailable` | the query service ran out of memory |
+| `query_unavailable` | the query service had no memory left for it |
 | `rel_conversion_failed` | the statement fits the model, but an expression or a value in it could not be converted |
 | `relation_undecided` | a policy names a schema, and this relation's schema is decided later |
 | `role_source_unavailable` | the roles of the identity could not be read |
@@ -831,7 +831,7 @@ Of every call:
 
 - **How often it is sent.** `retry` counts the sends of the step, `calls.defaultRetry` where nothing says it, and `none` is one
   send. A read that got no answer is sent again: `query`, a service behind it or the identity provider was not reached (HTTP 429,
-  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, `query` ran out of memory (`query_unavailable`), or it gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
+  every 5xx and a redirect too, which is never followed; its other errors are final), a worker was lost or none is there, `query` had no memory left for it (`query_unavailable`), or it gives no reason (`query_failed`). After a restart a read is sent once more, whatever the count.
 - **How long it takes.** The step's time-out covers all sends of one entry into it, and a send gets no more than what is left of
   the run's time. Between two
   sends it waits 200 ms, then twice as long each time. So a second send helps after a quick loss, such as a dead worker; a

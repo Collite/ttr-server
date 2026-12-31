@@ -56,6 +56,18 @@ again, so do not repeat it. Any other failure of these calls may pass.
 `query_unavailable`, "the query service ran out of memory": nothing has run, and a later try may pass. After that it is
 `query_failed`, which does not say whether anything has run, and for a procedure call a gRPC status, as for any unknown outcome.
 
+<a id="room-for-large-requests"></a>
+**Large requests have a share of the heap.** A `Run` or a `Compile` whose message has 256 KiB or more is counted before it is read,
+with 30 times its size: about what a write with many small columns takes. All of them that are under way may have
+`QUERY_LARGE_REQUESTS_HEAP_PERCENT` of the heap together, which with the chart's values is about 12 MiB of messages. The next one is not
+read and is answered at once with the message `query_unavailable`, "the query service is busy with other large requests and has no room
+for this one now; nothing has run". Send it again a little later.
+
+- **The room is free again when the work is done,** also where the caller has gone before that.
+- **A request that needs more than the whole share** is taken when no other large one is under way. When smaller large ones follow each
+  other without a gap, it can be refused each time: then send the largest at a time of its own, or give the service more memory.
+- **What is not counted:** a smaller request, the rows of an answer, and a large question that goes to `translate` directly.
+
 <a id="large-calls-at-the-same-time"></a>
 **Large calls at the same time.** Send at most four large reads at once, and large writes one after the other. With the charts' values
 four large reads at once are answered. Of eight at once most fail, and mostly together: in eight tries all eight were answered twice,
@@ -191,6 +203,7 @@ in another namespace needs both in one entry. The policy takes effect where the 
 | `QUERY_SERVER_GRPC_BIND_ADDRESS` | empty (all interfaces) | gRPC bind address |
 | `QUERY_SERVER_GRPC_PROTECTED_INGRESS` | `false` | protected mode: needs bind `127.0.0.1`, reflection off, the Flight edge off, a loopback dispatch proxy and the HOCON `query.scoped-read` binding |
 | `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
+| `QUERY_LARGE_REQUESTS_HEAP_PERCENT` | `75` | what the [large requests](#room-for-large-requests) under way may need together, in percent of the largest heap (1 to 100); the service does not start with another value |
 | `TRANSLATE_SERVER`, `TRANSLATE_SERVER_GRPC_PORT` | `translate`, `7276` | translate |
 | `TRANSLATE_DEADLINE_SECONDS` | `120` | translate deadline (room for a cold first parse) |
 | `VALIDATE_SERVER`, `VALIDATE_SERVER_GRPC_PORT` | `validate`, `7286` | validate |
