@@ -301,17 +301,22 @@ ORDER BY started_at DESC
 }
 
 def query counts_by_route_and_effect {
-    description: "Decisions by route, writes by effect, runs by end and kind of failure; no dry run",
+    description: "Decisions by route, refused candidates by reason, writes by effect, runs by end and kind of failure; no dry run",
     language: SQL,
     parameters: [
         { name: since, type: timestamp, label: "From" },
         { name: until, type: timestamp, label: "To, not included" }
     ],
     sourceText: """sql
-SELECT workflow, 'decision' AS counted, COALESCE(route, 'refused') AS outcome, COUNT(*) AS how_many
+SELECT workflow, 'decision' AS counted, route AS outcome, COUNT(*) AS how_many
 FROM ops_decisions
-WHERE dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
-GROUP BY workflow, COALESCE(route, 'refused')
+WHERE route IS NOT NULL AND dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+GROUP BY workflow, route
+UNION ALL
+SELECT workflow, 'refused_candidate' AS counted, refused_reason AS outcome, COUNT(*) AS how_many
+FROM ops_decisions
+WHERE route IS NULL AND dry_run = FALSE AND slot IS NULL AND run_kind <> 'check' AND started_at >= {since} AND started_at < {until}
+GROUP BY workflow, refused_reason
 UNION ALL
 SELECT workflow, 'write' AS counted, COALESCE(effect, state) AS outcome, COUNT(*) AS how_many
 FROM ops_effects

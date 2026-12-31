@@ -159,10 +159,11 @@ class OperatorsQueriesSpec :
             run: String,
             candidate: Int,
             route: String?,
+            reason: String = "no_row",
         ) = execute(
             "INSERT INTO automation.verdict_rows (run_id, step_path, candidate_hash, ordinal, candidate, route, " +
                 "refused) VALUES ('${id(run)}', 'v', 'h$candidate', 0, '{\"line\": $candidate}', " +
-                if (route == null) "NULL, '{\"reason\": \"no_row\"}')" else "'$route', NULL)",
+                if (route == null) "NULL, '{\"reason\": \"$reason\"}')" else "'$route', NULL)",
         )
 
         val failed = """{"failure": {"step": "w", "kind": "step"}}"""
@@ -185,6 +186,9 @@ class OperatorsQueriesSpec :
                 verdict(run, 1, "release")
                 verdict(run, 2, "release")
                 verdict(run, 3, null)
+                verdict(run, 4, null, "two_rows")
+                // A route may have this name: it is a decision like any other.
+                verdict(run, 5, "refused")
             }
             for ((run, at) in listOf("before" to "09:59:59", "after" to "11:00:00")) {
                 write(run, "w", at, "done_not_confirmed", "not_confirmed")
@@ -258,11 +262,13 @@ class OperatorsQueriesSpec :
             ask("runs_unsealed_old", "now" to until).runs() shouldBe listOf("open")
         }
 
-        "the counts are by route, by effect, by end and by kind of failure, without a dry run, and by the run's start" {
+        "the counts: routes, refused candidates, effects, ends and failures, without a dry run, by the run's start" {
             ask("counts_by_route_and_effect", *period).map { it.joinToString(" ") }.toSet() shouldBe
                 setOf(
                     "lists decision release 2",
                     "lists decision refused 1",
+                    "lists refused_candidate no_row 1",
+                    "lists refused_candidate two_rows 1",
                     "lists write done_not_confirmed 1",
                     "lists write needs_approval 1",
                     // One of them began after the period, and its run in it.

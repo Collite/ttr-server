@@ -197,7 +197,7 @@ table of the deployments. And it has ten stored queries, `db.automation.<name>`:
 | `runs_unsealed_old` | the runs past their deadline without an end, at most 1,000: there should be none |
 | `runs_by_origin` | the runs of one `origin` |
 | `runs_by_key` | the runs of one workflow that have a value in one field of their key |
-| `counts_by_route_and_effect` | how many decisions by route, writes by effect, runs by end and failures by kind |
+| `counts_by_route_and_effect` | how many decisions by route, refused candidates by reason, writes by effect, runs by end and failures by kind; `counted` says which |
 | `admission_refused` | the requests that were refused before there was a run |
 
 - **The period.** They take `since` and `until`, which is not included. The two lists of writes go by the time at which the write began,
