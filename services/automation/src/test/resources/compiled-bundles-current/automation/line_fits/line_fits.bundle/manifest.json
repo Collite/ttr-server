@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -31,7 +31,7 @@
     },
     {
       "path": "catalog/line_fits_verdict.ttrm",
-      "sha256": "sha256:bf8bf81dac09fa436b33028e50a0fcc891e822b8a07b1d7e10c32e7914af7f2d"
+      "sha256": "sha256:031d64f38d2028e2b03b81bb6c814a40ddee222ce4cabe233edb9216540df2ad"
     },
     {
       "path": "islands/limits.rows.sql",
@@ -285,7 +285,7 @@
         },
         {
           "name": "too_many",
-          "type": "int"
+          "type": "bigint"
         },
         {
           "name": "parameters_fp",
@@ -363,7 +363,54 @@
       "ruleSets": [
         {
           "name": "line_band",
-          "fingerprint": "sha256:81315db1aae425812c230306c30a523874a153b61d3cbfa9a255c9d1c02d7e7a"
+          "fingerprint": "sha256:81315db1aae425812c230306c30a523874a153b61d3cbfa9a255c9d1c02d7e7a",
+          "table": {
+            "inputs": [
+              {
+                "name": "quantity",
+                "type": "int",
+                "set": false
+              },
+              {
+                "name": "low",
+                "type": "int",
+                "set": false
+              },
+              {
+                "name": "high",
+                "type": "int",
+                "set": false
+              }
+            ],
+            "columns": [
+              "quantity"
+            ],
+            "mode": "exclusive",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "< low"
+                ],
+                "route": "short",
+                "because": "{quantity} is under {low} :true"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "> high"
+                ],
+                "route": "over",
+                "because": "{quantity} is over {high}",
+                "values": [
+                  {
+                    "name": "too_many",
+                    "value": "quantity - high"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ],
       "engine": "duckdb",

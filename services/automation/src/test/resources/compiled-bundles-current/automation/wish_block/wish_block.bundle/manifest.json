@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -353,6 +353,43 @@
           "fingerprint": "sha256:9a11f328b751a185469836dd475a9e958354370119268da5aca391864ce45341",
           "lists": {
             "wishes.remark_type": "order_remark_types"
+          },
+          "table": {
+            "inputs": [
+              {
+                "name": "wishes",
+                "type": "wished_row",
+                "set": true
+              }
+            ],
+            "bindings": [
+              {
+                "name": "n",
+                "value": "count(wishes)"
+              },
+              {
+                "name": "cancels",
+                "value": "exists(wishes, wish = \"cancel\")"
+              }
+            ],
+            "columns": [
+              "cancels"
+            ],
+            "mode": "first",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "true"
+                ],
+                "route": "keep",
+                "because": "the customer cancels"
+              }
+            ],
+            "otherwise": {
+              "route": "hand_over",
+              "because": "{n} wishes"
+            }
           }
         }
       ],
@@ -400,7 +437,10 @@
                         ],
                         "properties": {
                           "quantity": {
-                            "type": "integer"
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
                           }
                         }
                       }
@@ -426,11 +466,17 @@
                         ],
                         "properties": {
                           "day": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "format": "date"
                           },
                           "before_noon": {
-                            "type": "boolean"
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
                           }
                         }
                       }
@@ -455,7 +501,10 @@
                         ],
                         "properties": {
                           "price": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           }
                         }
                       }
@@ -471,6 +520,25 @@
                     "properties": {
                       "template": {
                         "const": "cancel"
+                      },
+                      "params": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [],
+                        "properties": {}
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "template",
+                      "params"
+                    ],
+                    "properties": {
+                      "template": {
+                        "const": "unknown"
                       },
                       "params": {
                         "type": "object",
