@@ -18,7 +18,7 @@ outside this repo could notice is in.
 
 - **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
   name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
-  look for `model-load warning` in the log and correct what it names: a later version can refuse such a model. With
+  look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With
   `METADATA_STRICT_SWAP=false` there is no report and no such warning. More in the
   [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
