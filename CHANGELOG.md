@@ -81,6 +81,12 @@ outside this repo could notice is in.
   `automation` does so by itself for the writes of a step. New setting: `QUERY_LARGE_REQUESTS_HEAP_PERCENT` (75), what they may need
   together, in percent of the heap; with the chart's values it is about 12 MiB of messages. More in the
   [reference](docs/reference/units/query.md#room-for-large-requests).
+- **`automation`: a `decide` that sends its verdicts again waits 7.5 seconds at most.** Each wait was twice as long as the one before,
+  without an end: a write that `query` had no room for could wait 51 seconds while the room was free. Now the waits grow up to 5 seconds,
+  and each is up to half as long again, by chance, so steps that were refused together do not come back together. The same holds for a
+  read of a `decide` that has no token yet. A query step and the call of a procedure get only the part by chance, for there `retry` ends
+  the sending. **A database that is away is asked more often:** every 5 to 7.5 seconds by each step that waits. More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and

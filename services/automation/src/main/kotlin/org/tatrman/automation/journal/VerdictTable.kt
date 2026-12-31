@@ -30,6 +30,7 @@ import org.tatrman.automation.workflow.StepAnswer
 import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.Values
 import org.tatrman.automation.workflow.VerdictRow
+import org.tatrman.automation.workflow.Waits
 import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.ColumnValue
 import org.tatrman.plan.v1.Expression
@@ -132,6 +133,8 @@ class VerdictTable internal constructor(
     private val readCeiling: Int,
     private val clock: () -> Instant = Instant::now,
     private val now: () -> Long = System::nanoTime,
+    /** Scatters the waits between two sends, see [Waits]. */
+    private val chance: () -> Double = Waits.AT_RANDOM,
     private val pause: (Duration) -> Unit = { Thread.sleep(it) },
 ) {
     /** [ledger] says whether an entry may still send. */
@@ -164,7 +167,7 @@ class VerdictTable internal constructor(
             }
         var unanswered = false
         var rowsFailed = 0
-        var wait = FIRST_PAUSE
+        val waits = Waits(Waits.LONGEST, chance)
         while (true) {
             val lost =
                 try {
@@ -192,6 +195,7 @@ class VerdictTable internal constructor(
                     Lost(e.code, e.message.orEmpty(), "refused", QueryCall.passing(e.code))
                 }
             sends += lost.json()
+            val wait = waits.next()
             if (!lost.again || end - now() <= wait.toNanos()) {
                 return if (unanswered && lost.again) {
                     write.failed("no answer came on the verdicts", FailureCode.of(NO_ANSWER), sends, true)
@@ -200,7 +204,6 @@ class VerdictTable internal constructor(
                 }
             }
             pause(wait)
-            wait = wait.multipliedBy(2)
         }
     }
 
@@ -536,7 +539,6 @@ class VerdictTable internal constructor(
         /** What [FailureCode]'s sentence calls "no answer came in time". */
         private const val NO_ANSWER = "deadline-exceeded"
         private val PARTIAL = setOf("security_predicate_applied", "top_n_applied")
-        private val FIRST_PAUSE: Duration = Duration.ofMillis(200)
 
         /** Whether the build that made [recipe] gave its verdict table a place for each step's rows. */
         fun fits(recipe: RecipeBlock): Boolean {

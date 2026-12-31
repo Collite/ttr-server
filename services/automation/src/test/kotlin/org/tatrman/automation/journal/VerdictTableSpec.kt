@@ -118,11 +118,13 @@ class VerdictTableSpec :
             writable: Set<String> = setOf("hero/automation_db"),
             ceiling: Int = 1000,
             entries: VerdictEntries = VerdictEntries { _, _ -> true },
+            /** What each wait gets more, 1 for half of it. */
+            chance: () -> Double = { 0.0 },
         ) {
             var time = 0L
             val pauses = mutableListOf<Long>()
             private val table =
-                VerdictTable(door, entries, writable, ceiling, { sent }, { time }) {
+                VerdictTable(door, entries, writable, ceiling, { sent }, { time }, chance) {
                     pauses += it.toMillis()
                     time += it.toNanos()
                 }
@@ -256,16 +258,46 @@ class VerdictTableSpec :
             rig.pauses shouldBe listOf(200L)
         }
 
-        "without an answer it is sent again, with longer pauses, until the step's time is over" {
+        "without an answer it is sent again, with longer pauses up to 5 s, until the step's time is over" {
             val door = TableDoor()
             door.always = { throw DoorWriteFailure.Unknown("query_failed", "gone from db1") }
             val rig = Rig(door)
-            val kept = rig.replace(time = Duration.ofSeconds(3))
+            val kept = rig.replace(time = Duration.ofSeconds(30))
             kept.failure!!.code.value shouldBe "deadline-exceeded"
             kept.outcome() shouldBe "no_answer"
-            rig.pauses shouldBe listOf(200L, 400L, 800L, 1600L).take(rig.pauses.size)
-            (rig.pauses.sum() < 3000L) shouldBe true
+            // 26.2 s; one more wait would end after the step's time.
+            rig.pauses shouldBe listOf(200L, 400L, 800L, 1_600L, 3_200L, 5_000L, 5_000L, 5_000L, 5_000L)
             door.writes.size shouldBe rig.pauses.size + 1
+        }
+
+        "a write that query has no room for is sent as long as the step has time, and never waits longer than 7.5 s" {
+            val door = TableDoor()
+            door.always = { throw DoorWriteFailure.Refused("query_unavailable", "no room") }
+            val rig = Rig(door, chance = { 0.999 })
+            val kept = rig.replace(time = Duration.ofSeconds(120))
+            kept.outcome() shouldBe "not_written"
+            rig.pauses.max() shouldBe 7_497L
+            (120_000L - rig.pauses.sum() <= 7_500L) shouldBe true
+        }
+
+        "a pause is measured as it was drawn: a longer one does not begin when the time ends within it" {
+            for ((chance, sends) in listOf(0.0 to 2, 0.9 to 1)) {
+                val door = TableDoor()
+                door.always = { throw DoorWriteFailure.Refused("query_unavailable", "no room") }
+                Rig(door, chance = { chance }).replace(time = Duration.ofMillis(250))
+                withClue("chance $chance") { door.writes.size shouldBe sends }
+            }
+        }
+
+        "a run that is cancelled during a pause sends nothing after it" {
+            val door = TableDoor()
+            door.always = { throw DoorWriteFailure.Refused("query_unavailable", "no room") }
+            val rig = Rig(door, entries = { _, again -> !again })
+            val kept = rig.replace()
+            kept.outcome() shouldBe "not_written"
+            kept.failure!!.message shouldBe "nothing more is sent for this run"
+            rig.pauses shouldBe listOf(200L)
+            door.writes.size shouldBe 1
         }
 
         "a failed row is sent once more, and a second failure fails the step" {
