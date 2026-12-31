@@ -16,6 +16,7 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
   connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
   exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
