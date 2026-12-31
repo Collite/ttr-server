@@ -62,10 +62,10 @@ class LargeBodySpec :
                 r.ready()
                 val larger = 400L * 1024 * 1024
                 for ((clue, body) in listOf(
-                    "one byte over, length named" to named(LIMIT + 1),
-                    "one byte over" to spaces(LIMIT + 1),
                     "larger than the heap, length named" to named(larger),
                     "larger than the heap" to spaces(larger),
+                    "one byte over, length named" to named(LIMIT + 1),
+                    "one byte over" to spaces(LIMIT + 1),
                 )) {
                     withClue("$clue\n${r.log().takeLast(1000)}") {
                         val answer = r.post("/automation/requests", body, client)
