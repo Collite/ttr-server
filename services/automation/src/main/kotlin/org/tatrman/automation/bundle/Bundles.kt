@@ -503,7 +503,9 @@ class Bundles(
             refreshFailed = false
             return RefreshOutcome(current, changed = false)
         }
-        val bundle = load(checkout, BundleKind.SERVED)
+        val loaded = load(checkout, BundleKind.SERVED)
+        val moved = current?.let { VerdictEntities.moved(it, loaded) }.orEmpty()
+        val bundle = loaded.copy(warnings = loaded.warnings + moved)
         try {
             prepare(bundle)
             deploy(bundle)
@@ -530,6 +532,7 @@ class Bundles(
             refreshFailed = false
         }
         log.info("automation: served now serves {}", bundle.id)
+        moved.forEach { log.warn("automation: {}", it) }
         return RefreshOutcome(bundle, changed = true)
     }
 

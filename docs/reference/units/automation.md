@@ -1131,6 +1131,21 @@ in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service
 must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
 database creates it there, in the shape of the entity.
 
+**The table has the recipe's name, and not its package.** Therefore:
+
+- **A recipe's name is one in an estate, whatever its package.** A commit in which the entity is defined twice is refused with
+  `422 bundle-invalid`, and the finding names both packages and both files. Every model file under `model/` and `automation/` counts, also
+  one in a folder whose bundle is not read. Give one of the two recipes another name, or take its files out of the commit. The entity
+  has to be in the recipe's own bundle: where it is not, compile the recipe again. A bundle that is already stored is not judged again.
+- **One database is for one service,** with any number of replicas. Two services on one database would share the ledger, the engine and the
+  bundle that is served.
+- **One schema that a storage leads to is for one service.** Two services whose storages lead to the same schema fill one table when each has a
+  recipe of the same name. No row is lost, because the run is a part of its key. But a report over the table mixes the two recipes, and
+  no column tells them apart. No service can see this.
+- **When a recipe's entity had another package in the bundle that is served,** the refresh warns, in its answer and in the log of the replica
+  that did it. If it is another recipe, give it another name. If the recipe has moved, name the new package in `TRANSLATE_PLACED_PACKAGES`,
+  as below. Its table and the rows stay.
+
 The service adds missing columns, makes a column of whole numbers wider, and removes nothing. It refuses a commit, under either sink, when
 a table of that name has another key, when it has a column that the entity no longer has, and when a column has another type: so also when
 a rule set loses a named value or changes its type. Drop or rename the table then.
@@ -1656,6 +1671,7 @@ A bundle of version 5 that is wrong **refuses the whole commit**, and the served
 | the steps and the file do not agree | a step without a name, twice or of an unknown kind; a step without its activity or with one of another kind, a loop without its closing task, a `return` or `fail` without its end event; an activity that is no step, a waiting task that belongs to no asynchronous call, any other kind of task |
 | a piece that the manifest names does not stand in its `uses`, or stands there with several fingerprints | see [the pieces a manifest uses](#the-pieces-a-manifest-uses) |
 | a used piece, a parameter, or what an operation is asked with or answers is not the one the piece was compiled with, or is not in the model | the same |
+| the entity of a recipe's verdicts is defined twice in the commit, or not in the recipe's own bundle | the finding names both packages and both files; see [The verdict table](#the-verdict-table) |
 | two clients with one `keycloak_client`, or two deployments of one name | also in two worlds |
 | a deployment's `deadline` is not above zero | or in a unit the service does not know |
 | a `do` names a workflow that the commit does not have in that version | also inside a branch or a loop |
