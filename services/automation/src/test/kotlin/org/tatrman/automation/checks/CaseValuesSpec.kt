@@ -59,8 +59,6 @@ class CaseValuesSpec :
                 // So the service writes what JSON has no word for.
                 Triple("\"Infinity\"", "real", Double.POSITIVE_INFINITY),
                 Triple("\"-Infinity\"", "double", Double.NEGATIVE_INFINITY),
-                Triple("\"NaN\"", "float", Double.NaN),
-                Triple("NaN", "double", Double.NaN),
                 Triple("-1.5e2", "decimal", BigDecimal("-150")),
                 Triple("true", "bool", true),
                 Triple("false", "boolean", false),
@@ -83,6 +81,10 @@ class CaseValuesSpec :
                 Triple("\"\"", "text", ""),
             )) {
                 withClue("$written as $type") { CaseValues.of(value(written), type) shouldBe value }
+            }
+            // By itself, for it is equal to nothing.
+            for ((written, type) in listOf("\"NaN\"" to "float", "NaN" to "double")) {
+                withClue("$written as $type") { (CaseValues.of(value(written), type) as Double).isNaN() shouldBe true }
             }
         }
 
