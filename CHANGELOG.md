@@ -116,6 +116,13 @@ outside this repo could notice is in.
   dropped first. A commit that does not fit the tables is refused with all that is in the way, not with the first of it. **Update
   `automation` to this version before you compile with a compiler that writes such a type.** More in the
   [reference](docs/reference/units/automation.md#the-verdict-table).
+- **`automation`: two recipes of one name in a commit are refused, and a recipe that changes its package is named.** The verdicts of a recipe
+  go to a table of its name, whatever its package. When a second file defined that entity, in another package or folder, the last file by
+  its path was taken without a word, and the table was made from it. Now such a commit is `422 bundle-invalid`, with both packages
+  and both files, and so is one with a recipe whose own bundle has no entity for its verdicts. The bundle that is served stays served.
+  **Before the update** look for such a second file: the next commit is refused until one of the two has another name or is gone. When a
+  recipe's entity has another package than in the served bundle, the refresh warns, for a preview as well: name the new
+  package in `TRANSLATE_PLACED_PACKAGES` of `translate`. More in the [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log

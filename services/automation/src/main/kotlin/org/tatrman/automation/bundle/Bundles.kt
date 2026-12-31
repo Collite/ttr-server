@@ -503,7 +503,9 @@ class Bundles(
             refreshFailed = false
             return RefreshOutcome(current, changed = false)
         }
-        val bundle = load(checkout, BundleKind.SERVED)
+        val loaded = load(checkout, BundleKind.SERVED)
+        val moved = current?.let { VerdictEntities.moved(it, loaded) }.orEmpty()
+        val bundle = loaded.copy(warnings = loaded.warnings + moved)
         try {
             prepare(bundle)
             deploy(bundle)
@@ -530,6 +532,7 @@ class Bundles(
             refreshFailed = false
         }
         log.info("automation: served now serves {}", bundle.id)
+        moved.forEach { log.warn("automation: {}", it) }
         return RefreshOutcome(bundle, changed = true)
     }
 
@@ -563,7 +566,7 @@ class Bundles(
             throw AutomationException(ErrorCode.PREVIEWS_FULL, "preview capacity reached")
         }
         var files = emptyList<BundleFile>()
-        val bundle =
+        val loaded =
             try {
                 source.load(branch, proof.head) { checkout ->
                     if (checkout.branch != branch || checkout.commit != proof.head) previewChanged()
@@ -573,7 +576,10 @@ class Bundles(
                 EndOfMemory.tell(e)
                 throw AutomationException(ErrorCode.CHECKOUT_FAILED, "could not check out the authorized Change")
             }
-        if (bundle.branch != branch || bundle.commit != proof.head) previewChanged()
+        if (loaded.branch != branch || loaded.commit != proof.head) previewChanged()
+        // Before the merge the name of a recipe can still be changed.
+        val moved = served?.let { VerdictEntities.moved(it, loaded) }.orEmpty()
+        val bundle = loaded.copy(warnings = loaded.warnings + moved)
         revalidate(person, proof)
         val now = clock.instant()
         synchronized(following) {

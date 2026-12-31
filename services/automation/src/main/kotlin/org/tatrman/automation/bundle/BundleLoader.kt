@@ -113,7 +113,10 @@ open class BundleLoader(
         val pieces = read.pieces.mapValues { (_, piece) -> withLlmTexts(piece, automation, findings) }
         val packages =
             result.files.associate { it.storageFile.path to (it.declaredPackage ?: it.computedPackage) }
-        if (!stored) findings += UsedPieces(model, packages, pieces).findings()
+        if (!stored) {
+            findings += UsedPieces(model, packages, pieces).findings()
+            findings += VerdictEntities.findings(checkout.root, result.files, recipes, pieces)
+        }
         val worlds = (model.schemas["world"] as? WorldSchema)?.worlds?.values.orEmpty()
         val programs = automation.programs.associateBy { it.qname.name }
 
