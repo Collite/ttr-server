@@ -22,8 +22,8 @@ import org.tatrman.ttrp.cases.LlmCase
 
 /**
  * One text of a golden set, held against its [call]: what is asked, and whether an answer is right. It throws [CaseRefused]
- * for a case that no answer can make right, or that no run could ask. No message has a value of the case: a text can have
- * slipped to any place of it.
+ * for a case that no answer can make right, or that no run could ask. No message has a word of the case but its name: a
+ * text can have slipped to any place of it, that of a field's name too.
  */
 internal class GoldenQuestion(
     private val call: AskedLlmCall,
@@ -63,6 +63,8 @@ internal class GoldenQuestion(
             put(why, true)
         }
 
+    private fun told(names: Set<String>) = names.joinToString { "`$it`" }.ifEmpty { "none" }
+
     private fun refuse(why: String): Nothing = throw CaseRefused("the case $name: $why")
 
     private fun read(
@@ -81,7 +83,9 @@ internal class GoldenQuestion(
         val types = call.call.input.params.associate { it.name to it.type }
         val given = case.parameters.keys
         if (text in given) refuse("`$text` is what `text:` holds, and it stands under `parameters:` too")
-        (given - types.keys).firstOrNull()?.let { refuse("the call has no parameter `$it`") }
+        if ((given - types.keys).isNotEmpty()) {
+            refuse("it has a parameter that is not the call's; beside the text the call has ${told(types.keys - text)}")
+        }
         (types.keys - given - text).firstOrNull()?.let { refuse("it does not say the parameter `$it`") }
         val all = case.parameters + (text to case.text)
         return types.mapValues { (name, type) -> BoundValue(type, read(all.getValue(name), type, "`$name`")) }
@@ -96,8 +100,8 @@ internal class GoldenQuestion(
             refuse("it expects no record, which no answer may have; where nothing is found, one of `$UNKNOWN` says so")
         }
         return case.rows.map { row ->
-            (row.fields.keys - call.fields.keys).firstOrNull()?.let {
-                refuse("it expects `$it`, which the call does not answer")
+            if ((row.fields.keys - call.fields.keys).isNotEmpty()) {
+                refuse("it expects a field that is not the call's, which answers ${told(call.fields.keys)}")
             }
             (call.fields.keys - row.fields.keys).firstOrNull()?.let {
                 refuse("it does not say `$it`, which the call answers")
@@ -138,8 +142,8 @@ internal class GoldenQuestion(
         val given =
             (answer.getValue(PARAMS) as? CaseValue.Fields)?.fields
                 ?: refuse("`$name`: the parameters of the template `$template` are no mapping")
-        (given.keys - params.keys).firstOrNull()?.let {
-            refuse("`$name`: the template `$template` has no parameter `$it`")
+        if ((given.keys - params.keys).isNotEmpty()) {
+            refuse("`$name`: it has a parameter that is not one of the template `$template`: ${told(params.keys)}")
         }
         (params.keys - given.keys).firstOrNull()?.let {
             refuse("`$name`: the template `$template` has `$it` too; where the text does not give it, it is null")

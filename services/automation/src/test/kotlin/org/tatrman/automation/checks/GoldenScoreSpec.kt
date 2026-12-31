@@ -203,7 +203,8 @@ class GoldenScoreSpec :
                 """{"block": 7.5}""" to "block",
                 """{"block": [7]}""" to "block",
                 null to "block",
-                """{"block": 7, "house": "$MARKED"}""" to "house",
+                // Also a name can be a text that slipped.
+                """{"block": 7, "$MARKED": 1}""" to "block",
                 // It would be the text for a second time.
                 """{"block": 7, "remark": "$MARKED"}""" to "remark",
             )) {
@@ -350,7 +351,7 @@ class GoldenScoreSpec :
                 Triple(SPLIT, emptyList<JsonObject>(), "unknown"),
                 // No item of the list may be a text that slipped.
                 Triple(REMARK_TYPE, listOf(row("remark_type" to MARKED)), "remark_type"),
-                Triple(REMARK_TYPE, listOf(row("kind" to "hold")), "kind"),
+                Triple(REMARK_TYPE, listOf(row(MARKED to "hold")), "remark_type"),
                 Triple(SPLIT, listOf(row("remark_type" to "hold")), "part"),
                 // What no list has is unknown, and a free text is always a text.
                 Triple(REMARK_TYPE, listOf(row("""{"remark_type": null}""")), "remark_type"),
@@ -363,7 +364,7 @@ class GoldenScoreSpec :
                 change("""{"template": "$MARKED", "params": {}}"""),
                 change("""{"template": "unknown", "params": {}}"""),
                 params("change_day", "\"day\": null", "before_noon"),
-                params("change_quantity", "\"quantity\": 1, \"price\": 1", "price"),
+                params("change_quantity", "\"quantity\": 1, \"$MARKED\": 1", "change_quantity"),
                 // The build looks at the types too; a set of an older build comes here without that.
                 params("change_quantity", "\"quantity\": \"$MARKED\"", "quantity"),
                 params("change_quantity", "\"quantity\": \"1\"", "quantity"),

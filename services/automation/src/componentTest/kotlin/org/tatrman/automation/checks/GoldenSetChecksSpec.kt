@@ -137,16 +137,19 @@ class GoldenSetChecksSpec :
         }
 
         "a set that cannot be read has no score, and the reason has the line and no word of the set" {
-            val case = """{"name": "a", "$MARKED": 1}"""
-            val text = """{"piece": {"kind": "$CALL", "name": "$REMARK_TYPE"}, "cases": [$case]}"""
-            changed.withFile(RECIPE, SET, text)
-            rig { rig ->
-                val score = rig.measured("$CALL:$REMARK_TYPE").single()
-                score.getValue("score") shouldBe JsonNull
-                score.text("reason") shouldContain SET
-                score.text("reason") shouldContain "line 1"
-                "$score" shouldNotContain MARKED
-                rig.gateway.asked.shouldBeEmpty()
+            val top = "piece: { kind: $CALL, name: $REMARK_TYPE }"
+            // A name that no case has, and no YAML.
+            for (text in listOf("$top\ncases: [ { name: a, $MARKED: 1 } ]", "$top\ncases: [ $MARKED")) {
+                WorkflowRig.reset()
+                changed.withFile(RECIPE, SET, text)
+                rig { rig ->
+                    val score = rig.measured("$CALL:$REMARK_TYPE").single()
+                    score.getValue("score") shouldBe JsonNull
+                    score.text("reason") shouldContain SET
+                    score.text("reason") shouldContain "line 2"
+                    "$score" shouldNotContain MARKED
+                    rig.gateway.asked.shouldBeEmpty()
+                }
             }
         }
 
