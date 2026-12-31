@@ -7,6 +7,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -294,7 +295,13 @@ class CheckRoutesSpec :
             val held = Held()
             changed.withCases("workflow", "release_each", loops())
             rig(staging = held.store) { rig ->
-                val before = checkNotNull(rig.replica.bundles.previews().single().bundle.id)
+                val before =
+                    checkNotNull(
+                        rig.replica.bundles
+                            .previews()
+                            .single()
+                            .bundle.id,
+                    )
                 val id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("workflow:release_each"))
                 held.at.await(60, TimeUnit.SECONDS) shouldBe true
                 // The next commit of the Change expects something else.
@@ -404,7 +411,8 @@ class CheckRoutesSpec :
         "an unfinished case is no pass" {
             changed.withCases("workflow", "write_release", released())
             rig { rig ->
-                rig.replica.rig.pause.set(true, "a spec", "olga")
+                rig.replica.rig.pause
+                    .set(true, "a spec", "olga")
                 rig.checked("workflow:write_release", slot = CheckRig.SLOT)
                 val manifest = json(changed.resolve(WorkflowBundles.manifest("write_release")).readText())
                 val fingerprint = (manifest.getValue("fingerprints") as JsonObject).text("text")

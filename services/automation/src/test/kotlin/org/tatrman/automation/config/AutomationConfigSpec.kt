@@ -423,8 +423,8 @@ class AutomationConfigSpec :
             val c = load(required).checks
             c.roles shouldBe emptySet()
             c.parallel shouldBe 2
-            c.maxCaseBytes shouldBe 1L shl 20
-            c.maxFileBytes shouldBe 8L shl 20
+            c.maxCaseBytes shouldBe (1L shl 20)
+            c.maxFileBytes shouldBe (8L shl 20)
             val roles = "\nautomation.ops.checkRoles = \"release-ci, operators\""
             load("$required\nautomation.auth.audience = automation$roles").checks.roles shouldBe
                 setOf("release-ci", "operators")
