@@ -83,6 +83,8 @@ class PgmqVendorSpec :
                     "V30__llm_call_approvals.sql",
                     "V31__outbox.sql",
                     "V32__instances.sql",
+                    "V33__operators_views.sql",
+                    "V34__review_items.sql",
                     "V35__checks.sql",
                 )
         }

@@ -24,9 +24,21 @@ import org.tatrman.ttr.metadata.model.Entity
 import org.tatrman.ttr.metadata.model.Er2DbAttributeMapping
 import org.tatrman.ttr.metadata.model.Er2DbEntityMapping
 import org.tatrman.ttr.metadata.model.MappingTarget
+import org.tatrman.ttr.metadata.model.Model
 
-/** Snapshot wire for the fixture's real model and bindings; placement itself is production code. */
-fun writerModelHandle(bundle: Bundle): SnapshotModelHandle {
+/** The fixture's real model and bindings; placement itself is production code. */
+fun writerModelHandle(bundle: Bundle): SnapshotModelHandle =
+    SnapshotModelHandle.from(
+        modelSnapshot(bundle.model, bundle.packages),
+        placedPackages = setOf("hartland.automation.generated", "automation.generated"),
+        placedEntities = setOf("obligation", "state_history", "approvals"),
+    )
+
+/** Snapshot wire for [model], whose files are of [packages]. */
+fun modelSnapshot(
+    model: Model,
+    packages: Map<String, String> = emptyMap(),
+): ModelSnapshot {
     fun org.tatrman.ttr.metadata.model.QualifiedName.wire(): QualifiedName =
         QualifiedName
             .newBuilder()
@@ -44,14 +56,14 @@ fun writerModelHandle(bundle: Bundle): SnapshotModelHandle {
             .setNullable(nullable)
             .build()
     val snapshot = ModelSnapshot.newBuilder()
-    for (obj in bundle.model.objectByQname().values) {
+    for (obj in model.objectByQname().values) {
         val entry =
             ObjectEntry.newBuilder().setObjectDescriptor(
                 ObjectDescriptor
                     .newBuilder()
                     .setQualifiedName(obj.qname.wire())
                     .setLocalName(obj.qname.name)
-                    .setPackageName(bundle.packages[obj.sourceFile].orEmpty()),
+                    .setPackageName(packages[obj.sourceFile].orEmpty()),
             )
         when (obj) {
             is Entity -> entry.setEntity(EntityDetail.getDefaultInstance())
@@ -99,9 +111,5 @@ fun writerModelHandle(bundle: Bundle): SnapshotModelHandle {
         }
         snapshot.addObjects(entry)
     }
-    return SnapshotModelHandle.from(
-        snapshot.build(),
-        placedPackages = setOf("hartland.automation.generated", "automation.generated"),
-        placedEntities = setOf("obligation", "state_history", "approvals"),
-    )
+    return snapshot.build()
 }

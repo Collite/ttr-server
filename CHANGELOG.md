@@ -50,6 +50,18 @@ outside this repo could notice is in.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
+- **`automation`: the package `automation.ops` has the operator's lists.** Ten stored queries: writes that are not confirmed, runs that
+  failed or are partial, approvals that are needed, results that were not delivered, runs past their deadline, runs by origin and by key,
+  counts, and refused requests. The entities `step`, `effect`, `decision`, `callback` and `admission_refusal` are new, and each entity but
+  `deployment` is bound to a view of the ledger. **Before you load it,** take the offered policies again, for they have a rule for each
+  entity, remove a binding of your own for `run`, and rename an entity of your own that has one of these names. More in the
+  [reference](docs/reference/units/automation.md#the-operators-lists).
+- **`automation`: the ledger keeps the key of a decision and of a refused request.** With `verdicts.sink: door`, the default, it had no row
+  for a verdict; now `automation.verdict_rows` has one, without the values. A refused request keeps its key in
+  `automation.admission_refusals`, as far as it could be read. The reference has a list of
+  [every place that keeps a key](docs/reference/units/automation.md#where-a-candidates-key-is-kept), for whoever has to delete one.
+  The update builds four indexes on `automation.runs` and `automation.effects`; no run is written meanwhile.
+  **Update with all replicas stopped (`Recreate`).**
 - **`automation`: the view `approvals` is read-only in the database, whichever user reads it.**
 - **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
   the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
@@ -60,6 +72,19 @@ outside this repo could notice is in.
   what leads from one to another, for what is served, for a preview, or for the bundle of a run. `GET /automation/instances` lists the runs with
   the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
   also sees the graph of their own preview. A migration builds two indexes on the table of runs.
+  **Update with all replicas stopped (`Recreate`).**
+- **`automation`: a person reviews a share of the decisions.** The `review` of a deployment, until now read and not used, says by route
+  which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
+  `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
+  (`AUTOMATION_OPS_REVIEW_ROLES`, in the chart `automation.ops.reviewRoles`), which is empty by default. The package `automation.ops` has the
+  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again. When a deployment has a `review`:
+  - **Before the update look at its parameter.** A commit is refused when the parameter is missing, is no decimal from 0 to 1 with four
+    digits at most, or is there twice with different values. Until now nothing looked at it.
+  - **After the update approve the deployment again, once.** The share is now a part of its fingerprint, and a request for the deployment
+    is `409 not_approved` until then.
+  - Runs that an older version admitted are not drawn from.
+
+  More in the [reference](docs/reference/units/automation.md#the-review-of-decisions). **Update with all replicas stopped (`Recreate`).**
 - **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
   `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
   sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing

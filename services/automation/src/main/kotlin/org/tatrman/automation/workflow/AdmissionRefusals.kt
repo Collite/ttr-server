@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
-import org.tatrman.automation.EndOfMemory
+import kotlinx.serialization.json.JsonObject
 import org.slf4j.LoggerFactory
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.databaseError
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
@@ -25,18 +26,24 @@ class AdmissionRefusals(
         try {
             db.readCommitted { c ->
                 c.exec(
-                    "INSERT INTO automation.admission_refusals (client, principal, request_id, workflow, code) " +
-                        "VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO automation.admission_refusals (client, principal, request_id, workflow, code, key) " +
+                        "VALUES (?, ?, ?, ?, ?, ?::jsonb)",
                     caller.client()?.let(::short),
                     short(caller.principal),
                     asked.requestId?.let(::short),
                     asked.workflow?.let(::short),
                     code,
+                    asked.key?.toString(),
                 )
             }
         } catch (e: Exception) {
             EndOfMemory.tell(e)
-            log.error("automation: the refusal {} of a request could not be recorded{}", code, e.databaseError(), e)
+            // Without the exception: the database's message can quote the key.
+            log.error(
+                "automation: the refusal {} of a request could not be recorded{}",
+                code,
+                e.databaseError().ifEmpty { ": ${e.javaClass.name}" },
+            )
         }
     }
 
@@ -50,6 +57,8 @@ class AdmissionRefusals(
     data class Asked(
         val requestId: String? = null,
         val workflow: String? = null,
+        /** By [RefusedKey]. It is the customer's data, and stands in no log line. */
+        val key: JsonObject? = null,
     )
 
     private fun short(text: String) = text.filter { it != NUL }.take(MAX)

@@ -49,6 +49,7 @@ enum class RequestErrorCode(
     INPUTS_NOT_KEPT("inputs_not_kept", HttpStatusCode.Conflict),
     CASE_NOT_AVAILABLE("case_not_available", HttpStatusCode.Conflict),
     REQUEST_ID_CONFLICT("request_id_conflict", HttpStatusCode.Conflict),
+    REVIEW_DONE("review_done", HttpStatusCode.Conflict),
     WHY_BUSY("why_busy", HttpStatusCode.ServiceUnavailable),
     BUNDLE_NOT_LOADED("bundle_not_loaded", HttpStatusCode.ServiceUnavailable),
     DRAINING("draining", HttpStatusCode.ServiceUnavailable),

@@ -111,7 +111,7 @@ class DecideStep(
         }
     }
 
-    /** [answer] once its rows are in the model's verdict table, where the ledger does not keep them. */
+    /** [answer] once its rows are in the model's verdict table, which has their values then and the ledger has not. */
     private fun tabled(
         bundle: Bundle,
         recipe: RecipePiece,
@@ -198,11 +198,11 @@ class DecideStep(
             else -> null
         }
 
-    /** The same answer, whose rows the ledger does not keep. */
+    /** The same answer, whose rows the ledger keeps without their values. */
     private fun StepAnswer.kept(said: JsonObject? = evaluation): StepAnswer =
         when (this) {
-            is StepAnswer.Done -> copy(evaluation = said, verdicts = verdicts?.copy(inLedger = false))
-            is StepAnswer.Failed -> copy(evaluation = said, verdicts = verdicts?.copy(inLedger = false))
+            is StepAnswer.Done -> copy(evaluation = said, verdicts = verdicts?.copy(withValues = false))
+            is StepAnswer.Failed -> copy(evaluation = said, verdicts = verdicts?.copy(withValues = false))
             else -> this
         }
 

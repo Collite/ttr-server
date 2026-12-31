@@ -312,6 +312,8 @@ data class WorkflowConfig(
     val maxHeldShare: Int = 55,
     /** The most rounds that a loop may bring its run to when it begins. */
     val maxRounds: Int = MAX_ROUNDS,
+    /** `retention.protocolDays`: as long as a run's protocol can be read, a decision of it can be reviewed. */
+    val protocolKept: Duration = Duration.ofDays(400),
 ) {
     /** What the parts of one decision may hold, of a largest heap of [heap] bytes. */
     fun maxHeldBytes(heap: Long): Long = heap / 100 * maxHeldShare
@@ -366,6 +368,7 @@ data class WorkflowConfig(
                 smallBytes = long("decide.smallBytes", d.smallBytes),
                 maxHeldShare = long("decide.maxHeldShare", d.maxHeldShare.toLong()).toInt(),
                 maxRounds = if (c.hasPath("engine.maxRounds")) c.getInt("engine.maxRounds") else d.maxRounds,
+                protocolKept = Duration.ofDays(long("retention.protocolDays", d.protocolKept.toDays())),
             )
         }
 
@@ -410,6 +413,8 @@ data class OpsConfig(
     val importDeployments: Map<String, Set<String>> = emptyMap(),
     /** Who may pause the service by the route; nobody when it is empty. */
     val pauseRoles: Set<String> = emptySet(),
+    /** Who may read the decisions that were drawn for a review and judge them; nobody when it is empty. */
+    val reviewRoles: Set<String> = emptySet(),
     /** The estate's word that none of its connections opens in the service's own schemas; for the offered policies. */
     val onlyByName: Boolean = false,
 ) {
@@ -432,6 +437,8 @@ data class OpsConfig(
             if (!c.hasPath("ops")) return OpsConfig()
             val ops = c.getConfig("ops")
             val imports = ops.getConfig("importDeployments")
+
+            fun names(path: String) = if (ops.hasPath(path)) AutomationConfig.names(ops.getString(path)) else emptySet()
             return OpsConfig(
                 ops.getStringList("roles").toSet(),
                 ops.getStringList("readerSubjects").toSet(),
@@ -442,7 +449,8 @@ data class OpsConfig(
                                 .joinPath(it),
                         ).toSet()
                 },
-                if (ops.hasPath("pauseRoles")) AutomationConfig.names(ops.getString("pauseRoles")) else emptySet(),
+                names("pauseRoles"),
+                names("reviewRoles"),
                 ops.hasPath("onlyByName") && ops.getBoolean("onlyByName"),
             )
         }
@@ -538,6 +546,13 @@ data class AutomationConfig(
             require(missing.isEmpty()) {
                 "automation config: missing required keys ${missing.joinToString { "$ROOT.$it" }}"
             }
+            // Its bounds are held first: the workflows' part counts with its days.
+            val retention =
+                RetentionConfig(
+                    stagingHours = c.getLong("retention.stagingHours"),
+                    graceHours = c.getLong("retention.graceHours"),
+                    protocolDays = c.getLong("retention.protocolDays"),
+                )
             return AutomationConfig(
                 db = c.getConfig("db").boundedBy(WorkflowConfig.load(c)),
                 door =
@@ -617,12 +632,7 @@ data class AutomationConfig(
                         expiryHours = c.getLong("staging.expiryHours"),
                         maxOutputBytes = c.getLong("staging.maxOutputBytes"),
                     ),
-                retention =
-                    RetentionConfig(
-                        stagingHours = c.getLong("retention.stagingHours"),
-                        graceHours = c.getLong("retention.graceHours"),
-                        protocolDays = c.getLong("retention.protocolDays"),
-                    ),
+                retention = retention,
                 budgets =
                     BudgetsConfig(
                         syncDefault = c.getDuration("budgets.syncDefault"),

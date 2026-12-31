@@ -39,6 +39,13 @@ import org.tatrman.ttr.metadata.model.WorldClient
 fun interface Admission {
     /** The client this token was issued to. What the three questions are answered from does not change between them. */
     fun client(caller: Caller): ClientAdmission
+
+    /** What the served workflow or recipe [name] declares as the key of a request; null for one that is not known. */
+    fun declaredKey(
+        kind: String,
+        name: String,
+        key: JsonObject,
+    ): JsonObject? = null
 }
 
 interface ClientAdmission {
@@ -75,6 +82,8 @@ data class Admitted(
     val pieces: JsonArray = JsonArray(emptyList()),
     /** Null for a run of what is served. */
     val trial: Trial? = null,
+    /** The share of each route's decisions that a person looks at, a decimal as the model writes it. */
+    val review: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -143,6 +152,16 @@ class ServedAdmission(
         return OfClient(id, caller, bundle, world, declared)
     }
 
+    override fun declaredKey(
+        kind: String,
+        name: String,
+        key: JsonObject,
+    ): JsonObject? {
+        val piece = served()?.pieces?.get(name)?.takeIf { it.manifest.kind == kind } ?: return null
+        val runs = if (kind == PieceManifest.RECIPE) SingleRecipe.of(piece, keyed = key.isNotEmpty()) else piece
+        return runs.manifest.workflow?.request
+    }
+
     private inner class OfClient(
         override val client: String,
         private val caller: Caller,
@@ -198,6 +217,7 @@ class ServedAdmission(
                 settings = deployment,
                 pieces = pieces,
                 trial = trial,
+                review = bundle.reviewRates[deployment.qname.name].orEmpty(),
             )
         }
 
