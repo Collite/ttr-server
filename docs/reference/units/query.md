@@ -70,7 +70,8 @@ for this one now; nothing has run". Send it again a little later.
 
 <a id="large-calls-at-the-same-time"></a>
 **Large calls at the same time.** Send at most four large reads at once, and send a large write again when it is
-[refused for want of room](#room-for-large-requests). With the charts' values four large reads at once are answered. Of eight at once
+[refused for want of room](#room-for-large-requests). Four large reads at once were all answered in the runs of the table below. A single
+one can still fail: in a later run one did, because `dispatch` had no room left for its buffers. Send such a read again. Of eight at once
 most fail, and mostly together: in eight tries seven of the eight were answered twice, six once, and one or none five times. After such
 a failure send fewer at a time. Of writes of 14 MB one is taken at a time, and the others are refused until it is done. Measured in two
 runs on a laptop, with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each, and 33 percent
@@ -89,6 +90,9 @@ it before. Now it waits [7.5 seconds at most](automation.md#the-verdict-table); 
 
 Five to seven reads at once, more pods and more memory were not measured. The failed reads had `worker_stream_failed` or `query_failed`.
 A write took 12 to 18 seconds once it was taken. None of the refused writes left a row.
+
+**The chart of `dispatch` gives its heap 40 percent, not the 33 of these runs.** In a run with the charts' values four reads at once were
+all answered.
 
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
