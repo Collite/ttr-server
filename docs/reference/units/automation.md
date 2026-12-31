@@ -647,8 +647,9 @@ readable at `/automation/requests/{runId}` in any case.
   ran; an attempt during which the replica itself ended does not count for that, one that sent nothing for want of its credential does. A
   replica makes at most four calls at once, and two to one client.
 - **When it is given up at once.** The client is read from the served bundle at each attempt, and a replica on which the one that is served
-  now does not load sends nothing. It is not sent any more when the model no longer has the client, no longer gives it callbacks or no
-  longer allows the address, and when the client's credential may not be sent.
+  now does not load sends nothing. An attempt that has just begun may still go by the bundle before. A result is not sent any more when the
+  model no longer has the client, no longer gives it callbacks or no longer allows the address, and when the client's credential may not be
+  sent.
 - **When its replica does not survive it.** A replica whose memory runs out while it sends a result ends itself and is started again. The
   result is tried again after the usual pause, and from then on alone: while it is out its replica sends nothing else. So is every result
   that was out when a replica ended. After the fifth time in a row that its replica ended while it was sent alone it is given up, also
