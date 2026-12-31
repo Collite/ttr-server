@@ -47,11 +47,14 @@ import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.Connection
+import java.sql.PreparedStatement
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 
 /** The list of the runs and one of them, over the ledger and the journal of real runs. */
 class InstancesSpec :
@@ -287,6 +290,13 @@ class InstancesSpec :
                 }
             }
 
+        /** The statement that the list sends for its first page. */
+        fun BundleReplica.sent(state: Instances.State? = null): String {
+            val heard = Heard(rig.db)
+            Instances(heard).page(Instances.Filter(state = state), null, 50)
+            return heard.statements.last()
+        }
+
         "each filter lists the runs it names, and a trial is there only by its slot" {
             listed { copy ->
                 val done = copy(1, emptyMap())
@@ -397,7 +407,8 @@ class InstancesSpec :
                 val sql = "SELECT indexdef FROM pg_indexes WHERE indexname IN ('runs_newest', 'runs_open')"
                 val indexes = rig.rows(sql) { it.getString(1) }
                 indexes.size shouldBe 2
-                for (index in indexes) withClue(index) { kinds(index) shouldBe kinds(Instances.KINDS) }
+                val asked = checkNotNull(Regex("r\\.kind IN \\([^)]*\\)").find(sent())).value
+                for (index in indexes) withClue(index) { kinds(index) shouldBe kinds(asked) }
             }
         }
 
@@ -432,12 +443,12 @@ class InstancesSpec :
 
         "the list needs no sort and no look at the runs that it does not show" {
             listed { _ ->
-                fun plan(where: String) =
+                fun plan(sql: String) =
                     rig.db.connection.use { c ->
                         c.createStatement().use { s ->
                             s.execute("SET enable_seqscan = off")
                             try {
-                                s.executeQuery("EXPLAIN " + Instances.select(where, 51)).use { rows ->
+                                s.executeQuery("EXPLAIN $sql").use { rows ->
                                     buildList { while (rows.next()) add(rows.getString(1)) }.joinToString("\n")
                                 }
                             } finally {
@@ -445,12 +456,28 @@ class InstancesSpec :
                             }
                         }
                     }
-                val kinds = "r.kind IN ${org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL}"
-                plan(kinds) shouldContain "runs_newest"
-                plan("$kinds AND ${Instances.State.RUNNING.sql}") shouldContain "runs_open"
+                plan(sent()) shouldContain "runs_newest"
+                plan(sent(Instances.State.RUNNING)) shouldContain "runs_open"
             }
         }
     })
+
+/** The database [own], and what is sent to it. */
+private class Heard(
+    private val own: DataSource,
+) : DataSource by own {
+    val statements = mutableListOf<String>()
+
+    override fun getConnection(): Connection {
+        val real = own.connection
+        return object : Connection by real {
+            override fun prepareStatement(sql: String): PreparedStatement {
+                statements += sql
+                return real.prepareStatement(sql)
+            }
+        }
+    }
+}
 
 private val BASE = Instant.parse("2025-01-01T01:00:00Z")
 
