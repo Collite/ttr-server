@@ -16,10 +16,17 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
+  name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
+  look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With
+  `METADATA_STRICT_SWAP=false` there is no report and no such warning. More in the
+  [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
-  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts or in their cases, and `GET
-  /automation/checks/{checkId}` says which passed and how the others differ. Every read, write and question to an LLM is answered from
-  the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
+  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts, in their cases or in
+  the compiler that built them, and `GET
+  /automation/checks/{checkId}` says which passed and how the others differ. So after an update of the compiler `withoutCases`
+  names every recipe and workflow that has no case, and `ttrp checks` does not end with 0 until each has one. Every read, write and
+  question to an LLM is answered from the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
   is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and
   `checks.maxFileBytes`. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would take a check's run for one
   that nobody ends. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
@@ -43,7 +50,8 @@ outside this repo could notice is in.
   **An entity or an attribute that is bound to two different things is no longer read.** Until now one of the bindings counted, without a
   word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
   and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
-  `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
+  `/status` on a test estate that runs `metadata` 0.20.0, and keep one binding. More in the
+  [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
@@ -53,6 +61,16 @@ outside this repo could notice is in.
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
   the [reference](docs/reference/units/automation.md#the-callback).
+- **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
+  rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
+  the other columns of a table, and what a rule on a column of an entity does not cover.
+  **Before the update** look at your rules with `mask`, and write each `mask-value` in the type of its column: a text in place of a number
+  is shown, but a sum over it is refused. SQL Server refuses a question that groups or sorts by a masked column. **Ask in SQL where a rule
+  has a `mask`:** a question in TransDSL or DataFrame DSL on such a table is refused now, with `plan_part_unknown`. On an entity whose
+  table has the rule it goes on.
+  **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
+  know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
+- **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and

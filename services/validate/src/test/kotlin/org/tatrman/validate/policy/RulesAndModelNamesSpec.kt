@@ -425,7 +425,7 @@ class RulesAndModelNamesSpec :
                     PlanNode
                         .newBuilder()
                         .apply {
-                            projectBuilder.input = scan(orders)
+                            projectBuilder.inputBuilder.valuesBuilder
                             projectBuilder.expandedFrom = order.toBuilder().also(change).build()
                         }.build()
                 val answer = service(closed(match)).ask(plan)
@@ -480,7 +480,12 @@ class RulesAndModelNamesSpec :
                 }
             for (column in listOf("state", "STATE", "State")) {
                 deny.ask(read(column)).codes() shouldContainExactly listOf("column_denied")
-                val masked = mask.ask(read(column)).plan.project
+                // The mask stands under the question's own projection, over the rule's filter.
+                val masked =
+                    mask
+                        .ask(read(column))
+                        .plan.project.input.project
+                masked.input.hasFilter() shouldBe true
                 masked.expressionsList
                     .filter { it.expression.hasColumnRef() }
                     .map {

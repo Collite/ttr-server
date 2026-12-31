@@ -38,6 +38,11 @@ never replaces what is served: the previous accepted contribution of that source
 can still advance. Startup, the scheduler, `POST /refresh`, gRPC `Refresh` and candidate-store refreshes share one
 serialized path. `METADATA_STRICT_SWAP=false` restores partial publication for demos.
 
+**What the report only warns of** stops nothing: the model is served. Its warnings are in the log as `model-load warning`, once for each
+model that is published, and in `issues[]` of `/status` and the answer of `ValidateModel` for as long as that model is served. **Look at
+them after each update:** some say that they will be an error in a later version, and that version will refuse such a model. With
+`METADATA_STRICT_SWAP=false` no report is made, and its warnings are not there.
+
 **No bundled model.** With no content source configured, startup exits non-zero with `no_model_source_configured`.
 With a source that cannot load, the service starts unready: `/ready` answers 503 until every configured source has
 loaded once, and a never-loaded source is retried every 5 s, backing off to 60 s. It also stays unready until the stored

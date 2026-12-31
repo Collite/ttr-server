@@ -538,6 +538,7 @@ service is updated to it is told as `step-broken`.
 | `parameter_unknown` | the statement has a parameter that was not given |
 | `parse_failed` | the statement could not be read as SQL |
 | `parse_pipeline_failed` | the statement could not be translated |
+| `plan_part_unknown` | the policy service does not know a part of the statement's plan, and a policy applies |
 | `procedure_connection_mismatch` | the call names another connection than its world has |
 | `procedure_connection_missing` | the call names no connection |
 | `procedure_failed` | the database raised an error, and nothing of the call stayed |
@@ -1783,7 +1784,10 @@ expected. It travels with the piece, in the `tests/` of its bundle. A check runs
 - **`slot`** is `main` or the branch of a preview. The check is of the bundle that the slot has at this moment; a refresh changes nothing for it.
 - **`pieces`** names recipes, workflows and LLM calls with their kind. Without it the service takes every piece that `main` does not
   have so: with another text, other values or another sentence behind `because:`, new, or using such a piece, to any depth. It also takes each piece whose own cases or
-  golden set `main` does not have so, also when they are gone. When nothing differs, the check is `done` with empty lists.
+  golden set `main` does not have so, also when they are gone, and each recipe and workflow that another version of the compiler has
+  built: the SQL of its rules can be another then, though no text has moved and no approval is asked. For that alone no golden set is measured.
+  So after an update of the compiler `withoutCases` names every recipe and workflow that has no case, and `ttrp checks` does not end with 0
+  until each has one. When nothing differs, the check is `done` with empty lists.
 - **While no `main` is served,** no preview is checked: `503 bundle_not_loaded`.
 - **One check at a time for a slot.** The same question while it runs answers the id of the running one. With other pieces, or after
   the slot got another bundle, it is `409 check_running` with that id in `detail.checkId`.
@@ -1880,6 +1884,18 @@ sends as the call declares, and counts the texts that were answered as expected:
   ordinary way gives its set back, and that does not count.
 - **At the gateway** the calls have `X-Call-Purpose: automation-check` and the check's id in `X-Turn-Ref`. If the gateway keeps a log of prompts, the texts of the set are in it.
 - **How long it is kept.** `wrong` goes with the `diff` of the cases, `retention.protocolDays` after the check's end. The score stays.
+
+#### Going back to a version without checks
+
+An older version does not know the runs of a check, and goes on with one that is under way as with any other dry run. It writes nothing, but
+it can send the case's text to the LLM gateway, and the newer version then judges the case by that answer, so a right piece can be called wrong.
+
+1. Stop all replicas.
+2. Wait for `checks.caseTimeout`, two minutes unless you have changed it. No case may take longer, and once its time is over no version
+   performs a step of it.
+3. Start the older version.
+
+After the next update a case that was under way has no verdict, and those that had not started are run then.
 
 ### How long staged rows are kept
 

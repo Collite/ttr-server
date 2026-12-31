@@ -114,6 +114,8 @@ object FailureTexts {
             "identity" to "the call named no identity",
             "unknown_table" to MODEL,
             "relation_undecided" to "a policy names a schema, and this relation's schema is decided later",
+            "plan_part_unknown" to
+                "the policy service does not know a part of the statement's plan, and a policy applies",
             "schema_mixed" to MODEL,
             "schema_ambiguous" to MODEL,
             "connection_not_supported" to "the worker does not serve this connection",

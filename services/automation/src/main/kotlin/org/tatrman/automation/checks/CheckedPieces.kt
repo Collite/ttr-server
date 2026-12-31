@@ -76,11 +76,27 @@ internal class CheckedPieces(
     /** What a verdict on [piece] is kept by; null when the bundle does not have it. */
     fun whole(piece: CheckedPiece): String? = wholes[piece]
 
-    /** Those that [main] does not have so: a verdict on main's says nothing of them. */
+    /**
+     * Those that [main] does not have so: a verdict on main's says nothing of them. And those that another compiler has
+     * built than main's: the SQL that it makes of a rule set is in none of the checksums.
+     */
     fun changedAgainst(main: CheckedPieces): List<CheckedPiece> {
         val before = main.wholes.values.toSet()
-        return all.filter { wholes[it] !in before }
+        return all.filter { wholes[it] !in before || it.name.builtOtherwise(main.bundle) }
     }
+
+    /** Never of an LLM call: no prompt moves with the compiler, and to measure one costs money. */
+    private fun PieceName.builtOtherwise(main: Bundle): Boolean {
+        val own = compilerIn(bundle) ?: return false
+        val before = compilerIn(main) ?: return false
+        return own != before
+    }
+
+    private fun PieceName.compilerIn(of: Bundle): String? =
+        of.pieces[name]
+            ?.manifest
+            ?.takeIf { it.kind == kind }
+            ?.toolchain
 
     private fun whole(
         piece: CheckedPiece,

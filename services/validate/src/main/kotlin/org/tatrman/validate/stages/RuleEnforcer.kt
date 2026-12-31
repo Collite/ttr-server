@@ -8,6 +8,7 @@ import org.tatrman.plan.v1.PlanNode
 import org.tatrman.security.v1.ColumnRule
 import org.tatrman.validate.v1.ValidationOptions
 import org.slf4j.LoggerFactory
+import java.util.Locale
 
 /**
  * RULES stage. Two responsibilities:
@@ -16,18 +17,19 @@ import org.slf4j.LoggerFactory
  *      (per-table `DENY` / `MASK` rules, DF-S02). A `DENY` on a `(table, column)` pair that the
  *      plan touches produces a structured `column_denied` ERROR and short-circuits the rest of
  *      the stage (the plan is dropped — the validator returns an error response with no plan).
- *      A `MASK` rewrites every `ColumnRef` leaf inside an `Expression` (project expressions,
- *      filter/join conditions, cast inputs) for the masked column to the rule's `mask_expression`.
- *      Bare `ColumnRef` slots that aren't wrapped in an `Expression` — group-by keys, sort keys,
- *      aggregate-call args — can't be substituted with an arbitrary expression; v1 leaves them
- *      and emits a `mask_skipped_bare_column_ref` warning so the caller knows.
+ *      A `MASK` puts a projection right above each scan of the table, which gives the column out as the rule's
+ *      `mask_expression` ([PlanWalker.maskScans]). Nothing above it has the column, so no kind of node or
+ *      expression needs a case of its own.
  *
  *      Match policy: a denied `(T, c)` fires when `T` is in the plan's TableScans AND `c` appears
  *      in the plan's column references (`ColumnRef.name`, `TableScan.output_columns[*].name`,
  *      group_keys, sort_keys, aggregate args). Without RESOLVE-stage column qualification (Phase
  *      08) we can't always disambiguate which TableScan a bare `ColumnRef` belongs to — so this
- *      errs toward denying, which is the safe v1 posture. Document any false-positive surprises
- *      as DF-V01 follow-ups.
+ *      errs toward denying, which is the safe v1 posture. A plan of translate names every column of a table at its
+ *      scan: there a `DENY` on one of them refuses each question on the table.
+ *
+ *      A scan that names no columns gives them all. Under a `DENY` it is refused as if it named the column; under a
+ *      `MASK` as a plan that cannot be read ([PLAN_PART_UNKNOWN]), for the projection has nothing to give out.
  *
  *   2. **TopN enforcement**: cap the root limit when `options.enforce_top_n` is true. Two service
  *      numbers and one request number decide the cap:
@@ -126,22 +128,19 @@ class RuleEnforcer(
         messages: MutableList<ResponseMessage>,
     ): Pair<PlanNode, Boolean> {
         if (rules.isEmpty()) return plan to false
-        val tableQnames = ColumnUsage.tableQnames(plan)
+        val tables = ColumnUsage.tableQnames(plan)
+        val onThePlan = rules.filter { it.table in tables }
+        if (onThePlan.isEmpty()) return plan to false
         val columnNames = ColumnUsage.columnNames(plan)
+        val withoutColumns = ColumnUsage.scannedWithoutColumns(plan)
 
-        val applicable =
-            rules.filter { rule ->
-                rule.table in tableQnames && columnNames.any { it.equals(rule.column, ignoreCase = true) }
-            }
-        if (applicable.isEmpty()) return plan to false
-
-        var rejected = false
         // A MASK with nothing to mask the column with withholds it like a DENY: serving it as it is
         // would be the one outcome the rule exists to prevent. (The policy engine always sends an
         // expression; this guards any other producer.)
         val withheld =
-            applicable.filter {
-                it.action == ColumnRule.Action.DENY || (it.action == ColumnRule.Action.MASK && !it.hasMaskExpression())
+            onThePlan.filter { rule ->
+                (rule.action == ColumnRule.Action.DENY || (rule.isMask() && !rule.hasMaskExpression())) &&
+                    (rule.table in withoutColumns || columnNames.any { it.equals(rule.column, ignoreCase = true) })
             }
         for (rule in withheld) {
             log.warn(
@@ -150,113 +149,61 @@ class RuleEnforcer(
                 rule.table.dotted(),
                 rule.column,
             )
-            messages.add(
-                ResponseMessage
-                    .newBuilder()
-                    .setSeverity(Severity.ERROR)
-                    .setCode("column_denied")
-                    .setHumanMessage(
-                        "Query references column '${rule.column}' on table '${rule.table.dotted()}', which is restricted by policy.",
-                    ).build(),
-            )
-            rejected = true
-        }
-        if (rejected) return plan to true
-
-        // Build a per-table mask lookup (column -> mask expression). Multiple masks on the same
-        // (table, column) are unusual; last wins, with a warning.
-        val maskLookup =
-            applicable
-                .filter { it.action == ColumnRule.Action.MASK }
-                .groupBy { it.table to it.column }
-                .mapValues { (key, group) ->
-                    if (group.size > 1) {
-                        log.warn(
-                            "Multiple MASK rules for ${key.first.dotted()}.${key.second}; using rule '{}'",
-                            group.last().ruleId,
-                        )
-                    }
-                    group.last()
-                }
-        if (maskLookup.isEmpty()) return plan to false
-
-        var bareRefSkipped = false
-        val masked =
-            ExpressionRewriter.rewriteColumnRefs(plan) { ref ->
-                // Match by column name only (table membership is checked at the plan level via
-                // `tableQnames` above — every applicable rule's table is in this plan, so a bare
-                // ColumnRef matching a rule's column is conservatively assumed to be from that
-                // table). When multiple tables have masks on the same column name, the v1 walker
-                // can't disambiguate — both rules apply and the first match wins.
-                val rule =
-                    maskLookup.values.firstOrNull { it.column.equals(ref.name, ignoreCase = true) }
-                        ?: return@rewriteColumnRefs null
-                rule.maskExpression
-            }
-
-        // Detect bare-ColumnRef slots that the rewriter can't touch — group_keys, sort_keys,
-        // aggregate.args — and warn the caller. (Done after the rewrite since the rewriter doesn't
-        // visit those slots.)
-        for ((_, rule) in maskLookup) {
-            if (bareColumnRefExistsFor(masked, rule.column)) {
-                bareRefSkipped = true
-                messages.add(
-                    ResponseMessage
-                        .newBuilder()
-                        .setSeverity(Severity.WARNING)
-                        .setCode("mask_skipped_bare_column_ref")
-                        .setHumanMessage(
-                            "MASK rule '${rule.ruleId}' for ${rule.table.dotted()}.${rule.column} could not be applied to a group-by / sort / aggregate column reference; that occurrence is unmasked.",
-                        ).build(),
+            messages +=
+                error(
+                    "column_denied",
+                    "Query references column '${rule.column}' on table '${rule.table.dotted()}', which is " +
+                        "restricted by policy.",
                 )
-            }
         }
-        if (bareRefSkipped) {
-            log.warn(
-                "MASK rewrite left at least one bare ColumnRef untouched; see mask_skipped_bare_column_ref warnings",
-            )
-        }
+        if (withheld.isNotEmpty()) return plan to true
 
-        return masked to false
+        val masks =
+            onThePlan
+                .filter { it.isMask() && it.hasMaskExpression() }
+                .groupBy { it.table }
+                .mapValues { (_, onTheTable) -> onTheTable.perColumn() }
+        val unread = masks.keys.filter { it in withoutColumns }
+        for (table in unread) {
+            messages +=
+                error(
+                    PLAN_PART_UNKNOWN,
+                    "The plan reads '${table.dotted()}' without naming its columns, and a rule masks one of them. " +
+                        "Ask in SQL: a question in TransDSL or DataFrame DSL does not name them.",
+                )
+        }
+        if (unread.isNotEmpty()) return plan to true
+
+        return PlanWalker.maskScans(plan) { table -> masks[table].orEmpty() } to false
     }
 
-    private fun bareColumnRefExistsFor(
-        plan: PlanNode,
-        column: String,
-    ): Boolean =
-        when (plan.nodeCase) {
-            PlanNode.NodeCase.AGGREGATE ->
-                plan.aggregate.groupKeysList.any { it.name.equals(column, ignoreCase = true) } ||
-                    plan.aggregate.aggregatesList.any { call ->
-                        call.argsList.any { it.name.equals(column, ignoreCase = true) }
-                    } ||
-                    bareColumnRefExistsFor(plan.aggregate.input, column)
-            PlanNode.NodeCase.SORT ->
-                plan.sort.sortKeysList.any { it.column.name.equals(column, ignoreCase = true) } ||
-                    bareColumnRefExistsFor(plan.sort.input, column)
-            // LQ — a stacked entity's boundary is a leaf for column rules (ExpressionRewriter): the body under it is
-            // not masked, so its group-by keys are no skipped occurrence.
-            PlanNode.NodeCase.PROJECT ->
-                !plan.project.hasExpandedFrom() && bareColumnRefExistsFor(plan.project.input, column)
-            PlanNode.NodeCase.FILTER -> bareColumnRefExistsFor(plan.filter.input, column)
-            PlanNode.NodeCase.JOIN ->
-                bareColumnRefExistsFor(plan.join.left, column) || bareColumnRefExistsFor(plan.join.right, column)
-            PlanNode.NodeCase.UNION ->
-                plan.union.inputsList.any { bareColumnRefExistsFor(it, column) }
-            PlanNode.NodeCase.LIMIT_OFFSET -> bareColumnRefExistsFor(plan.limitOffset.input, column)
-            PlanNode.NodeCase.SUBQUERY -> bareColumnRefExistsFor(plan.subquery.subquery, column)
-            PlanNode.NodeCase.TABLE_SCAN,
-            PlanNode.NodeCase.SCAN,
-            PlanNode.NodeCase.WORKSPACE_REF,
-            PlanNode.NodeCase.VALUES,
-            PlanNode.NodeCase.NODE_NOT_SET,
-            // A Store is a write-plan root, never a source for ORDER-BY / group-by
-            // mask resolution; no bare column ref to resolve here.
-            PlanNode.NodeCase.STORE,
-            PlanNode.NodeCase.ROW_WRITES,
-            PlanNode.NodeCase.PROCEDURE_CALL,
-            -> false
+    private fun ColumnRule.isMask() = action == ColumnRule.Action.MASK
+
+    /** One mask for each column. Several on one are unusual: the last wins, with a warning. */
+    private fun List<ColumnRule>.perColumn(): List<PlanWalker.Mask> =
+        groupBy { it.column.lowercase(Locale.ROOT) }.values.map { rules ->
+            val last = rules.last()
+            if (rules.size > 1) {
+                log.warn(
+                    "Multiple MASK rules for {}.{}; using rule '{}'",
+                    last.table.dotted(),
+                    last.column,
+                    last.ruleId,
+                )
+            }
+            PlanWalker.Mask(last.column, last.maskExpression)
         }
+
+    private fun error(
+        code: String,
+        human: String,
+    ): ResponseMessage =
+        ResponseMessage
+            .newBuilder()
+            .setSeverity(Severity.ERROR)
+            .setCode(code)
+            .setHumanMessage(human)
+            .build()
 
     private fun effectiveCap(
         options: ValidationOptions,
@@ -318,6 +265,9 @@ class RuleEnforcer(
         private val WRITE_REFUSING_ACTIONS = setOf(ColumnRule.Action.DENY, ColumnRule.Action.MASK)
 
         private val log = LoggerFactory.getLogger(RuleEnforcer::class.java)
+
+        /** A rule applies to the caller, and what the plan reads cannot be told: it has a part that is not known. */
+        const val PLAN_PART_UNKNOWN = "plan_part_unknown"
 
         /** The code of the WARNING raised when the row cap bounds a plan below what was asked. */
         const val TOP_N_APPLIED = "top_n_applied"
