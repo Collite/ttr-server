@@ -82,7 +82,8 @@ class DoorMessageSizeSpec :
                             """.trimIndent() +
                                 limit
                                     ?.let {
-                                        "\ngrpc.max-message-size-bytes = $it"
+                                        // The body of a request may not be larger than a message.
+                                        "\ngrpc.max-message-size-bytes = $it\nautomation.maxRequestBytes = 65536"
                                     }.orEmpty(),
                         ).withFallback(ConfigFactory.parseResources("application.conf"))
                         .resolve(),
@@ -213,7 +214,7 @@ class DoorMessageSizeSpec :
 
         "a request of the whole limit leaves, and one byte more does not" {
             // Letters outside ASCII take more bytes in the message than in the plan.
-            val write = write("ž".repeat(1000))
+            val write = write("ž".repeat(40_000))
             answer = { ResultBatch.getDefaultInstance() }
             val size = opened().use { door(it).size(write) }
             size.limit shouldBe 33_554_432

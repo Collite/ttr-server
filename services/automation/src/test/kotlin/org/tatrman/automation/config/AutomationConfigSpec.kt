@@ -134,6 +134,18 @@ class AutomationConfigSpec :
                 .message shouldBe "grpc.max-message-size-bytes must be positive"
         }
 
+        "the largest body of a request: 1 MiB, or what the operator says, up to the size of a message" {
+            load(required).maxRequestBytes shouldBe 1_048_576
+            // As the chart gives it.
+            load("$required\nautomation.maxRequestBytes = \"65536\"").maxRequestBytes shouldBe 65_536
+            load("$required\nautomation.maxRequestBytes = 33554432").maxRequestBytes shouldBe 33_554_432
+            for (bad in listOf(0, 65_535, 33_554_433)) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.maxRequestBytes = $bad") }
+                    .message shouldBe "automation.maxRequestBytes ($bad) must be in 65536..33554432, " +
+                    "which is grpc.max-message-size-bytes"
+            }
+        }
+
         "several replicas need a staging store they share" {
             load(required).replicas shouldBe 1
             val refused = shouldThrow<IllegalArgumentException> { load("$required\nautomation.replicas = 2") }

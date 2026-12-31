@@ -5,11 +5,11 @@
 [versions]
 json-schema-validator = "1.5.9"
 # The compiled bundles of services/automation are built at this version's tag: scripts/rebuild-automation-fixtures.sh.
-tatrman-grammar           = "0.23.3"
+tatrman-grammar           = "0.23.4"
 # Moves WITH the grammar ref, always: they are one `api` closure (ttr-snapshot api's
 # ttr-metadata, ttr-lexicon-compile's POM names it exactly), and the `bundle grammar` lane
 # publishes them at one version. Two versions here is the 0.10.3/0.10.4 failure.
-tatrman-ttr-metadata      = "0.23.3"
+tatrman-ttr-metadata      = "0.23.4"
 # Lockstep pair (`translator/v*` cuts both). DQ: 0.11.4 carries MJ's ModelJoinRewriter — a bare
 # ER `JOIN` with no `ON` (the form the Golem's LLM lane and its query door write) is conditioned
 # from the model's relations; on 0.10.3 Calcite refused it ("join requires a condition").
@@ -24,8 +24,7 @@ tatrman-ttr-metadata      = "0.23.3"
 # SB P2 S2.0: 0.14.5 adds `ModelTable.physicalSchema` and breaks `ModelTable`'s binary signature, so the grammar
 # modules that build one work with it only from grammar 0.22.19. Never 0.14.5 with a grammar below that (SB-C9).
 # 0.15.0 adds the plan's `ProcedureCall` node; grammar 0.23.0 is cut against it.
-# 0.16.0 writes a bound table's schema for PostgreSQL. No public signature changed, so grammar 0.23.3, whose POMs
-# name 0.15.0, works with it.
+# 0.16.0 writes a bound table's schema for PostgreSQL; the POMs of grammar 0.23.4 name it.
 tatrman-ttr-translator    = "0.16.0"
 tatrman-ttr-plan-proto    = "0.16.0"
 # SV-P1 S4 — Maven Central publishing via the Central Portal.

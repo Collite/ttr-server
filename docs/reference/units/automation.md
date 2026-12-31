@@ -260,6 +260,13 @@ common ones: `401 unauthenticated`, `403 identity`, `404 recipe` / `deployment`,
 with underscores. A refusal with a 5xx status also leaves one WARN line,
 `refused <status> <code> runId=<id or -> method=<method>`, without the message or any authored name.
 
+<a id="the-size-of-a-request"></a>
+**The size of a request.** The body of a request has at most `maxRequestBytes`, 1 MiB unless you change it. A larger one is
+`413 request_too_large`, on every route under `/automation`; `detail.maxRequestBytes` has the limit. Whether the replica stops
+or the service is paused is looked at first, then the token, then the size. A request that names its length is refused before
+its body is read; of any other, no more than one byte over the limit is kept in memory. The import of offline runs has its own
+limit, 1 MiB, and answers `400 bad-request`.
+
 ## Workflow runs
 
 A workflow is a process the service takes through its steps by itself, with the CIB seven engine as a library in the
@@ -282,6 +289,7 @@ A request is checked in this order, and the first refusal is the answer. A refus
 | Status, code | When |
 |---|---|
 | `401 unauthenticated` | the caller's token does not verify, or does not say clearly [whose it is](#identity) |
+| `413 request_too_large` | the body is larger than [the limit](#the-size-of-a-request) |
 | `403 client_unknown` | no `def client` of the served world has the token's client as its `keycloak_client` |
 | `400 bad-request` | the body is no request; `detail.problem` says why. So is `bundleId` without the `slot` of a preview |
 | `403 impersonation_not_allowed` | there is a user, and the client has no `may_impersonate: true` |
@@ -1079,9 +1087,39 @@ in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service
 must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
 database creates it there, in the shape of the entity.
 
-The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
-key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
-changes its type. Drop or rename the table then.
+The service adds missing columns, makes a column of whole numbers wider, and removes nothing. It refuses a commit, under either sink, when
+a table of that name has another key, when it has a column that the entity no longer has, and when a column has another type: so also when
+a rule set loses a named value or changes its type. Drop or rename the table then.
+
+**A column of whole numbers becomes wider** when the entity has it so: `smallint` becomes `integer` or `bigint`, and `integer` becomes
+`bigint`. All rows stay, and the log has a line for each such column. A column that is wider than the entity says is left as it is, so a
+bundle of an older compiler loads too.
+
+- **The whole table is written anew, in one transaction, and until it ends that table is locked:** for every reader and writer, also
+  outside this service. A `decide` of its recipe waits, within its own time, and so does a view or a report over the table. All tables that
+  one refresh makes wider are locked together, and so are a table that only gets a new column in it and the view `approvals`. Everything
+  else goes on while the worker has a connection free: each read that waits holds one, and it has 10 for a connection id by default. The
+  new copy needs its space on the disk beside the old one.
+- **How long it takes:** on a laptop with PostgreSQL 18, a table of 1 million rows (0.4 GB with its index) took 3 seconds for one column and
+  7 for the columns of its key; one of 10 million rows (3.7 GB) took 2 minutes 20 seconds and 2 minutes 50. A larger table takes more than
+  its share: try it on a copy first.
+- **Before the first table is written, the refresh looks at all of them and takes every lock.** So a refusal comes before the
+  work, and it names all that is in the way.
+- **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. A client or a gateway with a
+  shorter time-out gets no answer, and the refresh goes on. The service answers its probes all the while and serves the bundle of before.
+  Another refresh is `409 refresh-in-progress` meanwhile. On another replica it waits, for `engine.longestStepSeconds` and 30 seconds
+  (150 seconds by default), and then fails with a `500`; send it again when the first one is done.
+- **Do not restart the service meanwhile.** A replica that starts waits for the change before it serves a bundle, and so does every request
+  to it, although `/ready` says that it is ready. The database does not notice at once that a replica is gone, and goes on with its change.
+- **When a table is in use** for more than five seconds, the refresh is `409 refresh-in-progress` and names the table. The bundle that was
+  served stays served. Send the refresh again. During these seconds whoever asks for the table after the refresh waits too.
+- **A view over the column refuses the refresh** with `422 bundle-invalid`, which names the column and the view: drop the view, refresh, and
+  create it again. A trigger, a policy, a function or a publication that uses the column does the same.
+- **A connection of the worker that has read the column often** can get one error for its next read of it (`cached plan must not change
+  result type`), and then reads on. When the key's column became wider, that read can be the one of a `decide`, which then fails: once for
+  each such connection at the most. To avoid it, start the worker again after the change.
+- **After the change** the service has the database count the statistics of these tables anew (`ANALYZE`). When that fails, the refresh is
+  done all the same, and the log has a line at `WARN`: run it by hand.
 
 | Column | |
 |---|---|
@@ -1787,6 +1825,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `engine.lockSeconds` / `lockRenewSeconds` / `acquireWaitMs` / `acquireMaxWaitMs` | `30` / `10` / `1000` / `5000` | How long a dead process's step stays locked, how often a live step's lock is renewed, and how often the engine looks for work. |
 | `AUTOMATION_ENGINE_LONGEST_STEP_SECONDS` (`engine.longestStepSeconds`) | `120` | The longest a step's call may take. A database statement without an answer for this and 30 seconds more ends with its connection. |
 | `AUTOMATION_ENGINE_MAX_ROUNDS` (`engine.maxRounds`) | `1000` | The most rounds that a [loop](#a-loop-over-a-set) may bring its run to when it begins (1 to 10,000). One that would bring it to more fails before its first round. With a loop inside a loop a run can have more. |
+| `AUTOMATION_MAX_REQUEST_BYTES` (`maxRequestBytes`) | `1048576` | The largest [body of a request](#the-size-of-a-request), in bytes. From 65,536 up to `grpc.max-message-size-bytes`, or the service does not start. |
 | `calls.defaultRetry` | `3` | How often the call of a workflow's step may be sent when neither the step nor its operation says it. |
 | `AUTOMATION_CALLBACKS_WINDOW_HOURS` (`callbacks.windowHours`) | `24` | How long after a run's end [its result is still tried](#the-callback), from 1 to 720 hours. |
 | `AUTOMATION_CALLBACKS_CREDENTIALS` (`callbacks.credentials`) | empty | The names `TTR_CONN_<NAME>`, comma-separated and with or without the prefix, that may be sent with [a callback](#the-callback). A client that names another is not called back. |

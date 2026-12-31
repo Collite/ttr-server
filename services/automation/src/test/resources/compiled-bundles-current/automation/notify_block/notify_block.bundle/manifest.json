@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -291,7 +291,61 @@
       "ruleSets": [
         {
           "name": "block_notices",
-          "fingerprint": "sha256:bf3cd5baa9c0a53c88da78c7161bcb8c7f77c57f1a812215062a0b19b451d4e8"
+          "fingerprint": "sha256:bf3cd5baa9c0a53c88da78c7161bcb8c7f77c57f1a812215062a0b19b451d4e8",
+          "table": {
+            "inputs": [
+              {
+                "name": "state",
+                "type": "text",
+                "set": false
+              },
+              {
+                "name": "order_number",
+                "type": "int",
+                "set": false
+              }
+            ],
+            "columns": [
+              "state",
+              "order_number"
+            ],
+            "mode": "all",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "-",
+                  "> 0"
+                ],
+                "route": "desk",
+                "because": "order {order_number} is held"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "\"active\"",
+                  "-"
+                ],
+                "route": "warehouse",
+                "because": "the block is active",
+                "values": [
+                  {
+                    "name": "urgent",
+                    "value": "true"
+                  }
+                ]
+              },
+              {
+                "row": 3,
+                "cells": [
+                  "-",
+                  "> 90000"
+                ],
+                "route": "export",
+                "because": "an export order"
+              }
+            ]
+          }
         }
       ],
       "engine": "duckdb",
