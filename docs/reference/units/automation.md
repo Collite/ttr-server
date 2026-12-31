@@ -181,6 +181,10 @@ Both need [a role](#identity) in `ops.roles`, or a service token whose subject i
 The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
 has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
 
+**What a later version adds to the package,** an entity or a stored query, is refused to every caller outside the ops roles, also as
+long as you have not loaded the new policies: it reads views of the schema `automation`, and the rule on that schema closes them.
+The policies of 0.13.0 and earlier have no such rule.
+
 **The entities without a binding** (`obligation`, `state_history`, `approvals`, the verdicts) have no schema in the model. Under
 a rule on a schema `validate` therefore refuses them, with `relation_undecided`, to every caller outside the ops roles, a
 workflow's own identity included, and so it does with a table that has the name of one of the service's own. An estate opens them
