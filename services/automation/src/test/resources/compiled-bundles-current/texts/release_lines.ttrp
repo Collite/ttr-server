@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// A loop in a loop, a write in the inner one, and a step after the write in each of the two rounds.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow release_lines {
+    request: order_asked
+    result:  order_seen
+
+    blocks := call read_blocks_of_order(order_number: request.order)
+    per_block := for each block in blocks {
+        lines := call read_missing_lines(order_number: block.block_id)
+        per_line := for each line in lines {
+            wrote := do write_release(block: line.block_id)
+            told  := do block_words(block: line.block_id, note: wrote.reason)
+        }
+        said := do block_words(block: block.block_id, note: block.block_type)
+    }
+    return { order: request.order }
+}

@@ -91,8 +91,6 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_ENGINE_CA
   value: {{ .ca | quote }}
 {{- end }}
-- name: AUTOMATION_ENGINE_CLIENT_ID
-  value: {{ .clientId | default "process-engine" | quote }}
 {{- end }}
 - name: AUTOMATION_REPLICAS
   value: {{ .Values.replicaCount | quote }}

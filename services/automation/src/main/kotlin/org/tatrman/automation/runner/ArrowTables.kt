@@ -30,15 +30,21 @@ object ArrowTables {
         streams: List<ByteArray>,
         expected: List<ManifestColumn> = emptyList(),
         held: HeldRows? = null,
-    ): Table = decode(streams.asSequence().filter { it.isNotEmpty() }.map(::ByteArrayInputStream), expected, held)
+        only: Int? = null,
+    ): Table = decode(streams.asSequence().filter { it.isNotEmpty() }.map(::ByteArrayInputStream), expected, held, only)
 
-    /** Each of the [streams] is asked for when the one before it has become rows, so that its bytes need not be kept. */
+    /**
+     * Each of the [streams] is asked for when the one before it has become rows, so that its bytes need not be kept. With
+     * [only] the one row at that place, from 0, becomes values, and the table has no other.
+     */
     fun decode(
         streams: Sequence<InputStream>,
         expected: List<ManifestColumn>,
         held: HeldRows?,
+        only: Int? = null,
     ): Table {
         var columns: List<ManifestColumn>? = null
+        var seen = 0
         val rows = mutableListOf<List<Any?>>()
         RootAllocator().use { allocator ->
             // Query workers emit self-contained IPC streams. A stream may itself hold several record batches.
@@ -50,6 +56,7 @@ object ArrowTables {
                     columns = current
                     while (reader.loadNextBatch()) {
                         for (row in 0 until root.rowCount) {
+                            if (only != null && seen++ != only) continue
                             val values =
                                 root.fieldVectors.map { vector ->
                                     if (vector.isNull(row)) {

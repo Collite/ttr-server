@@ -96,6 +96,22 @@ class LargePlaceSpec :
             place.enter("d", RUN, of("d")).end()
         }
 
+        "a recipe that is given the set of another step may be large, whatever it was with the first one" {
+            val place = place()
+
+            fun given(set: String) = of("lines").copy(given = listOf(set))
+            place.enter("a", RUN, given("missing=first/lines")).run {
+                sized(10)
+                end()
+            }
+            // Small the last time, it takes no place; the other one is not known yet.
+            val small = place.enter("b", RUN, given("missing=first/lines"))
+            val unknown = place.enter("c", RUN, given("missing=second/lines"))
+            place.refused("d", given("missing=third/lines"))
+            small.end()
+            unknown.end()
+        }
+
         "the place is given back once, however often its end is told" {
             val place = place()
             val a = place.enter("a", RUN, of("a"))
@@ -411,6 +427,26 @@ class LargePlaceSpec :
             lines[0] shouldContain "1 wait(s)"
             lines[1] shouldContain "the recipe prices in the run $RUN waits for the large one of the recipe orders"
             lines[1] shouldContain "2 wait(s)"
+        }
+
+        "an expression over whole sets is known by its step, and is told apart from a recipe" {
+            fun expression(step: String) = of("").copy(step = step)
+            val place = place()
+            place.enter("a", RUN, expression("total")).sized(10)
+            // The same step is known as small; another one of the same workflow, and a recipe, are not.
+            val large = place.enter("l", RUN, expression("largest"))
+            place.enter("b", RUN, expression("total")).sized(10)
+            val lines =
+                Logged(Level.INFO).use { logged ->
+                    place.refused("c", expression("asks"))
+                    place.refused("d", of(""))
+                    logged.of(LargePlace::class.java)
+                }
+            lines.first() shouldContain "the expression of the step asks in the run $RUN waits for the large one of " +
+                "the expression of the step largest in the run $RUN"
+            shouldThrow<PlaceTaken> { place.enter("c", RUN, expression("asks")) }.message shouldBe
+                "the expression of the step asks waits for the place of a large evaluation"
+            large.end()
         }
 
         "the engine's warning is kept out for a job that waits, and told for every other conflict" {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -91,6 +92,7 @@ class WhyNot(
                 throw AutomationException(ErrorCode.INTERNAL, e.message.orEmpty())
             } catch (e: SQLException) {
                 // The only one that is not made a NotDecided.
+                EndOfMemory.tell(e)
                 throw AutomationException(ErrorCode.INTERNAL, "the service had no memory left to decide again")
             }
         if (!again.found) unknown()

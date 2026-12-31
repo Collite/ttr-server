@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Runs a workflow that writes in its loops, and has a step after it.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow release_lines_inside {
+    request: order_asked
+    result:  order_seen
+
+    seen := do release_lines(order: request.order)
+    said := do block_words(block: request.order)
+    return { order: seen.order }
+}

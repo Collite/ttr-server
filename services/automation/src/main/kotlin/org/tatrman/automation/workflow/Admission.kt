@@ -17,6 +17,7 @@ import org.tatrman.automation.bundle.LoadedPiece
 import org.tatrman.automation.bundle.NeededApproval
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.PieceManifest
+import org.tatrman.automation.bundle.Typings
 import org.tatrman.automation.bundle.WorkflowStep
 import org.tatrman.automation.bundle.WorldScope
 import org.tatrman.automation.delivery.CallbackMessage
@@ -29,6 +30,7 @@ import org.tatrman.automation.identity.RunAsRef
 import org.tatrman.automation.identity.unauthenticated
 import org.tatrman.automation.identity.TokenKind
 import org.tatrman.automation.identity.WorkflowGrantDecl
+import org.tatrman.ttr.metadata.model.AutomationSchema
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import org.tatrman.ttr.metadata.model.WorkflowRunAs
 import org.tatrman.ttr.metadata.model.WorldClient
@@ -426,9 +428,8 @@ internal object WorkflowPieces {
 
     /**
      * The refusal of a workflow with a value whose type cannot be read, for a run would find it out after its writes, or
-     * with a step that cannot be performed: its own, or one of a workflow it runs. A loop and a
-     * call that is answered later are not built, whatever the performers say: a loop would do its work once, and the
-     * call would be sent again when its answer comes.
+     * with a step that cannot be performed: its own, or one of a workflow it runs. A call that
+     * is answered later is not built, whatever the performers say: it would be sent again when its answer comes.
      */
     fun unsupported(
         bundle: Bundle,
@@ -449,7 +450,6 @@ internal object WorkflowPieces {
             for (step in p.steps) {
                 val lacks =
                     when {
-                        step.kind == WorkflowStep.FOR_EACH -> "a loop cannot be run yet"
                         step.mode != null && step.mode != "sync" -> "a call that is answered later cannot be made yet"
                         else -> performers.within(bundle).lacks(p, step)
                     } ?: continue
@@ -468,10 +468,15 @@ internal object WorkflowPieces {
     }
 }
 
-/** The model that [call] asks; null when no recipe here says it. Its fingerprint covers it, so there is one at most. */
+/** The model that [call] asks; null when nothing here says it. Its fingerprint covers it, so there is one at most. */
 private fun Bundle.modelOf(call: NeededApproval): String? =
     pieces.values.mapNotNull { it.recipe }.firstNotNullOfOrNull { recipe ->
         recipe.recipe.llmCalls
             .firstOrNull { it.llmCall.name == call.name && it.llmCall.fingerprint == call.fingerprint }
             ?.let { recipe.llmTexts[it.island]?.model }
+    } ?: model.schemas.values.filterIsInstance<AutomationSchema>().firstNotNullOfOrNull { automation ->
+        // A step's call stands in the model alone.
+        automation.llmCalls
+            .firstOrNull { it.qname.name == call.name && Typings.fingerprint(automation, it) == call.fingerprint }
+            ?.model
     }

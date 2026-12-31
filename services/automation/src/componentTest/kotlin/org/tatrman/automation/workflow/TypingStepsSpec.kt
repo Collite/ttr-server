@@ -164,6 +164,7 @@ class TypingStepsSpec :
                             .single()
                             .jsonObject
                     calls.text("model") shouldBe "typing-small"
+                    gateway.asked.map { it.form }.toSet() shouldBe setOf(calls.text("form"))
                     calls
                         .getValue(
                             "asked",
@@ -381,9 +382,10 @@ object KilledTyping {
                 listOf("block_id", "remark") to TypingStepsSpec.REMARKS,
             )
         val staging = LocalStagingStore(dir.resolve("staging"))
-        val decisions = Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE, typist = Typist(gateway, 4, 500, 3))
+        val typist = Typist(gateway, 4, 500, 3)
+        val decisions = Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE, typist = typist)
         val decide = DecideStep(decisions, staging, Duration.ofSeconds(60))
-        return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide)
+        return ServicePerformers(QueryCall(door, emptySet(), staging, 100), CallDefaults(), decide, typist = typist)
     }
 
     @JvmStatic

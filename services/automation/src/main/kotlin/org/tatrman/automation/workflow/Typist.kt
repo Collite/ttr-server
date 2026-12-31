@@ -18,10 +18,13 @@ import org.tatrman.automation.bundle.ManifestLlmCall
 import org.tatrman.automation.bundle.ManifestLlmCall.Companion.CLOSED
 import org.tatrman.automation.bundle.ManifestLlmCall.Companion.FREE
 import org.tatrman.automation.bundle.ManifestLlmCall.Companion.KEY
+import org.tatrman.automation.bundle.ManifestLlmCall.Companion.TEMPLATED
 import org.tatrman.automation.bundle.ManifestLlmCall.Companion.UNKNOWN
+import org.tatrman.automation.bundle.ManifestLlmColumn
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.llm.LlmAnswer
 import org.tatrman.automation.llm.LlmFailure
+import org.tatrman.automation.llm.LlmField
 import org.tatrman.automation.llm.LlmGateway
 import org.tatrman.automation.llm.LlmQuestion
 import org.tatrman.automation.llm.LlmShape
@@ -53,11 +56,17 @@ internal class TypingAsk(
     val strays: Strays,
     /** Whether every row had to be about the candidate: then a stray one is a text that the decision would miss. */
     val whole: Boolean,
+    /** Whether a templated field is the template's name alone, which a rule compares, and not with its parameters. */
+    private val named: Boolean = true,
 ) {
     private val at = rows.columns.withIndex().associate { (i, c) -> c.name to i }
     private val texts = call.input.params.filter { it.type.substringBefore('(').lowercase() in TEXTS }
     private val free = call.fields.firstOrNull { it.of == FREE }?.name
-    private val closed = call.fields.firstOrNull { it.of == CLOSED }?.name
+
+    /** What a text was taken for: an item, or a template. */
+    private val type = call.fields.firstOrNull { it.of == CLOSED } ?: call.fields.firstOrNull { it.of == TEMPLATED }
+
+    val shape: LlmShape by lazy { call.shape() }
 
     /** How many rows have a text, known before any prompt is made. */
     val withText: Int = rows.rows.count(::hasText)
@@ -90,10 +99,10 @@ internal class TypingAsk(
             for (record in prompts[i]?.let { answers.getValue(it).records } ?: unasked(row)) {
                 made +=
                     call.out.columns.map { column ->
-                        if (column.of == KEY) row[at.getValue(column.name)] else record[column.name]?.let(::clean)
+                        if (column.of == KEY) row[at.getValue(column.name)] else value(record, column)
                     }
                 val text = if (free != null) record[free] else texts.firstOrNull()?.let { text(row, it.column) }
-                remarks += keys[i] to Remark(text?.let(::clean), closed?.let(record::get))
+                remarks += keys[i] to Remark(text?.let(::clean), type?.let { value(record, it) })
             }
         }
         val columns =
@@ -105,13 +114,21 @@ internal class TypingAsk(
         return Typed(call.island, Table(columns, made), remarks)
     }
 
+    private fun value(
+        record: Map<String, String>,
+        column: ManifestLlmColumn,
+    ): String? =
+        record[column.name]?.let {
+            if (named && column.of == TEMPLATED) LlmField.Template.nameOf(it) else clean(it)
+        }
+
     /** The one record of a row that nobody is asked about. Without it a rule about every text would hold for a blank one. */
     private fun unasked(row: List<Any?>): List<Map<String, String>> {
         val blank = texts.firstOrNull()?.let { text(row, it.column) }
         return listOf(
             buildMap {
                 for (field in call.fields) {
-                    if (field.of == CLOSED) put(field.name, UNKNOWN) else blank?.let { put(field.name, it) }
+                    if (field.of != FREE) put(field.name, UNKNOWN) else blank?.let { put(field.name, it) }
                 }
             },
         )
@@ -182,12 +199,9 @@ class Typist(
 
             suspend fun put(): LlmAnswer {
                 asked = true
-                val call = ask.call
+                val name = ask.call.llmCall.name
                 val rest = left()
-                val shape =
-                    LlmShape(call.fields.associate { it.name to call.items(it.name) }, call.out.rows, call.schema)
-                val question =
-                    LlmQuestion(call.llmCall.name, ask.text.model, prompt, shape, ask.text.sends ?: defaultSends)
+                val question = LlmQuestion(name, ask.text.model, prompt, ask.shape, ask.text.sends ?: defaultSends)
                 return try {
                     gateway.ask(question, run, minOf(ask.text.timeout ?: rest, rest)).also {
                         answer = it
@@ -236,19 +250,21 @@ class Typist(
             }
         }
 
-        /** Per call every prompt that was sent, what was answered, and by which model. */
+        /** Per call the form it was asked in, every prompt that was sent, what was answered, and by which model. */
         fun record(): JsonArray =
             JsonArray(
                 asks.map { ask ->
+                    val asked = questions.filter { it.ask === ask && it.asked }
                     buildJsonObject {
                         put("relation", ask.call.island)
                         put("call", ask.call.llmCall.name)
                         put("fingerprint", ask.call.llmCall.fingerprint)
                         put("model", ask.text.model)
+                        if (asked.isNotEmpty()) put("form", ask.shape.form)
                         put("rows", ask.rows.rows.size)
                         put("withoutText", ask.rows.rows.size - ask.withText)
                         ask.strays.counts().forEach { (name, count) -> put(name, count) }
-                        put("asked", JsonArray(questions.filter { it.ask === ask && it.asked }.map(::told)))
+                        put("asked", JsonArray(asked.map(::told)))
                     }
                 },
             )

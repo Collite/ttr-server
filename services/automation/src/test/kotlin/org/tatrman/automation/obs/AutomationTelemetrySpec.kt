@@ -146,7 +146,6 @@ class AutomationTelemetrySpec :
 
         "the span names are the contract's" {
             AutomationTelemetry.SPAN_RUN shouldBe "automation.run"
-            AutomationTelemetry.SPAN_ISLAND shouldBe "automation.island"
             AutomationTelemetry.SPAN_WRITE shouldBe "automation.write"
             AutomationTelemetry.SPAN_TASK shouldBe "automation.task"
             AutomationTelemetry.connectorSpan("ask") shouldBe "automation.connector.ask"

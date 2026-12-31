@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// A write that waits for a person in each round of a loop.
+uses world "hartland.worlds.hero"
+import hartland.*
+import hartland.automation.*
+
+workflow change_each {
+    request: order_asked
+    result:  order_seen
+    llm: closed_list_with_params
+
+    blocks := call read_missing_lines(order_number: request.order)
+    for each held in blocks {
+        block   := call read_order_block(block_id: held.block_id)
+        typed   := call type_order_change(remark: block.remark, block: held.block_id)
+        changed := call change_order(block_id: held.block_id, change: typed.change)
+    }
+    return { order: request.order }
+}

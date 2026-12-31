@@ -248,17 +248,35 @@ class TypingSpec :
             }
         }
 
+        "a template is its name to a rule, and the record has its parameters" {
+            StandInGateway().use { gateway ->
+                gateway.answering = {
+                    if ("Friday" in it) {
+                        """{"remark_type": {"template": "release_now", "params": {"day": "2026-01-09"}}}"""
+                    } else {
+                        """{"remark_type": {"template": "no_request", "params": {}}}"""
+                    }
+                }
+                val door = door(listOf(1L, "come on Friday"), listOf(1L, "thanks"))
+                val decided = gateway.decide(door, recipe = compiled.templated())
+                val row = decided.verdicts.rows.single()
+                row.because shouldBe "2 remarks, none asks for a change"
+                row.remarks shouldBe listOf(Remark("come on Friday", "release_now"), Remark("thanks", "no_request"))
+                "${decided.record.calls()}" shouldContain "2026-01-09"
+                // The service asks for templates in another form than the compiler's.
+                gateway.asked.map { it.form }.toSet() shouldBe setOf(decided.record.form())
+            }
+        }
+
         "a blank text is unknown, whether the call answers with one record or with several, and nobody is asked" {
-            for (recipe in listOf(compiled, compiled.split())) {
+            for (recipe in listOf(compiled, compiled.split(), compiled.templated())) {
                 for (blank in listOf(null, "", " \n")) {
                     StandInGateway().use { gateway ->
                         gateway.answering = { """{"rows": [{"part": "thanks", "remark_type": "no_request"}]}""" }
-                        val row =
-                            gateway
-                                .decide(door(listOf(1L, blank)), recipe = recipe)
-                                .verdicts.rows
-                                .single()
+                        val decided = gateway.decide(door(listOf(1L, blank)), recipe = recipe)
+                        val row = decided.verdicts.rows.single()
                         withClue("'$blank', several records: ${recipe !== compiled}") {
+                            decided.record.form() shouldBe null
                             row.route shouldBe "hand_over"
                             row.remarks shouldBe listOf(Remark(blank, "unknown"))
                             gateway.asked.shouldBeEmpty()
@@ -605,6 +623,15 @@ class TypingSpec :
             }
         }
 
+        "an answer that never came leaves the form in which it was asked for" {
+            StandInGateway().use { gateway ->
+                repeat(2) { gateway.answers(503, "") }
+                val e = shouldThrow<NotDecided> { gateway.decide(door(listOf(1L, "come"))) }
+                e.code shouldBe FailureCode.of("llm-unavailable")
+                e.record.form() shouldBe gateway.asked.first().form
+            }
+        }
+
         "a failed call fails the step: the caller has a code, and the record why; no text is in a message or a log" {
             StandInGateway().use { gateway ->
                 repeat(2) { gateway.says("$MARKED, certainly", "X-Gateway-Model" to "opus-7") }
@@ -621,6 +648,7 @@ class TypingSpec :
                             (it["failed"] as JsonPrimitive).content shouldBe "llm-answer-unfit"
                             "${it["prompt"]}" shouldContain MARKED
                         }
+                        e.record.form() shouldBe gateway.asked.first().form
                     }
                 logged.forEach { withClue(it.loggerName) { it.formattedMessage shouldNotContain MARKED } }
             }
@@ -639,7 +667,7 @@ class TypingSpec :
                 call - "fingerprint" - "asked" shouldBe
                     json(
                         """{"relation": "typing", "call": "order_remark_type", "model": "typing-small", "rows": 3,
-                            "withoutText": 1}""",
+                            "withoutText": 1, "form": "${gateway.asked.single().form}"}""",
                     )
                 record.calls().single() shouldBe
                     json(
@@ -668,7 +696,20 @@ class TypingSpec :
                             .size
                     decided(bytes.toLong()).record[part] shouldBe whole[part]
                     val less = decided(bytes - 1L)
-                    less.record[part] shouldBe json("""{"notKept": true, "bytes": $bytes$values}""")
+                    val size = json("""{"notKept": true, "bytes": $bytes$values}""").jsonObject
+                    if (part == "inputs") {
+                        less.record[part] shouldBe size
+                    } else {
+                        val call =
+                            whole
+                                .getValue(part)
+                                .jsonArray
+                                .single()
+                                .jsonObject
+                        val textless = JsonObject(call - "asked")
+                        less.record[part] shouldBe JsonObject(size + ("calls" to JsonArray(listOf(textless))))
+                        call["form"] shouldBe JsonPrimitive(gateway.asked.last().form)
+                    }
                     less.verdicts.rows
                         .single()
                         .route shouldBe "release"
@@ -958,6 +999,15 @@ private fun JsonObject.calls(): JsonArray =
         .getValue("asked")
         .jsonArray
 
+/** The form in which the call was asked; null when the record names none. */
+private fun JsonObject.form(): String? =
+    getValue("llmCalls")
+        .jsonArray
+        .single()
+        .jsonObject["form"]
+        ?.jsonPrimitive
+        ?.content
+
 private fun RecipePiece.texts() = RecipePiece.files(body).associate { (file, _) -> file to statement(file) }
 
 /** The same recipe with a key of the type [type], which the manifest calls [typed] in what an LLM answers. */
@@ -1007,6 +1057,31 @@ private fun RecipePiece.split(): RecipePiece {
         )
     val with: RecipeBody = body.copy(recipe = recipe.copy(llmCalls = listOf(rows)))
     return RecipePiece(with, texts(), mapOf("typing" to LlmCallText("typing-small", "Split: {remark}", 2, null)))
+}
+
+/** The same recipe with a template where the call has an item: `release_now` with a day, `no_request` without a parameter. */
+private fun RecipePiece.templated(): RecipePiece {
+    fun template(
+        name: String,
+        params: String,
+    ) = """{"type": "object", "additionalProperties": false, "required": ["template", "params"],
+        "properties": {"template": {"const": "$name"}, "params": {"type": "object", "properties": {$params}}}}"""
+    val call = recipe.llmCalls.single()
+    val day = """"day": {"type": "string", "format": "date"}"""
+    val templates = "${template("release_now", day)}, ${template("no_request", "")}"
+    val templated =
+        call.copy(
+            schema =
+                json(
+                    """{"type": "object", "additionalProperties": false, "required": ["remark_type"],
+                        "properties": {"remark_type": {"oneOf": [$templates]}}}""",
+                ).jsonObject,
+            out =
+                call.out.copy(
+                    columns = call.out.columns.map { if (it.of == "closed") it.copy(of = "templated") else it },
+                ),
+        )
+    return RecipePiece(body.copy(recipe = recipe.copy(llmCalls = listOf(templated))), texts(), llmTexts)
 }
 
 /** Everything that the service logs while [work] runs, at any level. */

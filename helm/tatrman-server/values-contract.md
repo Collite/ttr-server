@@ -371,3 +371,7 @@ see `services/<x>/k8s/values.yaml` (or `workers/`, `tools/`, `infra/`) for its f
 (telemetry, probes, resources, replicaCount, `extraEnv`, `secretEnv`, service-specific wiring).
 Those are per-service defaults, not part of this umbrella contract; rely on them at the
 per-service chart's stability, not the product's.
+
+`query`, `translate`, `validate`, `dispatch` and `postgres` set `jvm.maxRamPercentage`, the heap's share of the
+memory limit, and `jvm.mallocArenas`, measured together with that limit. With a `resources.limits.memory` of your own
+for one of them, set its share too.

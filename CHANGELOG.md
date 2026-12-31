@@ -24,6 +24,40 @@ outside this repo could notice is in.
   client's `callback_credential` in `credentials` and name it in the new setting `callbacks.credentials`: a client whose credential is
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent. More in the [reference](docs/reference/units/automation.md#the-callback).
+- **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
+  connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
+  exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
+  Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
+- **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
+  [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
+- **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
+  gets `relation_undecided` for a relation of another schema that leads there. More in the
+  [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
+- **`automation`: a step of a workflow can ask an LLM, and a write can wait for a person's approval.** A `call` of an operation of
+  the kind `llm` is performed, with the gateway, the limits and the approval of a recipe's LLM calls. A write that the compiler marks
+  with `approval: required` is not sent: the run ends there, in a loop only the round, and the result has the effect `needs_approval`
+  with the operation and the values. Both were refused with `501 workflow_not_supported` before. A client that reads `effects` has
+  to know the new effect.
+- **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
+  `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
+  was sent. The approval of a call does not cover it, so an update of the service or of the compiler can change it. More in the
+  [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
+- **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
+  `409 case_not_available` before.
+- **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
+  row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
+  rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.
+  Before, a workflow with either was not admitted. New setting: `engine.maxRounds` (`AUTOMATION_ENGINE_MAX_ROUNDS`, 1,000): a loop
+  that would bring its run to more rounds fails before its first one. With a loop inside a loop a run can have more.
+  More in the reference: [A loop over a set](docs/reference/units/automation.md#a-loop-over-a-set).
+- **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
+  0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
+  itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log
+  line `automation: obligation placement unavailable in pinned world …` is gone.
+  Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
+  `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
+  and they have no effect. No table changes.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
@@ -32,6 +66,9 @@ outside this repo could notice is in.
   it in a third model root no new commit loads until that part is moved. The served bundle and the runs that began with it go on. The
   finding ends with "and approve it again", and one for a name that leads to nothing says which folders the service reads. More in the
   [reference](docs/reference/units/automation.md#the-pieces-a-manifest-uses).
+- **`automation`: a `decide` fails when its answer does not fit its candidates.** A row without a key or about no candidate, more than one row for
+  a candidate, and a candidate without any row are no verdicts: the step fails, and the message and the protocol (`misfits`) have the
+  numbers. In a table with `mode: all` a candidate may have several rows. What the compiler writes today is decided as before.
 - **`query` chart: a network policy for the gRPC and Flight SQL ports, off by default.** With `networkPolicy.enabled`,
   only the pods of `networkPolicy.grpcFrom` reach the gRPC port, and only those of `networkPolicy.flightFrom` the Flight
   SQL port (`[]` for nobody). The chart does not render with an empty `grpcFrom`, or with a port `flight` in
@@ -41,6 +78,12 @@ outside this repo could notice is in.
 - **`worker-mssql`, `worker-polars` charts: the same network policy as `worker-postgres`, off by default.** With
   `networkPolicy.enabled`, only the pods of `networkPolicy.grpcFrom` (`dispatch`) reach the gRPC port; the HTTP port
   stays open. Where `charon` uses the Polars worker, it needs an entry of its own.
+- **`automation`: the ops policies cover the service's own tables beside its entities.** They refuse a
+  caller without an ops role instead of answering with no rows, and they no longer rule the entity `approvals`.
+- **`automation`: a recipe can decide over the set of another step.** A workflow whose `decide` gives its recipe a set, such as the rows
+  that a `call` has read, is no longer refused with `501`. The set is read from the staging, at most `query.maxLimit` rows of it, and the
+  protocol names the step it came from, in `given`. A commit in which the set does not have the columns that the recipe declares is not
+  loaded. Such a recipe can still not be asked for by itself, and one that asks an LLM about the rows of a given set is refused.
 - **`automation`, `lex-matcher`: the log line for a broken database connection names its SQLState.**
 - **`automation`: the chart sets the heap's share, and a larger memory limit.** The limit is 1536Mi instead of 1Gi, the heap gets 40
   percent of it (`jvm.maxRamPercentage`), the C library uses two arenas (`jvm.mallocArenas`), and the request is 448Mi instead of 384Mi.
@@ -48,6 +91,15 @@ outside this repo could notice is in.
   it, and the heap gets 40 percent of that one:** take the new limit too, or measure values of your own and set the
   share with the limit. An own request stays as well; 448Mi is a little more than the service holds at
   rest. A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
+  More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **`query`, `translate`, `validate`, `dispatch`, `worker-postgres`: the charts set the heap's share.** The heap gets 50 percent of the memory
+  limit in `query` and `worker-postgres` and 40 percent in the other three (`jvm.maxRamPercentage`), and the C library uses two arenas
+  (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
+  Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
+  share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
+  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own

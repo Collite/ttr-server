@@ -36,6 +36,7 @@ class Replica(
     private val dir: Path,
     private val realm: TestRealm,
     settings: String = "",
+    heap: String = "512m",
 ) : AutoCloseable {
     // Asked on the address it is called at: a port that is free elsewhere may be another process's there.
     private val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
@@ -67,7 +68,7 @@ class Replica(
             ProcessBuilder(
                 File(System.getProperty("java.home"), "bin/java").path,
                 OwnTemporaryFiles.option,
-                "-Xmx512m",
+                "-Xmx$heap",
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "-cp",
                 System.getProperty("java.class.path"),
@@ -125,6 +126,9 @@ class Replica(
     /** Lets this replica's writes end, those in flight and those to come. */
     fun open() = gate(dir, name).writeText("")
 
+    /** The next step that reads on this replica needs more memory than there is. */
+    fun fills() = full(dir, name).writeText("")
+
     /** What Kubernetes sends first. */
     fun terminate() = process.destroy()
 
@@ -135,6 +139,9 @@ class Replica(
     fun ended(within: Duration): Boolean = process.waitFor(within.toMillis(), TimeUnit.MILLISECONDS)
 
     val alive get() = process.isAlive
+
+    /** Of a process that has ended. */
+    val exitCode: Int get() = process.exitValue()
 
     fun log(): String = log.readText()
 
@@ -153,6 +160,11 @@ class Replica(
             dir: Path,
             replica: String,
         ): Path = dir.resolve(replica).resolve("open")
+
+        internal fun full(
+            dir: Path,
+            replica: String,
+        ): Path = dir.resolve(replica).resolve("full")
     }
 }
 
@@ -164,12 +176,17 @@ object ReplicaProcess {
         val release =
             write {
                 Files.writeString(Replica.entry(dir, name, "${it.run}"), "")
-                while (!Replica.gate(dir, name).exists()) Thread.sleep(50)
+                while (!opened(Replica.gate(dir, name))) Thread.sleep(50)
+                StepAnswer.Done()
+            }
+        val type =
+            read {
+                if (Files.deleteIfExists(Replica.full(dir, name))) fill()
                 StepAnswer.Done()
             }
         val workflows =
             StandIns(
-                linkedMapOf("read_type" to read(), "release" to release, "read_tail" to read()),
+                linkedMapOf("read_type" to type, "release" to release, "read_tail" to read()),
                 Duration.ofMinutes(5),
             )
         serve(
@@ -180,5 +197,19 @@ object ReplicaProcess {
             { _, _ -> workflows },
             { EveryClient(workflows) },
         )
+    }
+
+    /** Another step may have taken all memory at this moment; the write in flight is not to meet that. */
+    private fun opened(gate: Path) =
+        try {
+            gate.exists()
+        } catch (_: OutOfMemoryError) {
+            false
+        }
+
+    /** To the end of the heap, which is free again as soon as the error has left this function. */
+    private fun fill() {
+        val held = ArrayList<ByteArray>(100_000)
+        while (true) held.add(ByteArray(1 shl 20))
     }
 }

@@ -1,0 +1,531 @@
+{
+  "schemaVersion": 5,
+  "kind": "recipe",
+  "ttrpVersion": 2,
+  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "world": {
+    "qname": "hartland.worlds.hero",
+    "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
+  },
+  "name": "wish_block",
+  "fingerprints": {
+    "text": "sha256:3d21a27669e1ee9ff5aa9256c4f6ded926ee4074025c6b65c492ddca4bf96eac",
+    "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+    "labels": "sha256:7e70c2c48ca1936dad821057c02d007f952f4b2e586ca9727eef9fbd9cc7bbc7"
+  },
+  "uses": [
+    {
+      "kind": "closed_list",
+      "name": "order_remark_types",
+      "fingerprint": "sha256:b21f7df1c8f251d75a9fe70da686bbef3e1bcc53484e9ab3bddbc7d05b0d1bf0"
+    },
+    {
+      "kind": "llm_call",
+      "name": "block_wish",
+      "fingerprint": "sha256:960df6cdc7f4a467e758f9a79aad33e4908dd65d3da071f1b635401499868c4e"
+    },
+    {
+      "kind": "rule_set",
+      "name": "wished",
+      "fingerprint": "sha256:9a11f328b751a185469836dd475a9e958354370119268da5aca391864ce45341"
+    },
+    {
+      "kind": "template_list",
+      "name": "order_changes",
+      "fingerprint": "sha256:4b8f2bc89ffef93f39f3af801ad88298f6f04bee9b812dbd7e9c95b795883a26"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "sha256:1f12a074930d043461c9db2b89b10c33597b1176249b09d1244bf221f4d51e3e"
+    },
+    {
+      "path": "catalog/wish_block.ttrm",
+      "sha256": "sha256:1aca1dd9e509b9a3af2b77b953ea92d731ff2edf401ba7a7a94b6f4c857c8966"
+    },
+    {
+      "path": "catalog/wish_block_verdict.ttrm",
+      "sha256": "sha256:bb5d80df9fb3a22defb2e760bbe2ca3ad029212927c68c9e5ba3e00b703fd9e7"
+    },
+    {
+      "path": "islands/blocks.blocks.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9"
+    },
+    {
+      "path": "islands/remarks.rows.sql",
+      "sha256": "sha256:1dda0ba315cdd7b5bba6ed3b35d4f0b90af11202280f7d0308a5fd70e90a6376"
+    },
+    {
+      "path": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:af001d9587148eef1c0cafa903044972c67f208be4944de61df15e3a2a78662b"
+    },
+    {
+      "path": "parts/p_4f798033.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9"
+    }
+  ],
+  "tests": [],
+  "program": "wish_block.ttrp",
+  "islands": [
+    {
+      "name": "blocks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/blocks.blocks.sql",
+      "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "blocks",
+          "file": "islands/blocks.blocks.sql",
+          "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "order_number",
+              "type": "int"
+            },
+            {
+              "name": "state",
+              "type": "varchar"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "remarks",
+      "engine": "erp",
+      "executor": "native",
+      "invocation": "sql-text",
+      "file": "islands/remarks.rows.sql",
+      "sha256": "sha256:1dda0ba315cdd7b5bba6ed3b35d4f0b90af11202280f7d0308a5fd70e90a6376",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "rows",
+          "file": "islands/remarks.rows.sql",
+          "sha256": "sha256:1dda0ba315cdd7b5bba6ed3b35d4f0b90af11202280f7d0308a5fd70e90a6376",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "remark",
+              "type": "varchar"
+            }
+          ],
+          "keyed": true,
+          "storage": "erp_db"
+        }
+      ],
+      "schema": "er"
+    },
+    {
+      "name": "verdict",
+      "engine": "duckdb",
+      "executor": "native",
+      "invocation": "duckdb",
+      "file": "islands/verdict.verdict.duckdb.sql",
+      "sha256": "sha256:af001d9587148eef1c0cafa903044972c67f208be4944de61df15e3a2a78662b",
+      "connections": [
+        "TTR_CONN_ERP"
+      ],
+      "outputs": [
+        {
+          "port": "verdict",
+          "file": "islands/verdict.verdict.duckdb.sql",
+          "sha256": "sha256:af001d9587148eef1c0cafa903044972c67f208be4944de61df15e3a2a78662b",
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int"
+            },
+            {
+              "name": "route",
+              "type": "text"
+            },
+            {
+              "name": "because",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused",
+              "type": "text"
+            },
+            {
+              "name": "ttr_refused_names",
+              "type": "text"
+            },
+            {
+              "name": "ttr_explain",
+              "type": "text"
+            }
+          ],
+          "keyed": true,
+          "combine": {
+            "file": "islands/verdict.verdict.duckdb.sql",
+            "sha256": "sha256:af001d9587148eef1c0cafa903044972c67f208be4944de61df15e3a2a78662b",
+            "parts": [
+              "p_4f798033"
+            ],
+            "params": [],
+            "engine": "duckdb",
+            "dialect": "duckdb",
+            "contexts": [
+              "wishes"
+            ]
+          }
+        }
+      ],
+      "schema": "db"
+    }
+  ],
+  "transfers": [],
+  "waves": [
+    [
+      "blocks"
+    ],
+    [
+      "remarks"
+    ],
+    [
+      "wishes"
+    ],
+    [
+      "verdict"
+    ]
+  ],
+  "connections": [
+    "TTR_CONN_ERP"
+  ],
+  "displays": [],
+  "rejectSites": [],
+  "recipe": {
+    "name": "wish_block",
+    "key": [
+      "order_block.block_id"
+    ],
+    "asOf": "now",
+    "parameters": [],
+    "bindings": [
+      {
+        "name": "as_of",
+        "type": "datetime",
+        "source": "run"
+      }
+    ],
+    "roles": {
+      "candidates": "blocks",
+      "contexts": [
+        {
+          "name": "remarks",
+          "class": "per-candidate",
+          "kind": "sql"
+        },
+        {
+          "name": "wishes",
+          "class": "per-candidate",
+          "kind": "llm"
+        }
+      ],
+      "decision": "verdict",
+      "routes": [
+        {
+          "name": "keep",
+          "detail": [],
+          "turnFed": false
+        },
+        {
+          "name": "hand_over",
+          "detail": [],
+          "turnFed": false
+        }
+      ]
+    },
+    "kinds": [
+      "llm",
+      "sql"
+    ],
+    "mode": "per-candidate",
+    "windows": [],
+    "verdictSchema": {
+      "entity": "wish_block_verdict",
+      "columns": [
+        {
+          "name": "run",
+          "type": "text"
+        },
+        {
+          "name": "step",
+          "type": "text"
+        },
+        {
+          "name": "block_id",
+          "type": "int"
+        },
+        {
+          "name": "ordinal",
+          "type": "int"
+        },
+        {
+          "name": "route",
+          "type": "text"
+        },
+        {
+          "name": "refused",
+          "type": "text"
+        },
+        {
+          "name": "as_of",
+          "type": "timestamp"
+        },
+        {
+          "name": "verdict_reason",
+          "type": "text"
+        },
+        {
+          "name": "parameters_fp",
+          "type": "text"
+        },
+        {
+          "name": "run_as",
+          "type": "text"
+        },
+        {
+          "name": "written_at",
+          "type": "timestamp"
+        }
+      ]
+    },
+    "objectsRead": [
+      "er.entity.order_block",
+      "er.entity.order_remark"
+    ],
+    "fingerprints": {
+      "text": "sha256:3d21a27669e1ee9ff5aa9256c4f6ded926ee4074025c6b65c492ddca4bf96eac",
+      "values": "sha256:cf4cebb35ea628b58234678c397e0b46b5222084bbc7d909320e7854c6222e9f",
+      "labels": "sha256:7e70c2c48ca1936dad821057c02d007f952f4b2e586ca9727eef9fbd9cc7bbc7"
+    },
+    "protocol": "always",
+    "parts": [
+      {
+        "name": "p_4f798033",
+        "storage": "erp_db",
+        "engine": "erp",
+        "file": "parts/p_4f798033.sql",
+        "sha256": "sha256:370826178ed166612c8d98297ef4ba28eeec192bf5fbda853afde68aea4384f9",
+        "columns": [
+          {
+            "name": "block_id",
+            "type": "int"
+          },
+          {
+            "name": "order_number",
+            "type": "int"
+          },
+          {
+            "name": "state",
+            "type": "varchar"
+          }
+        ],
+        "params": [],
+        "keyed": true
+      }
+    ],
+    "decision": {
+      "ruleSets": [
+        {
+          "name": "wished",
+          "fingerprint": "sha256:9a11f328b751a185469836dd475a9e958354370119268da5aca391864ce45341",
+          "lists": {
+            "wishes.remark_type": "order_remark_types"
+          }
+        }
+      ],
+      "engine": "duckdb",
+      "explain": true,
+      "mode": {
+        "wished": "first"
+      }
+    },
+    "llmCalls": [
+      {
+        "island": "wishes",
+        "llmCall": {
+          "name": "block_wish",
+          "fingerprint": "sha256:960df6cdc7f4a467e758f9a79aad33e4908dd65d3da071f1b635401499868c4e"
+        },
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "wish",
+              "remark_type"
+            ],
+            "properties": {
+              "wish": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "template",
+                      "params"
+                    ],
+                    "properties": {
+                      "template": {
+                        "const": "change_quantity"
+                      },
+                      "params": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "quantity"
+                        ],
+                        "properties": {
+                          "quantity": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "template",
+                      "params"
+                    ],
+                    "properties": {
+                      "template": {
+                        "const": "change_day"
+                      },
+                      "params": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "day",
+                          "before_noon"
+                        ],
+                        "properties": {
+                          "day": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "before_noon": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "template",
+                      "params"
+                    ],
+                    "properties": {
+                      "template": {
+                        "const": "change_price"
+                      },
+                      "params": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "price"
+                        ],
+                        "properties": {
+                          "price": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "template",
+                      "params"
+                    ],
+                    "properties": {
+                      "template": {
+                        "const": "cancel"
+                      },
+                      "params": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [],
+                        "properties": {}
+                      }
+                    }
+                  }
+                ]
+              },
+              "remark_type": {
+                "type": "string",
+                "enum": [
+                  "release_now",
+                  "hold",
+                  "change_order",
+                  "no_request",
+                  "unknown"
+                ]
+              }
+            }
+          }
+        },
+        "in": {
+          "island": "remarks",
+          "params": [
+            {
+              "name": "remark",
+              "column": "remark",
+              "type": "text"
+            }
+          ]
+        },
+        "out": {
+          "rows": true,
+          "columns": [
+            {
+              "name": "block_id",
+              "type": "int",
+              "class": "key"
+            },
+            {
+              "name": "wish",
+              "type": "text",
+              "class": "templated"
+            },
+            {
+              "name": "remark_type",
+              "type": "text",
+              "class": "closed"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

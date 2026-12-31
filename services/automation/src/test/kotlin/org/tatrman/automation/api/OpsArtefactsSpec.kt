@@ -61,10 +61,40 @@ class OpsArtefactsSpec :
         }
 
         "the published policy artefact resolves roles and omits the exemption when none are configured" {
-            val restrictive = ConfigFactory.parseString(opsPolicies(emptySet())).getConfigList("validate.policies")
-            restrictive.size shouldBe 3
+            val restrictive =
+                ConfigFactory
+                    .parseString(
+                        opsPolicies(emptySet(), false),
+                    ).getConfigList("validate.policies")
+            restrictive.map { it.getString("id") } shouldBe
+                listOf(
+                    "automation_ops_run",
+                    "automation_ops_deployment",
+                    "automation_ops_ledger",
+                    "automation_ops_engine",
+                    "automation_ops_queues",
+                )
             restrictive.all { !it.hasPath("exempt-roles") } shouldBe true
-            val restricted = ConfigFactory.parseString(opsPolicies(setOf("z", "a"))).getConfigList("validate.policies")
+            val restricted =
+                ConfigFactory
+                    .parseString(
+                        opsPolicies(setOf("z", "a"), false),
+                    ).getConfigList("validate.policies")
             restricted.all { it.getStringList("exempt-roles") == listOf("a", "z") } shouldBe true
+        }
+
+        "the estate's word stands in the rules on the service's own schemas, and nowhere unless it is given" {
+            for (roles in listOf(emptySet(), setOf("a"))) {
+                fun matches(onlyByName: Boolean) =
+                    ConfigFactory
+                        .parseString(opsPolicies(roles, onlyByName))
+                        .getConfigList("validate.policies")
+                        .map { it.getConfig("match") }
+                matches(false).none { it.hasPathOrNull("only-by-name") } shouldBe true
+                val (said, others) = matches(true).partition { it.hasPathOrNull("only-by-name") }
+                said.map { it.getString("namespace") to it.root().getValue("only-by-name").unwrapped() } shouldBe
+                    listOf("automation" to true, "engine" to true, "pgmq" to true)
+                others.map { it.getString("type") } shouldBe listOf("exact", "exact")
+            }
         }
     })

@@ -84,6 +84,18 @@ class HealthRoutesSpec :
             }
         }
 
+        "a replica that is stopping is not ready, and lives until its steps have ended" {
+            testApplication {
+                application {
+                    install(ContentNegotiation) { json() }
+                    routing { healthRoutes(FakeSources(draining = true)) }
+                }
+                client.get("/ready").status shouldBe HttpStatusCode.ServiceUnavailable
+                client.get("/health").status shouldBe HttpStatusCode.OK
+                client.get("/automation/health").status shouldBe HttpStatusCode.OK
+            }
+        }
+
         "without the ledger the report says what the installation's own switch says" {
             for (installation in listOf(true, false)) {
                 healthReport(
@@ -122,7 +134,10 @@ private class FakeSources(
     private val abandonedFailure: Boolean = false,
     private val installation: Boolean = false,
     private val working: Boolean = true,
+    private val draining: Boolean = false,
 ) : HealthSources {
+    override fun draining() = draining
+
     override fun working() = working
 
     override fun dbReachable() = db
