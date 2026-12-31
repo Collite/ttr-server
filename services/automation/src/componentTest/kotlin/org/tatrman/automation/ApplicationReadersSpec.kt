@@ -524,6 +524,8 @@ class ApplicationReadersSpec :
             val path = "/automation/runs/$id/protocol"
             api(overrides = "automation.retention.protocolDays = 2") { _ ->
                 client.get(path) { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK
+                // The start keeps the number, from which its seven days are counted.
+                LedgerTestDb.everything().getValue("protocol_retention").single()["days"] shouldBe JsonPrimitive(2)
             }
             api(overrides = "automation.clock.skew = 36h") { _ ->
                 client.get(path) { bearerAuth(operator) }.status shouldBe HttpStatusCode.OK

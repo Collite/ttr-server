@@ -31,6 +31,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.core.eq
@@ -59,6 +60,7 @@ import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.workflow.Decisions
 import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.Instances
 import org.tatrman.automation.workflow.KeptRows
 import org.tatrman.automation.workflow.RunCases
 import org.tatrman.automation.workflow.StandIns
@@ -118,7 +120,6 @@ class ProtocolRetentionSpec :
 
         beforeEach {
             LedgerTestDb.reset()
-            execute("DELETE FROM automation.protocol_retention")
             clock.now = ended
         }
 
@@ -219,6 +220,52 @@ class ProtocolRetentionSpec :
                 marked(other) shouldBe false
                 LedgerTestDb.everything().compared(run) shouldBe before.withoutProtocolOf(run).compared(run)
                 withClue("a second pass finds nothing") { retention.pass() shouldBe 0 }
+            }
+        }
+
+        "the operators' views and the view of one run stay, but for the sentence of a step that failed" {
+            WorkflowRig.rig(StandIns(STEPS)) { rig ->
+                val run = rig.request("r")
+                rig.sealed(run)
+                execute(CALLBACK, run, "delivered")
+                execute(DRAWN, run)
+                rig.end(run)
+
+                fun views() =
+                    db.readCommitted { c ->
+                        c
+                            .query(
+                                "SELECT table_name FROM information_schema.views WHERE table_schema = 'automation'",
+                            ) { it.getString(1) }
+                            .associateWith { view ->
+                                c
+                                    .query("SELECT to_jsonb(v)::text FROM automation.\"$view\" v") { it.getString(1) }
+                                    .sorted()
+                            }
+                    }
+                val offered = views()
+                withClue("a view without a row would say nothing") {
+                    offered.filterValues { it.isEmpty() }.keys shouldBe setOf("ops_admission_refusals")
+                }
+                val instances = Instances(db)
+                val shown = checkNotNull(instances.of(run))
+                val retention = standing()
+                ran(over)
+                retention.pass() shouldBe 1
+
+                views() shouldBe offered
+
+                fun JsonObject.steps(): Map<String, JsonObject> =
+                    getValue("steps").jsonArray.map { it.jsonObject }.associateBy { it.text("path") }
+
+                fun JsonObject.others() = steps().mapValues { it.value - "failure" }
+                val after = checkNotNull(instances.of(run))
+                after - "steps" shouldBe shown - "steps"
+                shown.steps().getValue("tell")["failure"] shouldBe
+                    Json.parseToJsonElement("""{"kind": "step", "message": "it broke"}""")
+                after.steps().getValue("tell")["failure"] shouldBe Json.parseToJsonElement("""{"kind": "step"}""")
+                after.others() shouldBe shown.others()
+                (after.steps() - "tell").values.none { "failure" in it } shouldBe true
             }
         }
 
@@ -658,6 +705,13 @@ class ProtocolRetentionSpec :
         const val CALLBACK =
             "INSERT INTO automation.outbox (run_id, client, address, state, next_at) " +
                 "VALUES (?, 'demo-client', 'https://client.example', ?, clock_timestamp())"
+
+        /** A decision of the run that a person is to look at, long after its protocol is gone. */
+        const val DRAWN =
+            "INSERT INTO automation.review_items " +
+                "(run_id, step_path, candidate_hash, candidate, route, rate, drawn_at, kept_until) " +
+                "SELECT run_id, step_path, candidate_hash, candidate, route, 1, now(), now() + interval '1 day' " +
+                "FROM automation.verdict_rows WHERE run_id = ?"
 
         /** A read with an output, a decision with a verdict, a write that is done, and a step that fails. */
         val STEPS =

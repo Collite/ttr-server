@@ -18,6 +18,7 @@ import org.tatrman.automation.bundle.PreviewPerson
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.protocol.whileProtocolIsThere
 import org.tatrman.automation.staging.StagingStore
 import java.sql.SQLException
 import java.time.Duration
@@ -52,7 +53,7 @@ class WhyNot(
         key: String,
     ): JsonObject? {
         val asked = parsed(key)
-        return rows.alone { room -> answer(run, path, asked, room) }
+        return db.whileProtocolIsThere(run) { rows.alone { room -> answer(run, path, asked, room) } }
     }
 
     private fun answer(

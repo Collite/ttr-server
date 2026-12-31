@@ -73,7 +73,7 @@ class RoleGateSpec :
             coEvery { bundles.refresh(any(), any()) } returns RefreshOutcome(served, changed = false)
             every { pause.state() } returns PauseState(paused = false, static = false)
             every { pause.set(any(), any(), any()) } returns PauseState(paused = true, static = false)
-            every { ledger.isProtocolGetExpired(run) } returns false
+            every { ledger.protocolExpiry(run) } returns null
             every { ledger.readProtocol(run) } returns ProtocolDocument(run.toString(), emptyMap(), "protocol/v2")
             every { why.of(run, "decide", "{}") } returns nothing
             every { why.isTrialOf(any(), any(), any()) } returns false

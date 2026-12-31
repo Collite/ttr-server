@@ -106,9 +106,9 @@ object LedgerTestDb {
         return db
     }
 
-    /** Every row of every table of the ledger, as PostgreSQL writes it. A table that comes later is in it by itself. */
-    fun everything(): Map<String, List<JsonObject>> =
-        ready().getDataSource().readCommitted { c ->
+    /** Every row of every table of [ledger], as PostgreSQL writes it. A table that comes later is in it by itself. */
+    fun everything(ledger: DataSource = ready().getDataSource()): Map<String, List<JsonObject>> =
+        ledger.readCommitted { c ->
             c
                 .query(
                     "SELECT table_name FROM information_schema.tables " +
@@ -122,11 +122,14 @@ object LedgerTestDb {
         }
 
     /**
-     * A replica with the ledger's number of days ran all the time until [now]: without it a jump of a case's clock is
-     * a time in which the service was off, and the number's seven days begin later by it.
+     * A replica with the number of days of [ledger] ran all the time until [now]: without it a jump of a case's clock
+     * is a time in which the service was off, and the number's seven days begin later by it.
      */
-    fun ranUntil(now: Instant) {
-        ready().getDataSource().readCommitted { c ->
+    fun ranUntil(
+        now: Instant,
+        ledger: DataSource = ready().getDataSource(),
+    ) {
+        ledger.readCommitted { c ->
             c.exec("UPDATE automation.protocol_retention SET seen = ?", now.atOffset(ZoneOffset.UTC))
         }
     }
@@ -139,7 +142,8 @@ object LedgerTestDb {
             exec(
                 "TRUNCATE automation.bundles, automation.runs, automation.run_outputs, automation.run_evaluations, " +
                     "automation.program_windows, automation.approvals, automation.batches, automation.batch_rows, " +
-                    "automation.run_protocol, automation.admission_refusals, automation.switches CASCADE",
+                    "automation.run_protocol, automation.admission_refusals, automation.switches, " +
+                    "automation.protocol_retention CASCADE",
             )
         }
     }
