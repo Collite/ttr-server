@@ -689,7 +689,8 @@ The last check of the slot itself counts, and one of another slot only when this
   the development route.
 - **Who reads.** The list and `needed` are for a role in `ops.approveRoles` or `ops.roles`, and for the person of a preview those of
   that preview, but not of one that somebody else had at a branch of the same name. So that person also sees who withdrew an approval on
-  `main` and why, when their preview has the same text. The approvers read every check too, and start none.
+  `main` and with which note, when their preview has the same text: a note is written for them too. The approvers read every check too,
+  and start none.
   The descriptor says to everyone who reads it whether a piece is approved, in `pieces`, and not by whom or when.
 
 | Status, code | When |
