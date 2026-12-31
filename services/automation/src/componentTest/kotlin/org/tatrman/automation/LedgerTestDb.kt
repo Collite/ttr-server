@@ -3,10 +3,15 @@ package org.tatrman.automation
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
 import org.tatrman.testkit.containers.withMemoryLimit
 import shared.libs.db.common.DatabaseConnection
 import java.time.Clock
@@ -99,6 +104,21 @@ object LedgerTestDb {
         firstMigration
         return db
     }
+
+    /** Every row of every table of the ledger, as PostgreSQL writes it. A table that comes later is in it by itself. */
+    fun everything(): Map<String, List<JsonObject>> =
+        ready().getDataSource().readCommitted { c ->
+            c
+                .query(
+                    "SELECT table_name FROM information_schema.tables " +
+                        "WHERE table_schema = 'automation' AND table_type = 'BASE TABLE' ORDER BY 1",
+                ) { it.getString(1) }
+                .associateWith { table ->
+                    c.query("SELECT to_jsonb(t)::text FROM automation.\"$table\" t") {
+                        Json.parseToJsonElement(it.getString(1)).jsonObject
+                    }
+                }
+        }
 
     /** Empties the ledger. The retention opt-in lets the TRUNCATE past run_protocol's guard. */
     fun reset() {

@@ -13,6 +13,7 @@ import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -38,6 +39,8 @@ import org.jetbrains.exposed.v1.jdbc.update
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
+import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.protocolRoutes
 import org.tatrman.automation.identity.AUTOMATION_AUTH
@@ -52,16 +55,24 @@ import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.ledger.Runs
+import org.tatrman.automation.runner.PartsDoor
+import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.workflow.Decisions
 import org.tatrman.automation.workflow.FailureCode
+import org.tatrman.automation.workflow.KeptRows
+import org.tatrman.automation.workflow.RunCases
 import org.tatrman.automation.workflow.StandIns
 import org.tatrman.automation.workflow.Step
 import org.tatrman.automation.workflow.StepAnswer
 import org.tatrman.automation.workflow.VerdictRow
 import org.tatrman.automation.workflow.Verdicts
+import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.automation.workflow.WorkflowRig
+import org.tatrman.automation.workflow.await
 import org.tatrman.automation.workflow.text
 import org.tatrman.mcp.identity.HttpJwksKeySource
 import org.tatrman.mcp.identity.JwksBearerVerifier
+import java.nio.file.Files
 import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
@@ -148,54 +159,71 @@ class ProtocolRetentionSpec :
 
         fun marked(run: UUID): Boolean = stored("runs", run).single().getValue("protocol_deleted_at") != JsonNull
 
-        fun List<JsonObject>.without(vararg names: String) = map { JsonObject(it - names.toSet()) }
+        /** Until so many [sessions] wait for a lock of the database. */
+        fun waiting(sessions: Int) =
+            await("$sessions sessions wait for a lock") {
+                db
+                    .readCommitted { c ->
+                        c.query("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") { it.getInt(1) }
+                    }.single()
+                    .takeIf { it >= sessions }
+            }
 
-        "at its time the protocol goes with what a step answered and met; every other column stays as it was" {
+        /** Another session of the service's user, in a transaction that ends as [block] ends it. */
+        fun <T> holding(block: (Connection) -> T): T =
+            LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { holder ->
+                holder.autoCommit = false
+                block(holder)
+            }
+
+        "at its time the protocol goes with what a step answered and met, and nothing else of any run" {
             WorkflowRig.rig(StandIns(STEPS)) { rig ->
                 val run = rig.request("r")
-                rig.sealed(run).text("status") shouldBe "failed"
+                val other = rig.request("s", order = 2)
+                for (id in listOf(run, other)) {
+                    rig.sealed(id).text("status") shouldBe "failed"
+                    execute(
+                        "UPDATE automation.effects " +
+                            "SET sends = '{\"neverLeft\": 0, \"told\": {\"1\": \"no_answer\"}}' " +
+                            "WHERE run_id = ? AND write",
+                        id,
+                    )
+                    execute(CALLBACK, id, "delivered")
+                }
                 rig.end(run)
-                execute(
-                    "UPDATE automation.effects SET sends = '{\"neverLeft\": 0, \"told\": {\"1\": \"no_answer\"}}' " +
-                        "WHERE run_id = ? AND write",
-                    run,
-                )
-                execute(CALLBACK, run, "delivered")
-                val before = KEPT.associateWith { stored(it, run) }
-                before.values.forEach { it.shouldNotBeEmpty() }
-                for (column in EMPTIED) {
-                    withClue("$column has something to lose") {
-                        before.getValue("effects").any { it.getValue(column) != JsonNull } shouldBe true
+                rig.end(other, ended.plusSeconds(1))
+                val before = LedgerTestDb.everything()
+                for (id in listOf(run, other)) {
+                    withClue("what the run $id has to lose") {
+                        for (table in listOf("verdict_rows", "outbox")) stored(table, id).shouldNotBeEmpty()
+                        val effects = stored("effects", id)
+                        for (column in EMPTIED) effects.any { it.getValue(column) != JsonNull } shouldBe true
+                        entries(id) shouldNotBe 0
                     }
                 }
-                val protocol = entries(run)
                 val retention = standing()
 
                 clock.now = over.minus(1, ChronoUnit.MICROS)
                 retention.pass() shouldBe 0
-                entries(run) shouldBe protocol
-                KEPT.associateWith { stored(it, run) } shouldBe before
+                LedgerTestDb.everything().compared() shouldBe before.compared()
 
                 clock.now = over
                 retention.pass() shouldBe 1
-                entries(run) shouldBe 0
                 marked(run) shouldBe true
-                val after = KEPT.associateWith { stored(it, run) }
-                after.getValue("runs").without(*MARKS) shouldBe before.getValue("runs").without(*MARKS)
-                after.getValue("effects").without(*EMPTIED) shouldBe before.getValue("effects").without(*EMPTIED)
-                after.getValue("effects").forEach { row -> EMPTIED.forEach { row.getValue(it) shouldBe JsonNull } }
-                (KEPT - "runs" - "effects").forEach { after.getValue(it) shouldBe before.getValue(it) }
+                marked(other) shouldBe false
+                LedgerTestDb.everything().compared(run) shouldBe before.withoutProtocolOf(run).compared(run)
                 withClue("a second pass finds nothing") { retention.pass() shouldBe 0 }
             }
         }
 
         "a run that has not ended keeps its protocol, however old it is" {
-            val open = listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED).map { run(null, it) }
+            val states = listOf(RunStatus.OPEN, RunStatus.RUNNING, RunStatus.EVALUATED, RunStatus.WAITING)
+            val open = states.map { run(null, it) }
             val closed = run()
             val retention = standing()
             clock.now = ended.plus(Duration.ofDays(1_000))
             retention.pass() shouldBe 1
-            open.map(::entries) shouldBe listOf(1, 1, 1)
+            open.map(::entries) shouldBe listOf(1, 1, 1, 1)
             entries(closed) shouldBe 0
         }
 
@@ -206,6 +234,7 @@ class ProtocolRetentionSpec :
             clock.now = over
             retention.pass() shouldBe 2
             entries(pending) shouldBe 1
+            withClue("it is not due, or the number would never come back to 0") { retention.due() shouldBe 0 }
             sent.map(::entries) shouldBe listOf(0, 0)
             execute("UPDATE automation.outbox SET state = 'undelivered' WHERE run_id = ?", pending)
             retention.pass() shouldBe 1
@@ -238,8 +267,7 @@ class ProtocolRetentionSpec :
             val runs = List(3) { run() }
             val retention = standing()
             clock.now = over
-            LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { holder ->
-                holder.autoCommit = false
+            holding { holder ->
                 holder.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", runs[1]) {}
                 CompletableFuture.supplyAsync { retention.pass() }.get(20, TimeUnit.SECONDS) shouldBe 2
                 runs.map(::entries) shouldBe listOf(0, 1, 0)
@@ -344,29 +372,63 @@ class ProtocolRetentionSpec :
             }
 
             // The number stands wrong for a while: the way is closed, and it opens again whole.
-            ask(4, ended.plus(Duration.ofDays(5))).first shouldBe HttpStatusCode.Gone
+            ask(4, ended.plus(Duration.ofDays(5))).let { (status, text) ->
+                status shouldBe HttpStatusCode.Gone
+                text shouldContain "protocol-expired"
+                withClue("it is all there, and an operator can still put the number right") {
+                    text shouldNotContain "deleted"
+                }
+            }
             ask(DAYS, ended.plus(Duration.ofDays(5))).let { (status, text) ->
                 status shouldBe HttpStatusCode.OK
                 Json.decodeFromString<ProtocolDocument>(text) shouldBe whole
             }
 
-            clock.now = over
+            // Some days after its time was over, for the service was off.
+            val gone = over.plus(Duration.ofDays(3))
+            clock.now = gone
             retention.pass() shouldBe 1
             for ((what, days, now) in listOf(
-                Triple("as it is", DAYS, over),
+                Triple("as it is", DAYS, gone),
                 Triple("a replica whose clock is behind", DAYS, over.minusSeconds(5)),
-                Triple("a number that was raised later", 400L, over),
+                Triple("a number that was raised later", 400L, gone),
             )) {
                 withClue(what) {
                     val (status, text) = ask(days, now)
                     status shouldBe HttpStatusCode.Gone
                     text shouldContain "protocol-expired"
-                    text shouldContain "deleted on ${over.toString().substringBefore('T')}"
+                    text shouldContain "deleted on ${gone.toString().substringBefore('T')}"
                 }
             }
             withClue("whoever asked for the time just before the deletion does not get empty sections either") {
                 clock.now = over.minusSeconds(5)
-                runCatching { ledger.readProtocol(run) }.exceptionOrNull() shouldNotBe null
+                shouldThrow<AutomationException> { ledger.readProtocol(run) }.code shouldBe ErrorCode.PROTOCOL_EXPIRED
+            }
+        }
+
+        "a golden case and a why of a deleted run are expired too, also for one who asked for the time just before" {
+            WorkflowRig.rig(StandIns(STEPS)) { rig ->
+                val run = rig.request("r")
+                rig.sealed(run)
+                rig.end(run)
+                val retention = standing()
+                clock.now = over
+                retention.pass() shouldBe 1
+                val rows = KeptRows { null }
+                val door = PartsDoor(listOf("block_id") to emptyList())
+                val decisions = Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE)
+                LocalStagingStore(Files.createTempDirectory("protocol-retention")).use { staging ->
+                    val cases = RunCases(db, staging, 1_000_000, rows)
+                    val why = WhyNot(db, { null }, decisions, Duration.ofSeconds(20), staging, rows)
+                    for ((what, read) in listOf<Pair<String, () -> Any?>>(
+                        "case" to { cases.of(run) },
+                        "why" to { why.of(run, "verdict", """{"block_id": 1}""") },
+                    )) {
+                        withClue(what) {
+                            shouldThrow<AutomationException> { read() }.code shouldBe ErrorCode.PROTOCOL_EXPIRED
+                        }
+                    }
+                }
             }
         }
 
@@ -411,6 +473,41 @@ class ProtocolRetentionSpec :
             clock.now = wrong.plus(Duration.ofDays(13))
             right.pass() shouldBe 1
             listOf(old, young).map(::entries) shouldBe listOf(0, 1)
+        }
+
+        "two replicas that start in the same moment on a ledger without a number both start, and one number is there" {
+            for (other in listOf(DAYS, 60L)) {
+                withClue("$DAYS and $other days") {
+                    execute("DELETE FROM automation.protocol_retention")
+                    holding { holder ->
+                        // Both can look, and neither can write before the other one has looked.
+                        holder.exec("LOCK TABLE automation.protocol_retention IN SHARE MODE")
+                        val starts =
+                            listOf(DAYS, other).map { days ->
+                                CompletableFuture.supplyAsync { ProtocolRetention(db, clock, days).begin() }
+                            }
+                        waiting(2)
+                        holder.commit()
+                        starts.forEach { it.get(20, TimeUnit.SECONDS) }
+                    }
+                    LedgerTestDb.everything().getValue("protocol_retention") shouldHaveSize 1
+                }
+            }
+        }
+
+        "while a number is put right the next portion waits, and then nothing goes by the wrong one" {
+            val run = run()
+            val retention = standing()
+            clock.now = over
+            holding { holder ->
+                val now = over.atOffset(ZoneOffset.UTC)
+                holder.exec("UPDATE automation.protocol_retention SET days = 400, since = ?", now) shouldBe 1
+                val pass = CompletableFuture.supplyAsync { retention.pass() }
+                waiting(1)
+                holder.commit()
+                pass.get(20, TimeUnit.SECONDS) shouldBe 0
+            }
+            entries(run) shouldBe 1
         }
 
         "while a roll has two numbers no replica deletes by the one that is not the ledger's" {
@@ -464,15 +561,6 @@ class ProtocolRetentionSpec :
     private companion object {
         const val DAYS = 30L
 
-        /** Whose rows stay. */
-        val KEPT = listOf("runs", "effects", "verdict_rows", "outbox")
-
-        /** The columns of `effects` that go with the protocol. */
-        val EMPTIED = arrayOf("output", "error", "sends")
-
-        /** The columns of `runs` that say it. */
-        val MARKS = arrayOf("protocol_deleted_at", "route_history")
-
         const val CALLBACK =
             "INSERT INTO automation.outbox (run_id, client, address, state, next_at) " +
                 "VALUES (?, 'demo-client', 'https://client.example', ?, clock_timestamp())"
@@ -511,6 +599,34 @@ class ProtocolRetentionSpec :
             }
             return seen.list.map { it.formattedMessage }
         }
+    }
+}
+
+/** The columns of `effects` that go with the protocol. */
+private val EMPTIED = setOf("output", "error", "sends")
+
+/** What this ledger is without the protocol of [run]. */
+internal fun Map<String, List<JsonObject>>.withoutProtocolOf(run: UUID): Map<String, List<JsonObject>> =
+    mapValues { (table, rows) ->
+        when (table) {
+            "run_protocol", "run_route_rows" -> rows.filterNot { it.text("run") == "$run" }
+            "effects" ->
+                rows.map { row ->
+                    if (row.text("run_id") == "$run") JsonObject(row + EMPTIED.associateWith { JsonNull }) else row
+                }
+            else -> rows
+        }
+    }
+
+/** For a comparison: the rows in one order, without the columns that say it of the runs whose protocol is [deleted]. */
+internal fun Map<String, List<JsonObject>>.compared(vararg deleted: UUID): Map<String, List<JsonObject>> {
+    val marked = deleted.map { "$it" }
+    return (this - "protocol_retention").mapValues { (table, rows) ->
+        rows
+            .map { row ->
+                val without = table == "runs" && row.text("id") in marked
+                if (without) JsonObject(row - setOf("protocol_deleted_at", "route_history")) else row
+            }.sortedBy { "$it" }
     }
 }
 

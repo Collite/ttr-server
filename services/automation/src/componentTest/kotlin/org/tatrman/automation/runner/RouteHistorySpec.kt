@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -41,6 +43,8 @@ import org.tatrman.automation.ledger.Runs
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.protocol.ProtocolRetention
+import org.tatrman.automation.protocol.compared
+import org.tatrman.automation.protocol.withoutProtocolOf
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingSweeper
 import org.tatrman.automation.writer.ApplyRow
@@ -255,6 +259,37 @@ class RouteHistorySpec :
                 transaction { RunProtocol.selectAll().where { RunProtocol.run eq id }.count() } shouldBe 0L
                 page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
                 unavailablePage("$base/routes/hold_sales", token)
+            }
+        }
+
+        "with the protocol of a failed waiting run its route rows go, and nothing else of any run" {
+            val order = buildJsonObject { put("order_number", "219990304") }
+            val set = buildJsonObject { put("held_for", "Sales") }
+            val held = ApplyRow(1, "er.entity.order", "update", order, set = set, group = order)
+
+            fun failed(): UUID {
+                val run = evaluated(mapOf("hold_sales" to listOf(order)), batch = OldBatch(listOf(held)))
+                OldRuns.close(run, "held", clock.now)
+                ledger.failWaitingRuns() shouldBe listOf(run)
+                return run
+            }
+
+            val id = failed()
+            clock.now = opened.plusSeconds(1)
+            val fresh = failed()
+            val before = LedgerTestDb.everything()
+            for (table in listOf("batches", "batch_rows", "run_route_rows", "run_protocol")) {
+                withClue(table) { before.getValue(table).size shouldBeGreaterThan 1 }
+            }
+            val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
+            retention.begin()
+            clock.now = opened.plus(Duration.ofDays(400))
+            retention.pass() shouldBe 1
+            LedgerTestDb.everything().compared(id) shouldBe before.withoutProtocolOf(id).compared(id)
+            readApi(ledger, realm) {
+                page("/automation/runs/$id", token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                unavailablePage("/automation/runs/$id/routes/hold_sales", token)
+                page("/automation/runs/$fresh", token)["routeHistory"] shouldBe JsonPrimitive("available")
             }
         }
 
