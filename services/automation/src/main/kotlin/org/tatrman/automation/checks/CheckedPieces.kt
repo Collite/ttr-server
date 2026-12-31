@@ -63,13 +63,25 @@ internal class CheckedPieces(
 
     fun named(name: PieceName): List<CheckedPiece> = all.filter { it.name == name }
 
-    /** Those that [main] does not have so: with another text or other values of its own, or of a piece that it uses. */
+    /**
+     * Those that [main] does not have so: with another text, other values or another sentence, its own or of a piece that
+     * it uses.
+     */
     fun changedAgainst(main: CheckedPieces): List<CheckedPiece> {
-        val before = main.needs.entries.associate { (piece, needed) -> piece.name to needed }
+        val before = main.needs.entries.associate { (piece, needed) -> piece.name to (needed to main.labels(needed)) }
         return all.filter { piece ->
-            needs[piece]?.let { it != before[piece.name] } ?: (piece !in main.calls)
+            needs[piece]?.let { (it to labels(it)) != before[piece.name] } ?: (piece !in main.calls)
         }
     }
+
+    /**
+     * What a recipe's own decision says behind `because:` is in none of the fingerprints that are approved, for it explains
+     * and decides nothing. A golden case compares it.
+     */
+    private fun labels(needed: Set<NeededApproval>): Map<String, String> =
+        needed
+            .mapNotNull { need -> bundle.pieces[need.name]?.takeIf { it.manifest.kind == need.kind } }
+            .associate { it.name to it.manifest.fingerprints.labels }
 
     /** The recipes and the workflows that use [piece], to any depth. */
     fun usersOf(piece: CheckedPiece): List<CheckedPiece> {

@@ -79,6 +79,19 @@ class CheckPiecesSpec :
                 )
         }
 
+        "a changed sentence of a recipe is a change, for it and for who decides by it: a case compares the sentence" {
+            changed.relabelled("still_blocked")
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "recipe:still_blocked",
+                    "workflow:decide_state",
+                    "workflow:decide_twice",
+                    "workflow:judge_each",
+                    "workflow:one_of_a_set",
+                    "workflow:try_block",
+                )
+        }
+
         "a changed workflow is checked with those that run it, to any depth" {
             changed.changed("workflow", "write_release")
             // release_lines runs it, and release_lines_inside runs that one.

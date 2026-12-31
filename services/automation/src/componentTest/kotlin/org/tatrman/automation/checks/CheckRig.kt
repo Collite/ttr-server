@@ -302,6 +302,13 @@ fun Path.declares(
     it.writeText("${JsonObject(json(it.readText()) + (key to value))}")
 }
 
+/** Another fingerprint of the sentences of [piece], and of nothing else of it. */
+fun Path.relabelled(piece: String) =
+    resolve(WorkflowBundles.manifest(piece)).let {
+        val old = json(it.readText()).getValue("fingerprints").jsonObject.text("labels")
+        it.writeText(it.readText().replace(old, Fingerprints.sha256("$old changed")))
+    }
+
 /** Changes the statement of the decision of the recipe [name] as a changed rule would, with the checksum; not its fingerprint. */
 fun Path.rule(
     name: String,

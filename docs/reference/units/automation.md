@@ -1619,7 +1619,7 @@ expected. It travels with the piece, in the `tests/` of its bundle. A check runs
 
 - **`slot`** is `main` or the branch of a preview. The check is of the bundle that the slot has at this moment; a refresh changes nothing for it.
 - **`pieces`** names recipes, workflows and LLM calls with their kind. Without it the service takes every piece that `main` does not
-  have so: with another text or other values, new, or using such a piece, to any depth. It also takes each piece whose own cases or
+  have so: with another text, other values or another sentence behind `because:`, new, or using such a piece, to any depth. It also takes each piece whose own cases or
   golden set `main` does not have so, also when they are gone. When nothing differs, the check is `done` with empty lists.
 - **While no `main` is served,** no preview is checked: `503 bundle_not_loaded`.
 - **One check at a time for a slot.** The same question while it runs answers the id of the running one. With other pieces, or after
