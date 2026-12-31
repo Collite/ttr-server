@@ -21,6 +21,7 @@ import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.installAutomationErrors
@@ -91,19 +92,14 @@ class ProtocolExpirySpec :
                 application {
                     install(ContentNegotiation) { json() }
                     install(StatusPages) { installAutomationErrors() }
-                    install(Authentication) {
-                        AutomationBearerProvider.register(
-                            this,
-                            CallerVerifier(
-                                JwksBearerVerifier(
-                                    HttpJwksKeySource(realm.jwksUrl),
-                                    TestRealm.ISSUER,
-                                    TestRealm.AUDIENCE,
-                                ),
-                            ),
-                        )
+                    val keys = HttpJwksKeySource(realm.jwksUrl)
+                    val verifier = CallerVerifier(JwksBearerVerifier(keys, TestRealm.ISSUER, TestRealm.AUDIENCE))
+                    install(Authentication) { AutomationBearerProvider.register(this, verifier) }
+                    routing {
+                        authenticate(AUTOMATION_AUTH) {
+                            protocolRoutes(ProtocolRecorder(ledger), setOf("ops"), ownRoles(verifier))
+                        }
                     }
-                    routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger), setOf("ops")) } }
                 }
                 for ((now, status) in listOf(
                     deadline.minus(1, ChronoUnit.MICROS) to HttpStatusCode.OK,

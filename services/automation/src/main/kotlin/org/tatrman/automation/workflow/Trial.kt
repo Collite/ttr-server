@@ -73,9 +73,13 @@ class TrialReader(
 
     fun refuse(): Nothing {
         if (check is CallerCheck.Refused) throw unauthenticated(check.reason, "the user's token is not valid")
-        throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
+        requestUnknown()
     }
 }
+
+/** One answer for a request that nobody made and for somebody else's. */
+internal fun requestUnknown(): Nothing =
+    throw RequestRefused(RequestErrorCode.REQUEST_UNKNOWN, "no such request of this client")
 
 /** Whether [run] is a trial that [client] asked for and whose preview is [person]'s. */
 fun DataSource.isTrialOf(
