@@ -18,6 +18,10 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
+    // How a binding may write what it names: one table of cases for translate, validate and metadata.
+    val bindingWays = rootProject.file("shared/testdata/bindings/ways.tsv")
+    inputs.file(bindingWays).withPropertyName("bindingWays")
+    systemProperty("bindingWays", bindingWays.absolutePath)
 }
 
 dependencies {
