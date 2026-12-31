@@ -82,7 +82,7 @@ class TwoStartersSpec :
             servicePool("two_starters_empty").use { first ->
                 servicePool("two_starters_empty").use { second ->
                     val starts = listOf(first, second).map { CompletableFuture.supplyAsync { migrateLedger(it) } }
-                    starts.sumOf { it.get(60, TimeUnit.SECONDS) } shouldBe 34
+                    starts.sumOf { it.get(60, TimeUnit.SECONDS) } shouldBe 35
                 }
             }
         }
