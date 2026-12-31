@@ -492,13 +492,13 @@ private val REMARKS =
         result: { rows: [ { remark_type: hold } ] }
     """.trimIndent()
 
-/** The case of a write that was done. */
 /** A file of cases for a piece that has none in it: it fails. */
 private fun unreadable(
     kind: String,
     name: String,
 ) = "piece: { kind: $kind, name: $name }\n"
 
+/** The case of a write that was done. */
 private fun released(name: String = "released"): JsonObject =
     goldenCase(
         name,
