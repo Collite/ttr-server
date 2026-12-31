@@ -6,6 +6,7 @@ import org.tatrman.common.v1.Severity
 import org.tatrman.diagnostics.RgDiagnostics
 import org.tatrman.diagnostics.Severity as RgSeverity
 import org.tatrman.meta.v1.MemberVocabulary
+import org.tatrman.metadata.scope.ModelBindings
 import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.translate.v1.SqlDialect
 import org.tatrman.translator.framework.ModelHandle
@@ -17,7 +18,6 @@ import org.tatrman.ttr.metadata.model.AttributeMappingTarget
 import org.tatrman.ttr.metadata.model.DbColumn
 import org.tatrman.ttr.metadata.model.DbTable
 import org.tatrman.ttr.metadata.model.Entity
-import org.tatrman.ttr.metadata.model.Er2DbAttributeMapping
 import org.tatrman.ttr.metadata.model.MatchMethods
 import org.tatrman.ttr.metadata.model.Model
 import org.tatrman.ttr.metadata.model.QualifiedName
@@ -58,12 +58,11 @@ object MemberVocabularies {
      * definition the lexicon compiler's `memberVocabulary` facet reads — so the archive and this RPC
      * cannot disagree about which vocabularies exist), in category order. Pure.
      */
-    fun enumerate(model: Model): List<MemberVocabularyDraft> {
+    internal fun enumerate(
+        model: Model,
+        bindings: ModelBindings,
+    ): List<MemberVocabularyDraft> {
         val objects = model.objectByQname()
-        val attributeTargets =
-            model.mappings
-                .filterIsInstance<Er2DbAttributeMapping>()
-                .associate { it.attribute to it.target }
         return model.memberVocabularyCarriers().mapNotNull { carrier ->
             when (carrier) {
                 is Attribute -> {
@@ -81,10 +80,8 @@ object MemberVocabularies {
                         keyLocal = key?.qname?.local(),
                         matchMethod = carrier.search.matchMethod ?: MatchMethods.DEFAULT,
                         unrenderable =
-                            (attributeTargets[carrier.qname] as? AttributeMappingTarget.Expression)?.let {
-                                "the attribute maps to an expression (`${it.raw}`), which the translator's ER " +
-                                    "catalog does not represent — it could not be queried by name either"
-                            } ?: outsideDefaultNamespace(carrier.entity, "er", ER_DEFAULT_NAMESPACE),
+                            withoutColumn(bindings.leadsOfAttribute(carrier.qname).map { it.target })
+                                ?: outsideDefaultNamespace(carrier.entity, "er", ER_DEFAULT_NAMESPACE),
                     )
                 }
                 is DbColumn -> {
@@ -111,6 +108,16 @@ object MemberVocabularies {
                 else -> null
             }
         }
+    }
+
+    /** Why an attribute that is bound to [targets] has no column to read, or null when it has one. */
+    private fun withoutColumn(targets: List<AttributeMappingTarget>): String? {
+        if (targets.size > 1) {
+            return "the attribute is bound to more than one column or expression, so none of them is read"
+        }
+        val expression = targets.singleOrNull() as? AttributeMappingTarget.Expression ?: return null
+        return "the attribute maps to an expression (`${expression.raw}`), which the translator's ER " +
+            "catalog does not represent — it could not be queried by name either"
     }
 
     /**

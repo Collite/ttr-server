@@ -26,6 +26,7 @@ import org.tatrman.meta.v1.RefreshRequest
 import org.tatrman.meta.v1.RefreshResponse
 import org.tatrman.meta.v1.ResolveTagsRequest
 import org.tatrman.meta.v1.ResolveTagsResponse
+import org.tatrman.metadata.scope.ModelBindings
 import org.tatrman.metadata.scope.TagScope
 import org.tatrman.metadata.scope.bindingPackages
 import org.tatrman.meta.v1.ResolveAreaRequest
@@ -202,12 +203,14 @@ class MetadataServiceImpl(
     @Volatile
     private var indexedColumnsCache: Pair<String, Set<org.tatrman.ttr.metadata.model.QualifiedName>>? = null
 
-    private fun indexedColumns(model: Model): Set<org.tatrman.ttr.metadata.model.QualifiedName> {
-        val version = model.version.value
+    private fun indexedColumns(
+        snap: org.tatrman.ttr.metadata.registry.RegistrySnapshot,
+    ): Set<org.tatrman.ttr.metadata.model.QualifiedName> {
+        val version = snap.model.version.value
         indexedColumnsCache?.let { (v, set) -> if (v == version) return set }
 
         val indexedAttrs =
-            model
+            snap.model
                 .objectByQname()
                 .values
                 .asSequence()
@@ -215,15 +218,19 @@ class MetadataServiceImpl(
                 .filter { it.search.indexed }
                 .map { it.qname }
                 .toSet()
-        val mappingByAttr =
-            model.mappings
-                .asSequence()
-                .filterIsInstance<Er2DbAttributeMapping>()
-                .associateBy { it.attribute }
+        val bindings = bindingsOf(snap)
 
         val columns = mutableSetOf<org.tatrman.ttr.metadata.model.QualifiedName>()
         for (attr in indexedAttrs) {
-            when (val target = mappingByAttr[attr]?.target) {
+            val leads = bindings.leadsOfAttribute(attr)
+            if (leads.size > 1) {
+                logger.warn(
+                    "Indexed attribute {} is bound to more than one column or expression; not listed by indexed_only",
+                    attr.dotted(),
+                )
+                continue
+            }
+            when (val target = leads.singleOrNull()?.let { bindings.led(it.target) }) {
                 is AttributeMappingTarget.Column -> columns.add(target.qname)
                 is AttributeMappingTarget.Expression ->
                     logger.warn(
@@ -395,7 +402,7 @@ class MetadataServiceImpl(
             )
         }
         val indexedOnly = request.indexedOnly || request.fuzzyOnly
-        val backingIndexed = if (indexedOnly) indexedColumns(snap.model) else emptySet()
+        val backingIndexed = if (indexedOnly) indexedColumns(snap) else emptySet()
         val all =
             snap.model
                 .objectByQname()
@@ -531,18 +538,21 @@ class MetadataServiceImpl(
      */
     private fun buildModelSnapshot(
         snap: org.tatrman.ttr.metadata.registry.RegistrySnapshot,
-    ): org.tatrman.meta.v1.ModelSnapshot {
-        val packageOf =
-            if (snap.definitions.entries.isEmpty()) {
-                packageIndex::packageOf
-            } else {
-                snap.bindingPackages()
-            }
-        return org.tatrman.meta.v1.ModelSnapshot
+    ): org.tatrman.meta.v1.ModelSnapshot =
+        org.tatrman.meta.v1.ModelSnapshot
             .newBuilder()
             .setModel(snap.toProtoDescriptor())
-            .addAllObjects(snapshotObjects(snap.model, packageOf) { liveParseStatus(it, snap) })
+            .addAllObjects(snapshotObjects(snap.model, packagesOf(snap)) { liveParseStatus(it, snap) })
             .build()
+
+    /** The package that each file of [snap] is in. */
+    private fun packagesOf(snap: org.tatrman.ttr.metadata.registry.RegistrySnapshot): (String) -> String? =
+        if (snap.definitions.entries.isEmpty()) packageIndex::packageOf else snap.bindingPackages()
+
+    /** The bindings of [snap], as `translate` reads them from [buildModelSnapshot]. */
+    private fun bindingsOf(snap: org.tatrman.ttr.metadata.registry.RegistrySnapshot): ModelBindings {
+        val packageOf = packagesOf(snap)
+        return ModelBindings(snap.model.objectByQname().values) { packageOf(it).orEmpty() }
     }
 
     // ----- MV-T1 — ListMemberVocabularies (member-vocabulary contracts §3) -----
@@ -599,7 +609,7 @@ class MetadataServiceImpl(
         // so a parse landing mid-build leaves the entry stale (one extra render), never fresh-but-wrong.
         val etag = snapshotEtag(snap)
         memberVocabularyCache?.let { (e, d, cached) -> if (e == etag && d == dialect) return cached }
-        val drafts = MemberVocabularies.enumerate(snap.model)
+        val drafts = MemberVocabularies.enumerate(snap.model, bindingsOf(snap))
         val rendered =
             if (drafts.isEmpty()) {
                 emptyList()

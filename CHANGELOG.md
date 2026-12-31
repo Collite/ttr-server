@@ -28,6 +28,13 @@ outside this repo could notice is in.
   texts go to a model that an approved call asks already, and to another one only when the check names the call. New settings:
   `checks.maxScoreCases`, `checks.scoreTimeout` and `checks.scorePerMinute`. More in the
   [reference](docs/reference/units/automation.md#the-golden-set-of-an-llm-call).
+- **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
+  `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
+  entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
+  **An entity or an attribute that is bound to two different things is no longer read.** Until now one of the bindings counted, without a
+  word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
+  and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
+  `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
@@ -59,8 +66,9 @@ outside this repo could notice is in.
   failed or are partial, approvals that are needed, results that were not delivered, runs past their deadline, runs by origin and by key,
   counts, and refused requests. The entities `step`, `effect`, `decision`, `callback` and `admission_refusal` are new, and each entity but
   `deployment` is bound to a view of the ledger. **Before you load it,** take the offered policies again, for they have a rule for each
-  entity, remove a binding of your own for `run`, and rename an entity of your own that has one of these names. More in the
-  [reference](docs/reference/units/automation.md#the-operators-lists).
+  entity, remove a binding of your own for `run`, and rename an entity of your own that has one of these names. **If it is loaded
+  already,** from an earlier version, update in the order that the [reference](docs/reference/units/automation.md#the-operators-lists)
+  gives.
 - **`automation`: the ledger keeps the key of a decision and of a refused request.** With `verdicts.sink: door`, the default, it had no row
   for a verdict; now `automation.verdict_rows` has one, without the values. A refused request keeps its key in
   `automation.admission_refusals`, as far as it could be read. The reference has a list of
@@ -82,7 +90,9 @@ outside this repo could notice is in.
   which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
   `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
   (`AUTOMATION_OPS_REVIEW_ROLES`, in the chart `automation.ops.reviewRoles`), which is empty by default. The package `automation.ops` has the
-  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again. When a deployment has a `review`:
+  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again, and rename an entity of your own
+  that is called `review_item`. If the package is loaded already, update in the order that the
+  [reference](docs/reference/units/automation.md#the-operators-lists) gives. When a deployment has a `review`:
   - **Before the update look at its parameter.** A commit is refused when the parameter is missing, is no decimal from 0 to 1 with four
     digits at most, or is there twice with different values. Until now nothing looked at it.
   - **After the update approve the deployment again, once.** The share is now a part of its fingerprint, and a request for the deployment

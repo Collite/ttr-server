@@ -68,6 +68,16 @@ selection; `strict=true` returns nothing while a warning remains. Tag selection 
 **Filtered bindings.** An `er2db_entity` with `whereFilter: {sql: <c>}` over a table or view is served as a db query
 `<entity>__filter` (`SELECT * FROM <table> WHERE <c>`) in the entity's package, and the entity maps to it.
 
+**Names in a binding.** A binding may write the package of what it names, and the kind of its target:
+`shop.er.entity.sale`, `shop.db.dbo.table.t_sale`. A target with a package is the table of that package and of no other.
+**What a binding leaves open is a `meta/binding-ambiguous` warning of the load,** and the model is served:
+
+- An entity or an attribute with two bindings that lead to different things is bound to neither. A query of the entity is
+  refused with `entity_unmapped`, and the attribute is an unknown column; the entity's other attributes go on. Two
+  bindings that lead to the same table or column are one.
+- Where two packages declare a table of one name, the model keeps one of them. The binding that names its package gets
+  that one or none; a binding without a package gets the one that is kept.
+
 ## HTTP routes
 
 Read routes return 503 `{"error":"model not loaded"}` before the first model is published.
