@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.workflow
 
+import org.tatrman.automation.EndOfMemory
 import org.cibseven.bpm.engine.OptimisticLockingException
 import org.cibseven.bpm.engine.ProcessEngine
 import org.cibseven.bpm.engine.runtime.Job
@@ -58,6 +59,7 @@ internal class DeadlineThreads(
             fireDue()
             if (blind.getAndSet(false)) log.info("due deadlines are read again")
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             try {
                 if (!blind.getAndSet(true)) {
                     log.warn("due deadlines cannot be read; trying again{}", e.databaseError(), e)
@@ -98,6 +100,7 @@ internal class DeadlineThreads(
             pauses -= timer.id
             return true
         } catch (e: Throwable) {
+            EndOfMemory.tell(e)
             // An Error too: it is this timer's, and must not end the look for the others.
             return failed(timer, pause, e)
         } finally {
@@ -114,6 +117,7 @@ internal class DeadlineThreads(
             try {
                 after(timer)
             } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 cause.addSuppressed(e)
                 After.OPEN
             }

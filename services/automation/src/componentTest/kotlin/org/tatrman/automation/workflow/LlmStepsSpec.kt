@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.Logged
 import org.tatrman.automation.bundle.ManifestColumn
@@ -121,6 +122,19 @@ class LlmStepsSpec :
             path: String,
         ) = rig.protocol(run).single { it.text("step") == path }
 
+        /** The form in which the step at [path] asked; null when its record names none. */
+        fun BundleReplica.form(
+            run: UUID,
+            path: String,
+        ): String? =
+            record(run, path)
+                .getValue("llmCalls")
+                .jsonArray
+                .single()
+                .jsonObject["form"]
+                ?.jsonPrimitive
+                ?.content
+
         fun JsonObject.failure() =
             getValue("failure").jsonObject.let { Triple(it.text("step"), it.text("kind"), it.text("message")) }
 
@@ -158,6 +172,7 @@ class LlmStepsSpec :
                         .jsonObject
                 call.text("call") shouldBe "order_remark_type"
                 call.text("model") shouldBe "typing-small"
+                call.text("form") shouldBe asked.form
                 call
                     .getValue("asked")
                     .jsonArray
@@ -196,7 +211,9 @@ class LlmStepsSpec :
             for (blank in listOf(null, "", "  \n")) {
                 WorkflowRig.reset()
                 served { b ->
-                    b.rig.sealed(b.ask("ask_kind", blank)).getValue("returned") shouldBe json("""{"kind": "unknown"}""")
+                    val run = b.ask("ask_kind", blank)
+                    b.rig.sealed(run).getValue("returned") shouldBe json("""{"kind": "unknown"}""")
+                    b.form(run, "typed") shouldBe null
                 }
             }
             gateway.asked.shouldBeEmpty()
@@ -356,10 +373,13 @@ class LlmStepsSpec :
         "a template that is not filled as it should be is asked for again, and then fails the step" {
             gateway.answering = { """{"change": {"template": "change_quantity", "params": {"quantity": "$SECRET"}}}""" }
             served { b ->
-                val result = b.rig.sealed(b.ask("change_order"))
-                result.failure().third shouldContain "llm-answer-unfit"
+                val run = b.ask("change_order")
+                val result = b.rig.sealed(run)
+                val step = result.failure()
+                step.third shouldContain "llm-answer-unfit"
                 "$result" shouldNotContain SECRET
                 gateway.asked shouldHaveSize 2
+                gateway.asked.map { it.form }.toSet() shouldBe setOf(b.form(run, step.first))
             }
         }
 

@@ -44,29 +44,43 @@ class PolicyRegistry(
 
     /**
      * A rule that applies to [caller] and may turn out to cover [relation], though it does not by the model's names.
-     * Null when there is none. [namesakes] are the model's other relations of that name.
+     * Null when there is none. [names] are the model's, which [relation] is one of.
      */
     fun undecidedFor(
         relation: QualifiedName,
-        namesakes: List<QualifiedName>,
+        names: ModelNames,
         caller: Caller,
-    ): Policy? = policies.firstOrNull { it.appliesTo(caller) && undecided(it.tableMatch, relation, namesakes) }
+    ): Policy? = policies.firstOrNull { it.appliesTo(caller) && undecided(it.tableMatch, relation, names) }
 
-    /** The rules that cover a relation's name without covering the relation, with those that have a schema. */
+    /**
+     * The rules that may cover a relation without doing so by its name, with those that have a schema: its name is
+     * covered in another one, or its schema leads to the rule's in the database.
+     */
     fun rulesWithNamesakes(names: ModelNames): Map<Policy, List<QualifiedName>> =
         policies
             .associateWith { policy ->
-                names.all.filter { !it.isPlaced() && undecided(policy.tableMatch, it, names.namesakes(it)) }
+                names.all.filter { !it.isPlaced() && undecided(policy.tableMatch, it, names) }
             }.filterValues { it.isNotEmpty() }
 
+    /** The rules on a schema of which the model does not say what it is in the database, though it does of others. */
+    fun rulesOnUnboundSchema(names: ModelNames): List<Policy> =
+        policies.filter { policy ->
+            (policy.tableMatch as? TableMatcher.Namespace)?.let {
+                it.schemaCode == SchemaCode.DB && names.leavesOpen(it.namespace)
+            } == true
+        }
+
     /**
-     * Which schema a relation is read in is open in two cases: the model gives it none, or it has a namesake in
-     * another one. An `exact` rule is compared by its own name, whether or not the model has its table.
+     * A rule on a schema may cover a relation of another one that leads to the same schema of the database. Beside
+     * that, which schema a relation is read in is open in two cases: the model gives it none, or it has a namesake in
+     * another one. An `exact` rule is compared by its own name, whether or not the model has its table. Neither case is
+     * open for a rule on a schema in which no connection opens. A relation without a schema gets into that one only by
+     * a namesake in another schema that leads there, for a connection may open in the namesake's.
      */
     private fun undecided(
         matcher: TableMatcher,
         relation: QualifiedName,
-        namesakes: List<QualifiedName>,
+        names: ModelNames,
     ): Boolean =
         relation.schemaCode == SchemaCode.DB &&
             !matches(matcher, relation) &&
@@ -75,9 +89,18 @@ class PolicyRegistry(
                 is TableMatcher.Exact ->
                     matcher.qname.schemaCode == SchemaCode.DB &&
                         matcher.qname.name.equals(relation.name, ignoreCase = true)
-                is TableMatcher.Namespace ->
+                is TableMatcher.Namespace -> {
+                    fun leads(name: QualifiedName) = names.leadInto(matcher.namespace, name) != null
                     matcher.schemaCode == SchemaCode.DB &&
-                        (relation.isPlaced() || namesakes.any { matches(matcher, it) })
+                        (
+                            leads(relation) ||
+                                if (matcher.onlyByName) {
+                                    relation.isPlaced() && names.namesakes(relation).any(::leads)
+                                } else {
+                                    relation.isPlaced() || names.namesakes(relation).any { matches(matcher, it) }
+                                }
+                        )
+                }
             }
 
     /** The rules that match none of [relations]. */

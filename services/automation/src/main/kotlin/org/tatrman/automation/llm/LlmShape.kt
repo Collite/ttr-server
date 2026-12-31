@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.bundle.Fingerprints
 
 /** The answer is not what was asked for. The [message] says how, without a word of the answer. */
 class NoFit(
@@ -40,6 +41,12 @@ class LlmShape(
                 put("properties", JsonObject(mapOf(ROWS to list)))
             }
         }
+
+    /**
+     * The sum of [sent] as it goes out, which a record keeps: the approval of a call does not cover the form in which
+     * it is asked. It says nothing of the prompt or the model.
+     */
+    val form: String by lazy { Fingerprints.sha256(sent.toString()) }
 
     /** The compiler's schema of one record, with the fields that are asked for in another form than its own. */
     private fun record(schema: JsonObject): JsonObject {

@@ -33,6 +33,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.Properties
 import java.util.UUID
+import org.tatrman.automation.toldAsLackOfMemory
 
 /** Something is wrong with a value, and will be the next time too: the step or the end that reads it fails. */
 internal class ValueException(
@@ -254,7 +255,7 @@ internal object RunValues {
             } catch (e: Throwable) {
                 unread[name] =
                     when {
-                        e.byLackOfMemory() -> JsonPrimitive("the service ran out of memory")
+                        e.toldAsLackOfMemory() -> JsonPrimitive("the service ran out of memory")
                         e is StagingFailed -> JsonPrimitive("the staging store did not answer")
                         else -> throw e
                     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.bundle
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -100,7 +101,7 @@ internal object DeployedProcesses {
                 .mapNotNull { (d, candidates) ->
                     candidates.singleOrNull()?.let { d to it }
                 }.toMap()
-        }.getOrDefault(emptyMap())
+        }.onFailure(EndOfMemory::tell).getOrDefault(emptyMap())
     }
 
     private fun deploymentOf(process: Element): String? {

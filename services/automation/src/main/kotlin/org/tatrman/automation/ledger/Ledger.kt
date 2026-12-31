@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.ledger
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.JsonElement
@@ -269,7 +270,8 @@ class Ledger(
     private fun observeTerminal(run: TerminalRun) {
         try {
             terminalRun(run)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            EndOfMemory.tell(e)
             log.warn("could not observe committed run completion")
         }
     }
@@ -806,6 +808,7 @@ class Ledger(
                 }
             }
         val failure = answer.exceptionOrNull()
+        failure?.let(EndOfMemory::tell)
         // The report must not become the answer, whatever happens to it.
         runCatching {
             if (failure == null) {
@@ -896,6 +899,7 @@ class Ledger(
                 ended += failWaitingRun(passedOver) { taken = it } ?: return ended
             } catch (e: Exception) {
                 passedOver += taken ?: throw e
+                EndOfMemory.tell(e)
                 log.error(
                     "waiting run {} could not be failed; the next pass tries again{}",
                     taken,

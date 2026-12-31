@@ -63,7 +63,7 @@ require the bearer. `{id}` is a run UUID.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness: `{"status":"UP"}`. `503 DOWN` when the workflow engine can take up no job any more, which only a restart of the service repairs ([when memory runs out](#when-memory-runs-out)); not while the service starts or stops. |
-| GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`. |
+| GET | `/ready` | `UP` when the ledger database answers, else `503 DOWN`; `503 DOWN` too from the moment at which [the replica stops](#a-replica-that-stops). |
 | GET | `/automation/health` | Report: `status` (`UP`, `DEGRADED` when the last bundle refresh failed, `DOWN`/503 when the ledger is unreadable), the served bundle, abandoned-run count, `refreshFailed`, `paused` (by either switch; without the ledger, by the installation's own). |
 | GET | `/automation/` | The descriptor: served bundle, recipes, programs, deployments and what the caller may run; `workflows` has what must be approved for [each deployment of a workflow](#what-must-be-approved). `previews` has the caller's own [previews](#a-trial-on-a-preview), and `"previewsIncomplete": true` stands beside it only when the preview authority gave no answer about one of them in time: ask again. `?bundle=<id>` describes a loaded preview bundle. |
 | GET | `/automation/recipes/{r}` | One served recipe and its verdict schema. |
@@ -156,9 +156,31 @@ exception details and inherited diagnostic context.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
-| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` substituted. |
+| GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
 Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+
+The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
+has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
+
+**The entities without a binding** (`obligation`, `state_history`, `approvals`, the verdicts) have no schema in the model. Under
+a rule on a schema `validate` therefore refuses them, with `relation_undecided`, to every caller outside the ops roles, a
+workflow's own identity included, and so it does with a table that has the name of one of the service's own. An estate opens them
+in one of two ways: it binds the entities in its model, or it sets `ops.onlyByName = true`, which puts the word
+[`only-by-name`](validate.md#a-schema-in-which-no-connection-opens) into the rules on the three schemas.
+
+- **What must be true before you set it:** no connection of the estate opens in `automation`, `engine` or `pgmq`, by its
+  `default-schema` or by the `search_path` of its login, and no other schema of the model is bound to one of them.
+- **With `translate` 0.11.50,** and with a later one until its changelog says otherwise, an estate has either the entities `run` and
+  `deployment` over `query` or this word, not both.
+- **It works on the route alone.** An estate that writes its rules itself, in `policies.fragment` of the chart or in `validate`'s
+  own values, writes the word itself.
+- **Either way opens the view `approvals` too,** to every caller without a rule against it.
+
+In the schema that `AUTOMATION_PG_SCHEMAS` names for a world, the service makes a view `approvals` onto its own table. It
+shows who approved what, and their notes. The ops policies do not cover the view, because the workflows read it under
+their own identity. An estate that wants it closed to others names it in a rule of its own, with that identity and the ops
+roles exempt: `exact` with `db..approvals`, for the model gives it no schema.
 
 **The pause**
 
@@ -277,7 +299,8 @@ a new approval, and so does its move to another world. [What must be approved](#
 client, the caller, the code, and the request id and the name asked for as far as they could be read. It is deleted after
 `retention.protocolDays`. A `401`, `503 draining` and `503 paused` leave none.
 
-**A replica that stops.** From the stop signal on, every call that is not a read is answered `503 draining` with
+<a id="a-replica-that-stops"></a>
+**A replica that stops.** From the stop signal on, `/ready` answers `503`, and every call that is not a read is answered `503 draining` with
 `Retry-After`, before its token is looked at; send it again and another replica takes it. The steps in flight end, for up to
 `engine.longestStepSeconds`. The replica begins no other: the jobs it holds are free for the other replicas at once, and
 they go on with its runs. A replica that is killed instead leaves its steps locked for `engine.lockSeconds`.
@@ -315,6 +338,28 @@ the repository and the eviction of previews report a failed pass, and the next o
 cannot be started again in the same process. When an error has ended it, the log has one line at `ERROR`, and `/health` answers `503` until the
 service is restarted; Kubernetes does that after three failed probes, which the chart asks every 15 seconds by default. The runs
 go on where they were.
+
+**After its memory has run out the process ends itself.** The same error can have ended a thread of a library, such as the connection
+to `query` or the client for the LLM gateway, and later calls would hang. So once the service has met an
+`OutOfMemoryError`, in a step, a request or its own periodic work, and written down what became of it, or a thread has ended by one,
+the replica [stops](#a-replica-that-stops) as after a stop signal: the steps in flight end, among them every write that was sent, and
+then the process exits. Kubernetes starts it again, and the runs go on.
+
+- **What an operator sees:** one line at `ERROR`, `automation: the memory of this process ran out; …`, and a restart of the container
+  with the **exit code 3**. A container that Kubernetes ended for its memory limit has `OOMKilled` and 137 instead.
+- **When it comes again and again,** look for the line next to it: `run …: the memory ran out in the step …` names the run and the step.
+  Such a step is not tried again once its failure is written down, so one large step ends one replica once, as a rule. A request
+  that needs too much is answered `500` and ends a replica as such a step does. What the answer of a query may hold is bounded by
+  `query.maxLimit` and by [the size of a message](#the-size-of-a-message). When only a thread of a library met the error, standard
+  error has `Exception in thread "…" java.lang.OutOfMemoryError`, or the virtual machine's own line about it.
+  Many restarts mean many such runs or requests: make what they read smaller, lower
+  [`decide.maxHeldShare`](#configuration), which refuses a decision before the memory ends, or give the service
+  [more memory](#the-size-of-a-message).
+- **It takes** `engine.longestStepSeconds` and 30 seconds at the most. After that the process is ended even if something still hangs. While it
+  stops, `/health` stays `UP`, and until Kubernetes has seen `/ready` it still sends requests here; what is no read is answered `503 draining`.
+- **What does not end it:** the memory that DuckDB takes outside the heap for a decision, and what `query` or another service says of its own
+  memory. Those fail the step only.
+- **What it does not notice:** a connection that hangs after an error of another kind. Then only the steps that use it fail, by their `timeout`.
 
 **Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;
 another replica then enters the step too. A send that was refused, failed or never left says nothing of the other replica's send:
@@ -882,11 +927,16 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
 - **What the result has.** Each entry of `decisions` has `remarks`, a list of `{text, type}` in the order of the rows: the text, or the part of
   it that the LLM named, and the item or the template. What a call does not have is left out. The client reads the texts too.
 - **What is kept.** The protocol's `llmCalls` has every prompt, the answer, the model that was asked for and the one that answered, and how
-  often it was sent, up to `staging.maxOutputBytes`. A question without an answer has the code in `failed`, or `given-up` when another one
-  had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
+  often it was sent, up to `staging.maxOutputBytes`; above it the record has the size, and of each call all but its questions and answers.
+  A question without an answer has the code in `failed`, or `given-up` when another one had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
   rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
   are none. No text is in the service's log.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
+- **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
+  sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
+  the service, or a model compiled with another one of the compiler, can ask in another form, and the approval stays. So compare `form`
+  before and after such an update, and where it differs, look at the answers again. A call that asked nobody has no `form`, and neither has
+  one in a protocol that was written before this version.
 - **Entered again.** A step that is entered again before it ended asks again, and may get other answers. What is decided is what
   its last entry read.
 
@@ -940,7 +990,7 @@ what fits, when it is asked again and what is kept are as [for a recipe](#what-a
 - **A text that is missing or blank** is not sent: a field of a closed list or of a template list is `unknown`, a free text is the text as it was read.
 - **How often and how long.** The operation or the step may say `retry` and `timeout`, and so may the `def llm_call`. The smaller holds.
 - **In the protocol** the step has its `inputs` and `llmCalls`, both whole: `staging.maxOutputBytes` bounds a decision's record, not this
-  one. The result has nothing of the question. Of the answer it has what the
+  one. `form` is there as [for a recipe](#what-an-llm-is-asked). The result has nothing of the question. Of the answer it has what the
   workflow returns, and the values of a [write that a person has to approve](#a-write-that-a-person-has-to-approve).
 
 ### The verdict table
@@ -1559,6 +1609,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_DEV_ROUTES` (`devRoutes`) | `false` | Mount `POST /automation/dev/approvals`. |
 | `AUTOMATION_POLICIES_FRAGMENT` (`policies.fragment`) | unset | Loaded, not used by the current code. |
 | `ops.roles` | empty | Realm roles whose callers read the protocols of runs, also of runs that others opened, and the ops artefacts. Empty: nobody reads a protocol by the route. Names are compared exactly, upper and lower case too: a misspelt one opens nothing, and nothing says so. It has no environment variable: an installation sets it in the chart's `configFragment.content`, as `automation.ops.roles = ["<operator role>"]`, with the name its own realm gives that role. It needs `AUTOMATION_AUTH_AUDIENCE`, or the service does not start. |
+| `ops.onlyByName` | `false` | `true` is the estate's word that none of its connections opens in the schemas `automation`, `engine` and `pgmq`; it goes into the offered [ops policies](#http-routes) and changes nothing else. It has no environment variable, and it needs `AUTOMATION_AUTH_AUDIENCE`, as `ops.roles`. |
 | `ops.readerSubjects` / `ops.importDeployments` | empty | Which service subjects read the ops artefacts too, and which may import runs for which deployments. |
 | `OTEL_ENABLED_AUTOMATION` | `false` | OpenTelemetry export; `AUTOMATION_OTEL_PROTOCOL` (default `grpc`). |
 

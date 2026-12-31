@@ -45,6 +45,8 @@ import org.tatrman.plan.v1.parseSchemaCode
  * ```
  *
  * `match.type` ∈ { `all`, `exact` (+ `qname = "schema.namespace.name"`), `namespace` (+ `schema`, `namespace`) }.
+ * `match.only-by-name = true`, on a `namespace` in `db` alone: no connection of the estate opens in this schema
+ * ([TableMatcher.Namespace.onlyByName]). Absent = no.
  * `predicate.type` ∈ { `eq` (+ `column`, `value`), `in` (+ `column`, `values = [...]`), `and`/`or` (+ `left`, `right`), `not` (+ `child`) }.
  * `value.kind` ∈ { `literal` (+ `value`, `literal-type`), `user-attr` (+ `attribute`) }.
  * `column-rules[].action` ∈ { `deny`, `mask` (+ optional `mask-value` = a `value`; absent = NULL) }.
@@ -137,6 +139,9 @@ object PolicyConfigLoader {
         require(c.hasPath("id")) { "policy at index has no 'id'" }
         require(c.hasPath("match")) { "policy '$id' has no 'match' block" }
         require(c.hasPath("predicate")) { "policy '$id' has no 'predicate' block" }
+        if (c.root().containsKey(ONLY_BY_NAME)) {
+            throw PolicyConfigException("policy '$id': '$ONLY_BY_NAME' belongs in its 'match'")
+        }
         return Policy(
             id = id,
             tableMatch = parseMatch(id, c.getConfig("match")),
@@ -222,6 +227,26 @@ object PolicyConfigLoader {
         )
 
     private fun parseMatch(
+        id: String,
+        c: Config,
+    ): TableMatcher {
+        val matcher = parseMatchType(id, c)
+        val word = c.root()[ONLY_BY_NAME] ?: return matcher
+        // Where it has nothing to say it is no word to pass over: the author expects something of it.
+        if (matcher !is TableMatcher.Namespace || matcher.schemaCode != SchemaCode.DB) {
+            throw PolicyConfigException(
+                "policy '$id': match.$ONLY_BY_NAME is for a rule with type = \"namespace\" and schema = \"db\" alone",
+            )
+        }
+        val said =
+            word.unwrapped() as? Boolean
+                ?: throw PolicyConfigException(
+                    "policy '$id': match.$ONLY_BY_NAME must be true or false, without quotes",
+                )
+        return matcher.copy(onlyByName = said)
+    }
+
+    private fun parseMatchType(
         id: String,
         c: Config,
     ): TableMatcher =
@@ -320,6 +345,7 @@ object PolicyConfigLoader {
     private fun Config.optString(path: String): String? = if (hasPath(path)) getString(path) else null
 
     private const val POLICIES_PATH = "validate.policies"
+    private const val ONLY_BY_NAME = "only-by-name"
 }
 
 class PolicyConfigException(

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.bundle.DeployedProcess
 import org.tatrman.automation.bundle.Fingerprints
 import java.io.IOException
@@ -37,7 +38,8 @@ class DeploymentDefinitions(
         return withTimeoutOrNull(timeout.toMillis()) {
             try {
                 findId(process, bearer)
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                EndOfMemory.tell(e)
                 null
             } catch (_: IllegalArgumentException) {
                 null

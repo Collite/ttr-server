@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.runner
 
-import org.tatrman.automation.byLackOfMemory
+import org.tatrman.automation.EndOfMemory
+import org.tatrman.automation.toldAsLackOfMemory
 import io.grpc.Status
 import io.grpc.StatusException
 import io.grpc.StatusRuntimeException
@@ -50,8 +51,10 @@ internal class ProcedureCalls(
             try {
                 withTimeoutOrNull(rest.toMillis()) { query.compile(request) }
             } catch (e: Exception) {
+                // Told first: the caller may be gone.
+                val memory = e.toldAsLackOfMemory()
                 currentCoroutineContext().ensureActive()
-                if (e.byLackOfMemory()) return NotSent(NO_MEMORY_FOR_ANSWER, true, OUT_OF_MEMORY)
+                if (memory) return NotSent(NO_MEMORY_FOR_ANSWER, true, OUT_OF_MEMORY)
                 val status = e.status() ?: return NotSent("the answer could not be read", true, UNREADABLE)
                 return denied(status) ?: NotSent(status.text(), true, status.code.name)
             } ?: return late()
@@ -77,8 +80,10 @@ internal class ProcedureCalls(
                         }.toList()
                 }
             } catch (e: Exception) {
+                // Told first: the caller may be gone.
+                val memory = e.toldAsLackOfMemory()
                 currentCoroutineContext().ensureActive()
-                if (e.byLackOfMemory()) return NoAnswer(NO_MEMORY_FOR_ANSWER)
+                if (memory) return NoAnswer(NO_MEMORY_FOR_ANSWER)
                 val status = e.status() ?: return NoAnswer("the answer could not be read")
                 return denied(status) ?: NoAnswer(status.text())
             }
@@ -108,7 +113,8 @@ internal class ProcedureCalls(
         val table =
             try {
                 ArrowTables.decode(streams)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                EndOfMemory.tell(e)
                 return NoAnswer("the answer could not be read")
             }
         val row = table.rows.singleOrNull() ?: return NoAnswer("the answer has ${table.rows.size} rows")

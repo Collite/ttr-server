@@ -164,6 +164,7 @@ class TypingStepsSpec :
                             .single()
                             .jsonObject
                     calls.text("model") shouldBe "typing-small"
+                    gateway.asked.map { it.form }.toSet() shouldBe setOf(calls.text("form"))
                     calls
                         .getValue(
                             "asked",
