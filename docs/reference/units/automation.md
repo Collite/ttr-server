@@ -1738,6 +1738,18 @@ sends as the call declares, and counts the texts that were answered as expected:
 - **At the gateway** the calls have `X-Call-Purpose: automation-check` and the check's id in `X-Turn-Ref`. If the gateway keeps a log of prompts, the texts of the set are in it.
 - **How long it is kept.** `wrong` goes with the `diff` of the cases, `retention.protocolDays` after the check's end. The score stays.
 
+#### Going back to a version without checks
+
+An older version does not know the runs of a check, and goes on with one that is under way as with any other dry run. It writes nothing, but
+it can send the case's text to the LLM gateway, and the newer version then judges the case by that answer, so a right piece can be called wrong.
+
+1. Stop all replicas.
+2. Wait for `checks.caseTimeout`, two minutes unless you have changed it. No case may take longer, and once its time is over no version
+   performs a step of it.
+3. Start the older version.
+
+After the next update a case that was under way has no verdict, and those that had not started are run then.
+
 ### How long staged rows are kept
 
 The rows that a `call` read, and those that a decision without a key was made from, are in the staging store. They are released:
