@@ -66,10 +66,11 @@ class AutomationOpsFragmentSpec :
 
         fun EvaluatePoliciesResponse.refused() = messagesList.any { it.code == PolicyEngine.ACCESS_DENIED }
 
-        // `bundle_files` stands for a table that no rule names; a model gives its tables a package or none.
+        // `bundle_files` stands for a table that no rule names, `ops_runs` for what the operator's lists read.
+        // A model gives its tables a package or none.
         val ownTables =
             listOf(
-                "automation" to listOf("runs", "deployments", "approvals", "bundle_files"),
+                "automation" to listOf("runs", "deployments", "approvals", "bundle_files", "ops_runs"),
                 "engine" to listOf("act_ru_variable"),
                 "pgmq" to listOf("meta"),
             ).flatMap { (schema, tables) ->
@@ -80,7 +81,7 @@ class AutomationOpsFragmentSpec :
 
         "the ops entities are for the configured ops role alone, and nobody else gets an empty answer" {
             val engine = PolicyEngine(PolicyRegistry(policies(listOf(fixtureRole))))
-            for (entity in listOf("run", "deployment")) {
+            for (entity in listOf("run", "deployment", "step", "effect", "decision", "callback", "admission_refusal")) {
                 withClue(entity) {
                     val refused = evaluate(engine, entity, "analyst")
                     refused.refused() shouldBe true
