@@ -77,25 +77,27 @@ class KilledCheckSpec :
                 ) { it.getInt(1) }
                 .single()
 
-        "a replica is killed in the middle of a case: another one goes on, and the case is run and judged once" {
-            withCases(2)
+        "a replica is killed in the middle of a case: one that works beside it goes on, and each is judged once" {
+            withCases(6)
             rig(start = false).use { rig ->
                 val check = rig.checks.ask(WorkflowRig.CALLER, "main", each)
                 HeldProcess(shared, HOLDS, CheckingReplica::class.java).use { other ->
                     other.awaiting("the other replica is in a case") {
                         shared.resolve(SharedStore.ENTERED).takeIf(Files::exists)
                     }
+                    rig.replica.rig.engine
+                        .start()
+                    rig.checks.start()
+                    // It looks for cases four times a second. What the other one holds it cannot end.
+                    Thread.sleep(1_500)
+                    rig.read(check).text("state") shouldBe "running"
                     other.kill()
                 }
-                rig.read(check).text("state") shouldBe "running"
-                rig.replica.rig.engine
-                    .start()
-                rig.checks.start()
-                rig.isWhole(check, 2)
+                rig.isWhole(check, 6)
             }
         }
 
-        "of twenty cases on two replicas never more than two are under way, also when one is killed beside the other" {
+        "of twenty cases on two replicas never more than two are under way" {
             withCases(20)
             rig(start = false).use { rig ->
                 val check = rig.checks.ask(WorkflowRig.CALLER, "main", each)
@@ -106,8 +108,8 @@ class KilledCheckSpec :
                     rig.replica.rig.engine
                         .start()
                     rig.checks.start()
-                    // Whoever looks first has the next case, and that can be the same one each time: this one's work is
-                    // sure only when the other is gone.
+                    // Whoever looks first has the next case, and that can be the same one each time. That this one works
+                    // too is sure only when the other is gone.
                     await("half of the cases have begun") { rig.runs().takeIf { it.size >= 10 } }
                     other.kill()
                     rig.isWhole(check, 20)
