@@ -299,11 +299,11 @@ class WorkflowRuns(
                     "request_id, content_hash, key, deployment, mode, identity, dry_run, origin, callback_address, " +
                     "callback_correlation, caller_principal, caller_roles, user_principal, user_roles, user_groups, " +
                     "service_version, slot, slot_issuer, slot_subject, world, acts_as, credential, " +
-                    "user_gates_writes, started_at, deadline) " +
+                    "user_gates_writes, review, started_at, deadline) " +
                     "SELECT ?, 'workflow', ?, ?, ?, ?, 'running', ?, " +
                     "?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, " +
                     "?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb, ?, " +
-                    "?, ?, ?, ?, ?, ?, ?::boolean, " +
+                    "?, ?, ?, ?, ?, ?, ?::boolean, ?::jsonb, " +
                     " t.at, t.at + ? * interval '1 millisecond' " +
                     "FROM (SELECT clock_timestamp() AS at) t ON CONFLICT (client, request_id) DO NOTHING",
                 run.id,
@@ -335,6 +335,7 @@ class WorkflowRuns(
                 admitted.acts?.principal,
                 admitted.acts?.credential,
                 admitted.acts?.userGatesWrites,
+                rates(admitted.review),
                 run.deadline.toMillis(),
             ) == 1
         if (inserted) {
@@ -344,6 +345,13 @@ class WorkflowRuns(
         }
         return inserted
     }
+
+    /** What the run's end draws by: the rates of now, whatever is served then. The database reads each as a decimal. */
+    private fun rates(review: Map<String, String>): String? =
+        review
+            .mapValues { (_, rate) -> JsonPrimitive(rate.toBigDecimal().stripTrailingZeros().toPlainString()) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { JsonObject(it).toString() }
 
     private fun roles(person: Caller) = names(person.roles)
 

@@ -16,6 +16,13 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
+  `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
+  entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
+  **An entity or an attribute that is bound to two different things is no longer read.** Until now one of the bindings counted, without a
+  word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
+  and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
+  `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
@@ -75,6 +82,20 @@ outside this repo could notice is in.
   and so are the field `manifest` of the descriptor's `programs[]` and the codes `program-unknown` and `manifest-unavailable`. Since
   only bundles of version 5 are loaded, the two answered `404` for every name, and the field was `null`. **Before the update** look
   whether a client of yours asks for them, or needs the field to be there. A workflow's graph and a rule set's table are there in their place.
+- **`automation`: a person reviews a share of the decisions.** The `review` of a deployment, until now read and not used, says by route
+  which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
+  `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
+  (`AUTOMATION_OPS_REVIEW_ROLES`, in the chart `automation.ops.reviewRoles`), which is empty by default. The package `automation.ops` has the
+  entity `review_item` and the queries `review_open` and `review_done`: take the offered policies again, and rename an entity of your own
+  that is called `review_item`. If the package is loaded already, update in the order that the
+  [reference](docs/reference/units/automation.md#the-operators-lists) gives. When a deployment has a `review`:
+  - **Before the update look at its parameter.** A commit is refused when the parameter is missing, is no decimal from 0 to 1 with four
+    digits at most, or is there twice with different values. Until now nothing looked at it.
+  - **After the update approve the deployment again, once.** The share is now a part of its fingerprint, and a request for the deployment
+    is `409 not_approved` until then.
+  - Runs that an older version admitted are not drawn from.
+
+  More in the [reference](docs/reference/units/automation.md#the-review-of-decisions). **Update with all replicas stopped (`Recreate`).**
 - **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
   `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
   sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing

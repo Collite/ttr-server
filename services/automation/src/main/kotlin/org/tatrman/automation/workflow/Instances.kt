@@ -14,13 +14,11 @@ import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.ledger.RUN_KIND_CALL
 import org.tatrman.automation.ledger.RUN_KIND_RAW
 import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
-import java.nio.charset.StandardCharsets.UTF_8
 import java.sql.Connection
 import java.sql.ResultSet
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import java.util.Base64
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -66,32 +64,6 @@ class Instances(
         val to: Instant? = null,
     )
 
-    /** The last run that a page has looked at. A run that begins later is newer, and is on no page after it. */
-    data class Cursor(
-        val startedAt: Instant,
-        val run: UUID,
-    ) {
-        fun text(): String =
-            Base64.getUrlEncoder().withoutPadding().encodeToString("$startedAt $run".toByteArray(UTF_8))
-
-        companion object {
-            /** Null for a text that no page has given. */
-            fun of(text: String): Cursor? =
-                runCatching {
-                    val (at, run) =
-                        Base64
-                            .getUrlDecoder()
-                            .decode(text)
-                            .toString(UTF_8)
-                            .split(' ')
-                    Cursor(Instant.parse(at), UUID.fromString(run)).takeIf {
-                        // The database knows fewer years than the text can name.
-                        it.text() == text && it.startedAt.atOffset(ZoneOffset.UTC).year in 1..9999
-                    }
-                }.getOrNull()
-        }
-    }
-
     /**
      * The newest first, at most [size] of them, and `next` when there may be more: the cursor [after] which to go on.
      * Few runs may meet the filter, so it is asked of [lookedAt] runs and not of the whole ledger; a page can have
@@ -99,7 +71,7 @@ class Instances(
      */
     fun page(
         filter: Filter,
-        after: Cursor?,
+        after: PageCursor?,
         size: Int,
     ): JsonObject {
         val conditions = mutableListOf("r.kind IN $KINDS")
@@ -116,7 +88,7 @@ class Instances(
         if (filter.state == State.RUNNING) where(filter.state.sql)
         filter.from?.let { where("r.started_at >= ?", it.atOffset(ZoneOffset.UTC)) }
         filter.to?.let { where("r.started_at < ?", it.atOffset(ZoneOffset.UTC)) }
-        after?.let { where("(r.started_at, r.id) < (?, ?)", it.startedAt.atOffset(ZoneOffset.UTC), it.run) }
+        after?.let { where("(r.started_at, r.id) < (?, ?)", it.at.atOffset(ZoneOffset.UTC), it.id) }
         val (within, given) = conditions.joinToString(" AND ") to values.toList()
         if (filter.state != State.RUNNING) filter.state?.let { where(it.sql) }
         filter.workflow?.let { where("r.recipe = ?", it) }
@@ -125,7 +97,7 @@ class Instances(
         if (filter.slot == null) where("r.slot IS NULL") else where("r.slot = ?", filter.slot)
         return db.readCommitted { c ->
             val last = last(c, within, given)
-            last?.let { where("(r.started_at, r.id) >= (?, ?)", it.startedAt.atOffset(ZoneOffset.UTC), it.run) }
+            last?.let { where("(r.started_at, r.id) >= (?, ?)", it.at.atOffset(ZoneOffset.UTC), it.id) }
             val found = runs(c, conditions.joinToString(" AND "), values, size + 1)
             val shown = found.take(size)
             buildJsonObject {
@@ -140,13 +112,13 @@ class Instances(
         c: Connection,
         within: String,
         given: List<Any>,
-    ): Cursor? =
+    ): PageCursor? =
         c
             .query(
                 "SELECT r.id, r.started_at FROM automation.runs r WHERE $within " +
                     "ORDER BY r.started_at DESC, r.id DESC OFFSET ${lookedAt - 1} LIMIT 1",
                 *given.toTypedArray(),
-            ) { Cursor(it.instant(2)!!, it.getObject(1, UUID::class.java)) }
+            ) { PageCursor(it.instant(2)!!, it.getObject(1, UUID::class.java)) }
             .singleOrNull()
 
     /**
@@ -167,11 +139,11 @@ class Instances(
         where: String,
         values: List<Any>,
         most: Int,
-    ): List<Pair<Cursor, JsonObject>> =
+    ): List<Pair<PageCursor, JsonObject>> =
         c.query(
             select(where, most),
             *values.toTypedArray(),
-        ) { row -> Cursor(row.instant(2)!!, row.getObject(1, UUID::class.java)) to head(row) }
+        ) { row -> PageCursor(row.instant(2)!!, row.getObject(1, UUID::class.java)) to head(row) }
 
     private fun head(row: ResultSet): JsonObject =
         buildJsonObject {

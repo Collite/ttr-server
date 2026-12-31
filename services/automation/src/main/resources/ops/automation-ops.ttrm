@@ -123,6 +123,27 @@ def entity decision {
     ]
 }
 
+def entity review_item {
+    description: { en: "Decision drawn for a review", cs: "Rozhodnutí vybrané ke kontrole" }
+    attributes: [
+        def attribute id { type: text, isKey: true },
+        def attribute run_id { type: text, optional: true },
+        def attribute step_path { type: text, optional: true },
+        def attribute candidate_hash { type: text, optional: true },
+        def attribute candidate { type: text, optional: true },
+        def attribute route { type: text, optional: true },
+        def attribute because { type: text, optional: true },
+        def attribute rate { type: { type: decimal, length: 5, precision: 4 }, optional: true },
+        def attribute drawn_at { type: timestamp, optional: true },
+        def attribute kept_until { type: timestamp, optional: true },
+        def attribute verdict { type: text, optional: true },
+        def attribute reviewer { type: text, optional: true },
+        def attribute reviewed_at { type: timestamp, optional: true },
+        def attribute recipe { type: text, optional: true },
+        def attribute workflow { type: text, optional: true }
+    ]
+}
+
 def entity callback {
     description: { en: "Result sent to a client", cs: "Výsledek zaslaný klientovi" }
     attributes: [

@@ -102,6 +102,8 @@ data class Bundle(
     /** Entity list pinned once alongside the loaded coverage results. */
     val entities: List<org.tatrman.ttr.metadata.model.Entity> = emptyList(),
     val deployedProcesses: Map<String, DeployedProcess> = emptyMap(),
+    /** For each deployment of a workflow or a recipe the rates of its `review`, by the route ([ReviewRates]). */
+    val reviewRates: Map<String, Map<String, String>> = emptyMap(),
     /** The pieces of the bundle, by name; [recipes] is not filled from them. */
     val pieces: Map<String, LoadedPiece> = emptyMap(),
     /** The bundles of the commit that are of a version this service does not read; nothing of them is in here. */

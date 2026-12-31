@@ -42,6 +42,7 @@ import org.tatrman.automation.ledger.Ledger
 import org.tatrman.automation.protocol.ProtocolDocument
 import org.tatrman.automation.protocol.ProtocolRecorder
 import org.tatrman.automation.workflow.Instances
+import org.tatrman.automation.workflow.Reviews
 import org.tatrman.automation.workflow.RunCases
 import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.mcp.identity.HttpJwksKeySource
@@ -64,8 +65,9 @@ class RoleGateSpec :
         val why = mockk<WhyNot>()
         val cases = mockk<RunCases>()
         val instances = mockk<Instances>()
+        val reviews = mockk<Reviews>()
         beforeEach {
-            clearMocks(bundles, pause, ledger, why, cases, instances)
+            clearMocks(bundles, pause, ledger, why, cases, instances, reviews)
             every { bundles.served } returns served
             every { bundles.serves(any()) } returns true
             coEvery { bundles.refresh(any(), any()) } returns RefreshOutcome(served, changed = false)
@@ -79,6 +81,8 @@ class RoleGateSpec :
             every { cases.isTrialOf(any(), any(), any()) } returns false
             every { instances.page(any(), any(), any()) } returns nothing
             every { instances.of(run) } returns nothing
+            every { reviews.page(any(), any(), any()) } returns nothing
+            every { reviews.judge(any(), any(), any(), any()) } returns nothing
         }
 
         /** Each with what it answers a person without the role, and a client that asks for such a person. */
@@ -88,6 +92,8 @@ class RoleGateSpec :
             val refusedForAPerson: String = refused,
             val method: HttpMethod = HttpMethod.Get,
             val body: String? = null,
+            /** What a client gets that has the role and asks for nobody. */
+            val forAClient: String = "200",
         )
         val routes =
             listOf(
@@ -103,6 +109,14 @@ class RoleGateSpec :
                 Asked("/automation/rule-sets/block_state/table"),
                 Asked("/automation/instances"),
                 Asked("/automation/instances/$run"),
+                Asked("/automation/reviews"),
+                Asked(
+                    "/automation/reviews/$run",
+                    method = HttpMethod.Post,
+                    body = """{"verdict": "confirmed"}""",
+                    // A verdict says that a person has looked.
+                    forAClient = "403 identity",
+                ),
             )
 
         /** The status, and the code of an error. */
@@ -110,6 +124,7 @@ class RoleGateSpec :
             route: Asked,
             token: String,
             user: String?,
+            reviewRoles: Set<String> = setOf("ops"),
         ): String {
             lateinit var answer: String
             testApplication {
@@ -137,6 +152,7 @@ class RoleGateSpec :
                             graphRoutes(pieces)
                             ruleTableRoutes(pieces)
                             instanceRoutes(instances, roles, gate)
+                            reviewRoutes(reviews, reviewRoles, gate)
                             descriptorRoutes(BundleFixture.sources(bundles, refreshRoles = roles, gate = gate))
                         }
                     }
@@ -176,7 +192,7 @@ class RoleGateSpec :
             for (route in routes) {
                 withClue("${route.method.value} ${route.path}") {
                     ask(route, olga, null) shouldBe "200"
-                    ask(route, client("chat", "ops"), null) shouldBe "200"
+                    ask(route, client("chat", "ops"), null) shouldBe route.forAClient
                     ask(route, client("chat", "other"), olga) shouldBe "200"
                     ask(route, karel, null) shouldBe route.refused
                     ask(route, client("chat", "other"), null) shouldBe route.refused
@@ -203,6 +219,33 @@ class RoleGateSpec :
             verify { pause.set(true, null, "olga") }
             ask(routes.first { it.method == HttpMethod.Post }, client("chat", "other"), olga) shouldBe "200"
             coVerify { bundles.refresh(null, match { it.sub == "sub-olga" && it.principal == "olga" }) }
+        }
+
+        "who reviews is a role of its own: it opens the reviews alone, and no other role opens them" {
+            val (own, others) = routes.partition { "/reviews" in it.path }
+            own.size shouldBe 2
+            val rita = realm.person("rita", listOf("reviewers"))
+            for (route in own) {
+                withClue("${route.method.value} ${route.path}") {
+                    ask(route, rita, null, setOf("reviewers")) shouldBe "200"
+                    ask(route, client("chat", "other"), rita, setOf("reviewers")) shouldBe "200"
+                    ask(route, olga, null, setOf("reviewers")) shouldBe "403 identity"
+                    withClue("nobody has the role") { ask(route, olga, null, emptySet()) shouldBe "403 identity" }
+                }
+            }
+            for (route in others) {
+                withClue("${route.method.value} ${route.path}") {
+                    ask(route, rita, null, setOf("reviewers")) shouldBe route.refused
+                }
+            }
+        }
+
+        "a verdict is the person's, by what the realm calls them, with their own token and through a client" {
+            val post = routes.single { it.body == """{"verdict": "confirmed"}""" }
+            ask(post, olga, null) shouldBe "200"
+            ask(post, client("chat", "other"), olga) shouldBe "200"
+            val person = Reviews.Reviewer("olga", TestRealm.ISSUER, "sub-olga")
+            verify(exactly = 2) { reviews.judge(run, Reviews.Verdict.CONFIRMED, null, person) }
         }
 
         "a service that the installation names reads the operators' package as itself, also when it asks for somebody" {

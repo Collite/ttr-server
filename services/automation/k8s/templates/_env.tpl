@@ -160,6 +160,10 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 - name: AUTOMATION_OPS_PAUSE_ROLES
   value: {{ join "," . | quote }}
 {{- end }}
+{{- with .Values.ops.reviewRoles }}
+- name: AUTOMATION_OPS_REVIEW_ROLES
+  value: {{ join "," . | quote }}
+{{- end }}
 {{- $ca := .Values.previewAuthorityCa | default dict }}
 {{- if ne (empty $ca.configMapName) (empty (or $ca.authorityKey $ca.tokenKey)) }}
 {{- fail "automation: previewAuthorityCa requires a configMapName and at least one of authorityKey and tokenKey" }}
