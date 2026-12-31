@@ -759,8 +759,9 @@ version performs recipes that decide by a rule set, also over texts that [an LLM
 - **What comes of it.** With a key the steps after it read `route`, `because` and the values. Without one the verdicts are a set, and
   a later step can read [one value of it](#values-between-steps). `decisions` in the result names each verdict; for more than 500 candidates it has
   numbers per route, and `refused` numbers per reason.
-- **What is kept.** A row per verdict: with `verdicts.sink: door`, the default, in the model's verdict table, and with `direct` in
-  `automation.verdict_rows`. The service never removes the rows of a run. The protocol has the reads, each
+- **What is kept.** A row per verdict in `automation.verdict_rows`: the candidate, the route, the `because` and why it was refused. With
+  `verdicts.sink: door`, the default, the whole verdict is in the model's verdict table too, and the ledger's row has no values. The
+  service never removes the rows of a run. The protocol has the reads, each
   with its statement's file and checksum and what it was given, the parameters, and why each row of the table fired. For a key it has also why the others did not, and the rows that
   were read. Without a key those rows are one object in the staging store, `inputsRef` in the protocol: they are there
   [as long as the run's staging](#how-long-staged-rows-are-kept). Rows larger than `staging.maxOutputBytes` are not kept, nor are those of a
@@ -858,6 +859,10 @@ database creates it there, in the shape of the entity.
 The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
 key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
 changes its type. Drop or rename the table then.
+
+**To delete what was decided for a candidate,** look for its key in this table, in `automation.verdict_rows` and in the step's own record in
+`automation.effects`, which lists up to 500 candidates. When the run was asked for by that key, `automation.runs` and the run's protocol
+have it too. The service deletes none of them.
 
 | Column | |
 |---|---|
@@ -1430,7 +1435,7 @@ Five keys have no default and the service stops at start naming every missing on
 | `AUTOMATION_LLM_GATEWAY_KEY` / `_COST_CENTER` (`llm.gatewayKey` / `costCenter`) | unset | The gateway's key, never logged, and the cost centre the calls are booked on. It begins with the prefix of the key's team. |
 | `AUTOMATION_LLM_COMPLETIONS_PATH` (`llm.completionsPath`) | `/v1/chat/completions` | The path of the gateway's chat completions. |
 | `AUTOMATION_LLM_CALLS_AT_ONCE` / `_MAX_CALLS_PER_STEP` (`llm.callsAtOnce` / `maxCallsPerStep`) | `4` / `500` | The questions under way together for one step, and the most rows one step may ask about. |
-| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). Any other value stops the start. |
+| `AUTOMATION_VERDICTS_SINK` (`verdicts.sink`) | `door` | Where the verdicts of a `decide` are written whole: `direct`, the ledger, or `door`, [the model's verdict tables](#the-verdict-table). The ledger has a row for each under both. Any other value stops the start. |
 | `AUTOMATION_VERSION` (`version`) | `dev` | The release that a run keeps in its protocol. The image sets it to its own tag. |
 | `requests.defaultDeadline` | `2m` | How long a workflow run may take when its workflow names no deadline. |
 | `retention.stagingHours` / `graceHours` / `protocolDays` | `24` / `1` / `400` | Staging is released at close plus grace or at start plus staging hours; for a workflow's run [see there](#how-long-staged-rows-are-kept). `protocolDays` sets the raw protocol GET window from a terminal run's stored end, and how long a refused request is kept. |
