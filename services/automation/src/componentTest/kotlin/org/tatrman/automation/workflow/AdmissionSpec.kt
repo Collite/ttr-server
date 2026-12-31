@@ -1062,19 +1062,37 @@ class AdmissionSpec :
             }
         }
 
-        "the running service deletes a refusal when the protocols of its time are over, and not before" {
+        "the running service deletes a refusal when the protocols of its time are over, and by no new number" {
+            fun execute(
+                sql: String,
+                vararg args: Any?,
+            ) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql, *args) }
             for ((client, days) in listOf("old" to 3, "young" to 1)) {
-                LedgerTestDb.ready().getDataSource().readCommitted {
-                    it.exec(
-                        "INSERT INTO automation.admission_refusals (at, client, principal, code) " +
-                            "VALUES (now() - ? * interval '1 day', ?, 'p', 'no_grant')",
-                        days,
-                        client,
-                    )
-                }
+                execute(
+                    "INSERT INTO automation.admission_refusals (at, client, principal, code) " +
+                        "VALUES (now() - ? * interval '1 day', ?, 'p', 'no_grant')",
+                    days,
+                    client,
+                )
             }
 
-            fun kept() = rows("SELECT client FROM automation.admission_refusals") { it.getString(1) }
+            fun kept() = rows("SELECT client FROM automation.admission_refusals ORDER BY client") { it.getString(1) }
+            // The files of a bundle that nobody uses: a pass deletes them after the refusals.
+            execute(
+                "INSERT INTO automation.bundles (id, kind, commit, loaded_at) " +
+                    "VALUES ('unused', 'preview', 'c', now() - interval '3 days')",
+            )
+            execute(
+                "INSERT INTO automation.bundle_files (bundle_id, path, sha256, content) VALUES ('unused', 'f', 's', '')",
+            )
+
+            fun files() = rows("SELECT count(*) FROM automation.bundle_files") { it.getInt(1) }.single()
+            started("automation.retention.protocolDays = 2") {
+                withTimeoutOrNull(10_000) { while (files() > 0) delay(50) }
+                withClue("a pass is over") { files() shouldBe 0 }
+                kept() shouldBe listOf("old", "young")
+            }
+            execute("UPDATE automation.protocol_retention SET since = now() - interval '8 days'") shouldBe 1
             started("automation.retention.protocolDays = 2") {
                 withTimeoutOrNull(10_000) { while ("old" in kept()) delay(50) }
                 kept() shouldBe listOf("young")
