@@ -153,6 +153,17 @@ class CheckPiecesSpec :
             }
         }
 
+        "without a main to compare with a check cannot find what has changed, and says so; a named piece it can check" {
+            changed.withCases("workflow", "write_release", released())
+            CheckRig(main, changed, served = false).use { rig ->
+                rig.preview(maya)
+                shouldThrow<RequestRefused> { rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null) }.code shouldBe
+                    RequestErrorCode.BUNDLE_NOT_LOADED
+                rig.checked("workflow:write_release", slot = CheckRig.SLOT).passed() shouldBe
+                    mapOf("released" to JsonPrimitive(true))
+            }
+        }
+
         "a piece without a case is named and has not passed, and a case counts for its own piece alone" {
             changed.changed("workflow", "write_release")
             changed.withCases("workflow", "write_release", released())
@@ -244,6 +255,23 @@ class CheckPiecesSpec :
                     case.getValue("passed") shouldBe JsonPrimitive(false)
                     case.text("reason") shouldContain bound
                     rig.runs().shouldBeEmpty()
+                }
+            }
+        }
+
+        "a file over the bound is told, however late it names its piece, and one of a rule set's cases is passed over" {
+            val much = "# a line that says nothing\n".repeat(4_000)
+            val late = "cases: []\n${much}piece: { kind: workflow, name: write_release }\n"
+            changed.withFile("write_release", "tests/late.yaml", late)
+            changed.withFile("write_release", "tests/rules.yaml", "rules: block_state\n$much")
+            CheckRig(main, changed, config = ChecksConfig(maxFileBytes = 70_000)).use { rig ->
+                rig.preview(maya)
+                val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    val case = answer.getValue("cases").jsonArray.single().jsonObject
+                    case.text("case") shouldBe "tests/late.yaml"
+                    case.getValue("passed") shouldBe JsonPrimitive(false)
+                    case.text("reason") shouldContain "checks.maxFileBytes"
                 }
             }
         }

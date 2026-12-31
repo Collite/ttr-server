@@ -43,6 +43,13 @@ enum class CheckVerdict {
     MISSING,
 }
 
+/** The last check that decided a fingerprint, which [verdict] is of; without an [id] when there is none. */
+data class LastCheck(
+    val verdict: CheckVerdict,
+    val id: UUID? = null,
+    val slot: String? = null,
+)
+
 /**
  * The checks of golden cases: a check is of the pieces of one bundle, fixed when it is asked for. Every case is a run of
  * kind `check`, which [CheckRuns] starts and judges; the ledger has all of it, so any replica goes on with any check.
@@ -91,11 +98,12 @@ class Checks(
             return bundles.previewOf(slot)
                 ?: throw RequestRefused(RequestErrorCode.SLOT_UNKNOWN, "there is no preview at this slot")
         }
-        val served =
-            bundles.served
-                ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
-        return Bundles.Slotted(served, null)
+        return Bundles.Slotted(main(), null)
     }
+
+    private fun main(): Bundle =
+        bundles.served
+            ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
 
     private class Running(
         val id: UUID,
@@ -172,10 +180,8 @@ class Checks(
         pieces: CheckedPieces,
         named: List<PieceName>?,
     ): Set<CheckedPiece> {
-        if (named == null) {
-            val main = bundles.served ?: return emptySet()
-            return pieces.changedAgainst(CheckedPieces(main)).toSet()
-        }
+        // Without a main to compare with nobody knows what has changed.
+        if (named == null) return pieces.changedAgainst(CheckedPieces(main())).toSet()
         return named
             .flatMap { name ->
                 pieces.named(name).ifEmpty {
@@ -310,24 +316,27 @@ class Checks(
 
     /**
      * What an approval of [fingerprint] asks: whether the last finished check that decided it passed every case of the piece
-     * and of every piece that uses it in that bundle.
+     * and of every piece that uses it in that bundle, and which check that was.
      */
-    fun verdict(
+    fun last(
         kind: String,
         name: String,
         fingerprint: String,
-    ): CheckVerdict =
+    ): LastCheck =
         db.readCommitted { c ->
             c
                 .query(
-                    "SELECT p.passed FROM automation.check_pieces p JOIN automation.checks k ON k.id = p.check_id " +
+                    "SELECT p.passed, k.id, k.slot " +
+                        "FROM automation.check_pieces p JOIN automation.checks k ON k.id = p.check_id " +
                         "WHERE p.kind = ? AND p.name = ? AND p.fingerprint = ? AND p.passed IS NOT NULL " +
                         "ORDER BY k.ended_at DESC, k.id LIMIT 1",
                     kind,
                     name,
                     fingerprint,
-                ) { if (it.getBoolean(1)) CheckVerdict.PASSED else CheckVerdict.FAILED }
-                .singleOrNull() ?: CheckVerdict.MISSING
+                ) {
+                    val verdict = if (it.getBoolean(1)) CheckVerdict.PASSED else CheckVerdict.FAILED
+                    LastCheck(verdict, it.getObject(2, UUID::class.java), it.getString(3))
+                }.singleOrNull() ?: LastCheck(CheckVerdict.MISSING)
         }
 
     /**
@@ -358,8 +367,10 @@ class Checks(
             }
         db.readCommitted { c ->
             c.exec(
-                "UPDATE automation.check_items i SET detail = NULL FROM automation.checks k " +
+                "UPDATE automation.check_items i SET detail = NULL, reason = coalesce(i.reason, ?) " +
+                    "FROM automation.checks k " +
                     "WHERE k.id = i.check_id AND k.state = 'done' AND k.ended_at < ? AND i.detail IS NOT NULL",
+                "it came out differently, and the differences were deleted after retention.protocolDays",
                 before,
             )
         }

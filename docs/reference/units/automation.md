@@ -1493,10 +1493,14 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 - **`withoutCases`** names the pieces that the check was to look at and that have no case. They are not passed.
 - **`readsByColumns`** is there when a changed statement gave a read another name. The case's read with exactly the same
   columns was taken then, `{"step", "read", "from"}`: such a case says what the rules do with those rows, and nothing about the changed statement.
+- **What a write gave back** has the types that the operation declares: a day is `2026-01-31`, and a decimal has no more digits than its
+  column. A case that has an output wrong, or one that the operation does not have, fails, and `reason` names it. When the code
+  means done, the case says every output, with `null` for one that had no value. The code itself stands at `code`.
 - **A case runs the piece that the top of its file names.** One whose request names another piece fails, and so does a file that this version cannot read.
 - **`scores`** is empty in this version, and an LLM call stands under `withoutCases`.
 - **How long it takes.** `checks.parallel` cases run at once, in all replicas together, beside the live runs. When a replica ends, the others go on.
-- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end. What passed stays.
+- **How long it is kept.** The runs and the `diff` go `retention.protocolDays` after the check's end. What passed stays,
+  and a case that did not says that its differences were deleted.
 
 | Status, code | When |
 |---|---|

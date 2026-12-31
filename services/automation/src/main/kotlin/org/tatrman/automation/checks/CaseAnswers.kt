@@ -2,6 +2,7 @@
 package org.tatrman.automation.checks
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -25,6 +26,7 @@ import org.tatrman.automation.workflow.Typed
 import org.tatrman.automation.workflow.TypingAsk
 import org.tatrman.automation.workflow.TypingSession
 import org.tatrman.automation.workflow.Typists
+import org.tatrman.automation.workflow.UNREAD
 import org.tatrman.automation.workflow.ValueException
 import org.tatrman.automation.workflow.ValueType
 import org.tatrman.automation.workflow.operation
@@ -34,7 +36,9 @@ import org.tatrman.automation.workflow.wholeFor
 import org.tatrman.ttr.metadata.model.OperationReturn
 import org.tatrman.ttrp.cases.CaseValue
 import org.tatrman.ttrp.cases.RunCase
+import java.math.BigDecimal
 import java.time.Duration
+import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -56,8 +60,15 @@ internal class CaseAnswers(
     private val lacks = ConcurrentLinkedQueue<String>()
     private val byColumns = ConcurrentLinkedQueue<JsonObject>()
 
-    /** [answer], whose entry in the protocol also has what the case lacked for it: one transaction writes both. */
+    /**
+     * [answer], whose entry in the protocol also has what the case lacked for it: one transaction writes both. An output
+     * that did not fit its column is a null in the run, as for any procedure, and here it is the case that is wrong.
+     */
     fun told(answer: StepAnswer): StepAnswer {
+        (answer.evaluation?.get(UNREAD) as? JsonObject)?.keys?.forEach {
+            // What the entry says of it has the value.
+            lacks += "line ${outs()?.lineOf(it)}: the output `$it` of the step $path has more digits than its column"
+        }
         val said =
             buildJsonObject {
                 lacks.peek()?.let { put(LACKS, it) }
@@ -70,12 +81,7 @@ internal class CaseAnswers(
 
     override suspend fun query(query: DoorQuery): QueryAnswer {
         val rows = rows(answer().fields["rows"] ?: unanswered("it has no `rows:`"))
-        val columns =
-            Outputs.columns(step).map { (name, schema) ->
-                val type =
-                    ValueType.of(schema, floats) ?: lacking("the manifest has no type for `$name` of the step $path")
-                ManifestColumn(name, type.tag)
-            }
+        val columns = Outputs.columns(step).map { (name, schema) -> ManifestColumn(name, type(name, schema)) }
         return QueryAnswer(table(rows, columns), truncated = false, warnings = emptySet(), query.world)
     }
 
@@ -191,26 +197,49 @@ internal class CaseAnswers(
         }
     }
 
-    /** An output that the case leaves out would be a null without a word, so it has to say it where the write was done. */
+    /**
+     * An output that is left out, misspelled or none of its type would be a null without a word. So each name has to be one
+     * that is asked for, each value one of the type that the manifest has, which the door is not told of a decimal and a
+     * date, and a write that was done says each output.
+     */
     private fun returned(
         said: CaseValue.Fields,
         outs: List<NamedType>,
     ): CallOutcome {
         val code = value(said.fields["code"] ?: said.missing("code"), "int", "`code:`") as Long?
-        val given = (said.fields["outs"] as? CaseValue.Fields ?: said.missing("outs")).fields
+        val given = outs() ?: said.missing("outs")
+        val columns = Outputs.columns(step)
+        val names = outs.map { it.name }
+        (given.fields.keys - names.toSet()).firstOrNull()?.let {
+            val why = if (it in columns) "is the code, which stands at `code:`" else "is none of its operation"
+            lacking("line ${given.lineOf(it)}: the output `$it` of the step $path $why")
+        }
         val done = bundle.operation(step.operation)?.returns?.get(code?.toString()) == OperationReturn.Done
         val values =
-            outs.associate { (name, type) ->
-                if (done && name !in given) {
+            names.associateWith { name ->
+                val output = given.fields[name]
+                if (done && output == null) {
                     val how = "write `$name: null` where it has none"
                     lacking("line ${said.line}: the outcome of the step $path has no output `$name`; $how")
                 }
-                name to given[name]?.let { value(it, type, "`$name`") }
+                output?.let { handedOn(value(it, type(name, columns[name]), "`$name`")) }
             }
         val number = code?.toInt()
         if (number?.toLong() != code) lacking("line ${said.lineOf("code")}: `code:` is no code of a procedure")
         return CallOutcome.Returned(number, values)
     }
+
+    /** The outputs that the case has for this write. */
+    private fun outs(): CaseValue.Fields? =
+        (case.responses.fields[path] as? CaseValue.Fields)?.fields?.get("outs") as? CaseValue.Fields
+
+    /** A decimal and a date come from the door as text. */
+    private fun handedOn(value: Any?): Any? =
+        when (value) {
+            is BigDecimal -> value.toPlainString()
+            is LocalDate -> "$value"
+            else -> value
+        }
 
     private fun CaseValue.Fields.text(name: String): String? = (fields[name] as? CaseValue.Text)?.text
 
@@ -240,6 +269,13 @@ internal class CaseAnswers(
         type: String,
         what: String,
     ): Any? = reading { CaseValues.of(said, type, what) }
+
+    /** The type of the step's column [name] by its [schema] in the manifest. */
+    private fun type(
+        name: String,
+        schema: JsonElement?,
+    ): String =
+        ValueType.of(schema, floats)?.tag ?: lacking("the manifest has no type for `$name` of the step $path")
 
     private fun <T> reading(read: () -> T): T =
         try {

@@ -28,6 +28,9 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
+/** What a step's entry of the protocol has of the outputs that came back and did not fit: why, by their names. */
+internal const val UNREAD = "unread"
+
 /** Sends a call whose operation is a stored procedure that writes. */
 class ProcedureCall(
     private val door: Door,
@@ -199,7 +202,7 @@ class ProcedureCall(
                 said.saying("route", JsonObject(names.mapValues { JsonPrimitive(it.value) }))
             }.let { said ->
                 if (unread.isEmpty()) return@let said
-                said.saying("unread", JsonObject(unread.mapValues { JsonPrimitive(storable(it.value)) }))
+                said.saying(UNREAD, JsonObject(unread.mapValues { JsonPrimitive(storable(it.value)) }))
             }
     }
 

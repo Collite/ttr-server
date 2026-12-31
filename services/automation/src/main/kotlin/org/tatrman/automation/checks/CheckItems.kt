@@ -98,9 +98,12 @@ internal class CheckItems(
             piece: CheckedPiece = file.holder,
         ) = listOf(CheckItem(piece, file.path, file.sha256, null, why))
 
-        // A file of a rule set's cases is the compiler's.
-        if (!CaseFile.isCase(file.text)) return emptyList()
-        if (file.size > config.maxFileBytes) {
+        // A file of a rule set's cases is the compiler's. Of one over the bound only the beginning is known, and
+        // `piece:` may stand behind it.
+        val whole = file.size <= config.maxFileBytes
+        val passedOver = if (whole) !CaseFile.isCase(file.text) else RULES.containsMatchIn(file.text)
+        if (passedOver) return emptyList()
+        if (!whole) {
             return unread("${file.path} has ${file.size} bytes, more than checks.maxFileBytes, ${config.maxFileBytes}")
         }
         val read =
@@ -147,8 +150,11 @@ internal class CheckItems(
     private fun bytes(text: String): Long = text.toByteArray().size.toLong()
 
     private companion object {
-        /** Enough to see that a file has cases. */
+        /** Enough to see whose cases a file has. */
         const val HEAD = 65_536
+
+        /** The first line of a file with the cases of a rule set. */
+        val RULES = Regex("^\\x{FEFF}?[\"']?rules[\"']?\\s*:", RegexOption.MULTILINE)
 
         fun name(piece: LoadedPiece) = PieceName(piece.manifest.kind, piece.name)
     }

@@ -106,6 +106,11 @@ class KilledCheckSpec :
                     rig.isWhole(check, 20)
                 }
                 rig.atOnce() shouldBe 2
+                withClue("both performed steps") {
+                    rig.replica.rig
+                        .rows("SELECT DISTINCT replica FROM automation.effects") { it.getString(1) }
+                        .size shouldBe 2
+                }
             }
         }
 
