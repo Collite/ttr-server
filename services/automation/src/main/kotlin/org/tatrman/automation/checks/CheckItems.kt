@@ -56,12 +56,63 @@ internal class CheckItems(
      * holds the file. The same file in two folders counts once.
      */
     fun all(c: Connection): List<CheckItem> =
-        bundle.pieces.values
-            .flatMap { holder -> holder.manifest.tests.map { holder to it } }
-            .map { (holder, test) -> held(c, holder, test) }
+        tests()
+            .map { held(c, it) }
             .distinctBy { it.sha256 }
             .flatMap(::items)
             .sortedWith(compareBy({ it.piece.name }, { it.file }))
+
+    /**
+     * The pieces whose cases or golden sets [main] does not have so, by the checksums of the files. A file that is gone is a
+     * change too, and one that only lies in another folder is none.
+     */
+    fun changedAgainst(
+        main: CheckItems,
+        c: Connection,
+    ): Set<CheckedPiece> {
+        val now = sums(c)
+        val before = main.sums(c)
+
+        fun CheckItems.onlyIn(
+            here: Map<Test, String>,
+            there: Map<Test, String>,
+        ) = here.filterValues { it !in there.values }.keys.flatMap { owners(held(c, it)) }
+        return (onlyIn(now, before) + main.onlyIn(before, now).flatMap { pieces.named(it.name) }).toSet()
+    }
+
+    /** Whose cases or golden set the [file] has; nobody's when they are of a rule set. */
+    private fun owners(file: Held): List<CheckedPiece> {
+        val read = items(file).map { it.piece }.distinct()
+        if (read.isNotEmpty() || file.size > config.maxFileBytes) return read
+        val set = CaseFile.parse(file.text)?.piece ?: return emptyList()
+        // Of a call that the bundle does not have nothing would be said: the piece that holds the file stands for it.
+        return pieces.named(PieceName(set.kind, set.name)).ifEmpty { listOf(file.holder) }
+    }
+
+    /** A file in the `tests/` of the piece [holder]. */
+    private data class Test(
+        val holder: String,
+        val path: String,
+    )
+
+    private fun tests(): List<Test> =
+        bundle.pieces.values.flatMap { holder ->
+            val folder = "${BundleLoader.AUTOMATION_DIR}/${holder.name}/${holder.name}.bundle"
+            holder.manifest.tests.map { Test(holder.name, "$folder/$it") }
+        }
+
+    private fun sums(c: Connection): Map<Test, String> =
+        tests().associateWith { test ->
+            c
+                .query(
+                    "SELECT sha256 FROM automation.bundle_files WHERE bundle_id = ? AND path = ?",
+                    bundle.id,
+                    test.path,
+                ) { it.getString(1) }
+                .singleOrNull() ?: notStored(test)
+        }
+
+    private fun notStored(test: Test): Nothing = error("the bundle ${bundle.id} has no stored file ${test.path}")
 
     private class Held(
         val holder: CheckedPiece,
@@ -74,23 +125,21 @@ internal class CheckItems(
 
     private fun held(
         c: Connection,
-        holder: LoadedPiece,
-        test: String,
-    ): Held {
-        val path = "${BundleLoader.AUTOMATION_DIR}/${holder.name}/${holder.name}.bundle/$test"
-        return c
+        test: Test,
+    ): Held =
+        c
             .query(
                 "SELECT sha256, octet_length(content), CASE WHEN octet_length(content) <= ? THEN content " +
                     "ELSE substring(content FROM 1 FOR $HEAD) END " +
                     "FROM automation.bundle_files WHERE bundle_id = ? AND path = ?",
                 config.maxFileBytes,
                 bundle.id,
-                path,
+                test.path,
             ) {
+                val holder = bundle.pieces.getValue(test.holder)
                 val piece = CheckedPiece(name(holder), holder.manifest.fingerprints.text)
-                Held(piece, path, it.getString(1), it.getLong(2), it.getBytes(3).toString(Charsets.UTF_8))
-            }.singleOrNull() ?: error("the bundle ${bundle.id} has no stored file $path")
-    }
+                Held(piece, test.path, it.getString(1), it.getLong(2), it.getBytes(3).toString(Charsets.UTF_8))
+            }.singleOrNull() ?: notStored(test)
 
     private fun items(file: Held): List<CheckItem> {
         fun unread(

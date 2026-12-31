@@ -17,7 +17,7 @@ outside this repo could notice is in.
 ## Unreleased
 
 - **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
-  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, and `GET
+  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts or in their cases, and `GET
   /automation/checks/{checkId}` says which passed and how the others differ. Every read, write and question to an LLM is answered from
   the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
   is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and

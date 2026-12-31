@@ -153,14 +153,77 @@ class CheckPiecesSpec :
             }
         }
 
-        "without a main to compare with a check cannot find what has changed, and says so; a named piece it can check" {
+        "cases that main has too are no change" {
+            for (dir in listOf(main, changed)) {
+                dir.withCases("workflow", "write_release", released())
+                dir.withFile("release_comment_block", "tests/remarks.yaml", REMARKS)
+            }
+            found().shouldBeEmpty()
+        }
+
+        "a changed case is checked though no text has moved, and nothing beside its piece" {
+            main.withCases("workflow", "write_release", released())
+            changed.withCases("workflow", "write_release", released(), released("again"))
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                answer.pieces() shouldBe listOf("workflow:write_release")
+                answer.passed() shouldBe mapOf("released" to JsonPrimitive(true), "again" to JsonPrimitive(true))
+            }
+        }
+
+        "a case that is gone is a change, and its piece has none now" {
+            main.withCases("workflow", "write_release", released())
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                answer.getValue("cases").jsonArray.shouldBeEmpty()
+                answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
+                    listOf("workflow:write_release")
+            }
+        }
+
+        "the same cases in another folder are no change" {
+            main.withCases("workflow", "write_release", released())
+            changed.withCases("workflow", "write_release", released(), of = "write_inside")
+            found().shouldBeEmpty()
+        }
+
+        "a changed file that nobody can read is found, and fails" {
+            changed.withFile("write_release", "tests/cases.yaml", "piece: { kind: workflow, name: write_release }\n")
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                answer.pieces() shouldBe listOf("workflow:write_release")
+                answer.passed().values.toList() shouldBe listOf(JsonPrimitive(false))
+            }
+        }
+
+        "a changed golden set is of its call, and of the piece that holds it when the bundle has no such call" {
+            changed.withFile("release_comment_block", "tests/remarks.yaml", REMARKS)
+            found() shouldBe listOf("llm_call:order_remark_type")
+            WorkflowRig.reset()
+            val nobodys = REMARKS.replace("order_remark_type", "nobody")
+            changed.withFile("release_comment_block", "tests/remarks.yaml", nobodys)
+            found() shouldBe listOf("recipe:release_comment_block")
+        }
+
+        "changed cases of a rule set are the compiler's, and no change here" {
+            changed.withFile("write_release", "tests/rules.yaml", "rules: block_state\ncases: []\n")
+            found().shouldBeEmpty()
+        }
+
+        "while no main is served a preview is not checked: an empty check would say that nothing has changed" {
             changed.withCases("workflow", "write_release", released())
             CheckRig(main, changed, served = false).use { rig ->
                 rig.preview(maya)
-                shouldThrow<RequestRefused> { rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null) }.code shouldBe
-                    RequestErrorCode.BUNDLE_NOT_LOADED
-                rig.checked("workflow:write_release", slot = CheckRig.SLOT).passed() shouldBe
-                    mapOf("released" to JsonPrimitive(true))
+
+                fun code(
+                    slot: String,
+                    pieces: List<String>?,
+                ) = shouldThrow<RequestRefused> { rig.checks.ask(WorkflowRig.CALLER, slot, pieces) }.code
+                for (pieces in listOf(null, listOf("workflow:write_release"))) {
+                    code(CheckRig.SLOT, pieces) shouldBe RequestErrorCode.BUNDLE_NOT_LOADED
+                    code("main", pieces) shouldBe RequestErrorCode.BUNDLE_NOT_LOADED
+                    code("model/maya/2", pieces) shouldBe RequestErrorCode.SLOT_UNKNOWN
+                }
             }
         }
 
@@ -180,15 +243,7 @@ class CheckPiecesSpec :
         }
 
         "a golden set that travels in a recipe's bundle is no case of the recipe" {
-            val set =
-                """
-                piece: { kind: llm_call, name: order_remark_type }
-                cases:
-                  - name: asks to wait
-                    text: "please wait with this one"
-                    result: { rows: [ { remark_type: hold } ] }
-                """.trimIndent()
-            changed.withFile("release_comment_block", "tests/remarks.yaml", set)
+            changed.withFile("release_comment_block", "tests/remarks.yaml", REMARKS)
             preview { rig ->
                 val answer = rig.checked("recipe:release_comment_block", slot = CheckRig.SLOT)
                 answer.getValue("cases").jsonArray.shouldBeEmpty()
@@ -295,6 +350,16 @@ class CheckPiecesSpec :
             }
         }
     })
+
+/** A golden set, which travels with the recipe that asks the call. */
+private val REMARKS =
+    """
+    piece: { kind: llm_call, name: order_remark_type }
+    cases:
+      - name: asks to wait
+        text: "please wait with this one"
+        result: { rows: [ { remark_type: hold } ] }
+    """.trimIndent()
 
 /** The case of a write that was done. */
 private fun released(name: String = "released"): JsonObject =

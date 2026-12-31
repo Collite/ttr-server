@@ -72,8 +72,9 @@ class Checks(
     override fun close() = runs.close()
 
     /**
-     * Starts a check of [pieces] in [slot], and without any named, of every piece that `main` does not have so. A slot has one
-     * check at a time: the same question again while it runs is answered with it. Whether [caller] may ask is asked before.
+     * Starts a check of [pieces] in [slot], and without any named, of every piece that `main` does not have so, or whose cases
+     * it does not have so. A slot has one check at a time: the same question again while it runs is answered with it. Whether
+     * [caller] may ask is asked before.
      */
     fun ask(
         caller: Caller,
@@ -94,11 +95,13 @@ class Checks(
     }
 
     private fun slotted(slot: String): Bundles.Slotted {
-        if (slot != RunRequest.MAIN) {
-            return bundles.previewOf(slot)
+        if (slot == RunRequest.MAIN) return Bundles.Slotted(main(), null)
+        val preview =
+            bundles.previewOf(slot)
                 ?: throw RequestRefused(RequestErrorCode.SLOT_UNKNOWN, "there is no preview at this slot")
-        }
-        return Bundles.Slotted(main(), null)
+        // Without a main to compare with nobody knows what has changed, and an empty check would say that nothing has.
+        main()
+        return preview
     }
 
     private fun main(): Bundle =
@@ -142,9 +145,9 @@ class Checks(
         asked: JsonArray?,
     ): UUID? {
         val pieces = CheckedPieces(at.bundle)
-        val chosen = chosen(pieces, named)
+        val files = CheckItems(pieces, config, performers)
         // Read before the slot is taken: it can take a while, and a file that cannot be read is an item too.
-        val items = db.readCommitted { CheckItems(pieces, config, performers).all(it) }
+        val (chosen, items) = db.readCommitted { c -> chosen(c, pieces, files, named) to files.all(c) }
         give(at.bundle)
         val id = UUID.randomUUID()
         val inserted =
@@ -177,11 +180,15 @@ class Checks(
     }
 
     private fun chosen(
+        c: Connection,
         pieces: CheckedPieces,
+        files: CheckItems,
         named: List<PieceName>?,
     ): Set<CheckedPiece> {
-        // Without a main to compare with nobody knows what has changed.
-        if (named == null) return pieces.changedAgainst(CheckedPieces(main())).toSet()
+        if (named == null) {
+            val main = CheckedPieces(main())
+            return pieces.changedAgainst(main).toSet() + files.changedAgainst(CheckItems(main, config, performers), c)
+        }
         return named
             .flatMap { name ->
                 pieces.named(name).ifEmpty {
@@ -315,13 +322,15 @@ class Checks(
         }
 
     /**
-     * What an approval of [fingerprint] asks: whether the last finished check that decided it passed every case of the piece
-     * and of every piece that uses it in that bundle, and which check that was.
+     * What an approval of [fingerprint] in [slot] asks: whether the last finished check of the slot that decided it passed
+     * every case of the piece and of every piece that uses it in that bundle, and which check that was. When the slot has
+     * none, as `main` right after a merge, it is the last one of any slot.
      */
     fun last(
         kind: String,
         name: String,
         fingerprint: String,
+        slot: String,
     ): LastCheck =
         db.readCommitted { c ->
             c
@@ -329,10 +338,11 @@ class Checks(
                     "SELECT p.passed, k.id, k.slot " +
                         "FROM automation.check_pieces p JOIN automation.checks k ON k.id = p.check_id " +
                         "WHERE p.kind = ? AND p.name = ? AND p.fingerprint = ? AND p.passed IS NOT NULL " +
-                        "ORDER BY k.ended_at DESC, k.id LIMIT 1",
+                        "ORDER BY (k.slot = ?) DESC, k.ended_at DESC, k.id LIMIT 1",
                     kind,
                     name,
                     fingerprint,
+                    slot,
                 ) {
                     val verdict = if (it.getBoolean(1)) CheckVerdict.PASSED else CheckVerdict.FAILED
                     LastCheck(verdict, it.getObject(2, UUID::class.java), it.getString(3))

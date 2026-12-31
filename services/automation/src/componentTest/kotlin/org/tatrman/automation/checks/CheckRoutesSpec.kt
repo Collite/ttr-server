@@ -334,7 +334,7 @@ class CheckRoutesSpec :
                     dir: Path = changed,
                     piece: String = "line_fits",
                     kind: String = "recipe",
-                ) = rig.checks.last(kind, piece, fingerprint(dir, piece).text("text")).verdict
+                ) = rig.checks.last(kind, piece, fingerprint(dir, piece).text("text"), CheckRig.SLOT).verdict
                 verdict() shouldBe CheckVerdict.MISSING
                 // Of the recipe alone: the case of the workflow that uses it was not run.
                 rig.checked("recipe:line_fits", slot = CheckRig.SLOT)
@@ -355,7 +355,7 @@ class CheckRoutesSpec :
                 val text = json(changed.resolve(WorkflowBundles.manifest("line_fits")).readText())
                 val fingerprint = (text.getValue("fingerprints") as JsonObject).text("text")
 
-                fun last() = rig.checks.last("recipe", "line_fits", fingerprint)
+                fun last() = rig.checks.last("recipe", "line_fits", fingerprint, CheckRig.SLOT)
                 val first = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, null)
                 rig.done(first).passed() shouldBe
                     mapOf("as it was" to JsonPrimitive(true), "a line" to JsonPrimitive(false))
@@ -369,6 +369,30 @@ class CheckRoutesSpec :
             }
         }
 
+        "the last check of the slot counts, and the last one of any slot only where the slot has none" {
+            main.withCases("workflow", "write_release", released())
+            changed.withCases("workflow", "write_release", released(status = "failed"))
+            rig { rig ->
+                val manifest = json(main.resolve(WorkflowBundles.manifest("write_release")).readText())
+                val fingerprint = (manifest.getValue("fingerprints") as JsonObject).text("text")
+
+                fun last(slot: String) = rig.checks.last("workflow", "write_release", fingerprint, slot)
+
+                fun check(slot: String): UUID =
+                    rig.checks.ask(WorkflowRig.CALLER, slot, listOf("workflow:write_release")).also { rig.done(it) }
+                val draft = LastCheck(CheckVerdict.FAILED, check(CheckRig.SLOT), CheckRig.SLOT)
+                withClue("main has none yet, as right after a merge") { last("main") shouldBe draft }
+                val ofMain = LastCheck(CheckVerdict.PASSED, check("main"), "main")
+                last("main") shouldBe ofMain
+                withClue("a later check of another slot takes nothing back") { last(CheckRig.SLOT) shouldBe draft }
+                last("model/karel/9") shouldBe ofMain
+                val again = draft.copy(id = check(CheckRig.SLOT))
+                last(CheckRig.SLOT) shouldBe again
+                withClue("somebody's draft does not hold up main") { last("main") shouldBe ofMain }
+                last("model/karel/9") shouldBe again
+            }
+        }
+
         "an unfinished case is no pass" {
             changed.withCases("workflow", "write_release", released())
             rig { rig ->
@@ -376,7 +400,8 @@ class CheckRoutesSpec :
                 rig.checked("workflow:write_release", slot = CheckRig.SLOT)
                 val manifest = json(changed.resolve(WorkflowBundles.manifest("write_release")).readText())
                 val fingerprint = (manifest.getValue("fingerprints") as JsonObject).text("text")
-                rig.checks.last("workflow", "write_release", fingerprint) shouldBe LastCheck(CheckVerdict.MISSING)
+                rig.checks.last("workflow", "write_release", fingerprint, CheckRig.SLOT) shouldBe
+                    LastCheck(CheckVerdict.MISSING)
             }
         }
 
@@ -456,12 +481,12 @@ private fun loops(result: String = """{"status": "partial"}"""): JsonObject =
         result,
     )
 
-private fun released(): JsonObject =
+private fun released(status: String = "done"): JsonObject =
     goldenCase(
         "released",
         """{"workflow": "write_release", "key": {"block": 7}}""",
         """{"release": {"outcome": "Returned", "code": 0, "outs": {}}}""",
-        """{"status": "done"}""",
+        """{"status": "$status"}""",
     )
 
 /** The two reads of `line_fits`, by their names, for one line. */
