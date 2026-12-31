@@ -84,6 +84,7 @@ write was sent again for up to 120 seconds, after 0.2 seconds and then after twi
 | one write beside four or eight reads | 8 of 8 |
 | four writes, with some reads beside them | 8 of 8, the last after 64 seconds |
 | eight writes, with some reads beside them | 10 of 16, the last after 115 seconds; the other six were refused each time |
+| the reads beside these four or eight writes | 36 of 36 |
 
 Five to seven reads at once, more pods and more memory were not measured. The failed reads had `worker_stream_failed` or `query_failed`.
 A write took 12 to 18 seconds once it was taken. None of the refused writes left a row.
