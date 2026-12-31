@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.tatrman.automation.EndOfMemory
 import org.tatrman.automation.journal.CalledRows
 import org.tatrman.automation.journal.Cause
 import org.tatrman.automation.journal.LockedRun
@@ -93,7 +94,13 @@ class Sealing(
             // Before the run is locked, for a value may be one of a staged set, and a cancel must not wait for a store. What
             // a run returns does not change any more. That it could not be read counts only when it is asked for, but after an
             // error of the database nothing more can be done on this connection, and the next error would hide it.
-            val read = returned?.let { runCatching { it(c) }.onFailure { e -> if (e is SQLException) throw e } }
+            val read =
+                returned?.let {
+                    runCatching { it(c) }.onFailure { e ->
+                        EndOfMemory.tell(e)
+                        if (e is SQLException) throw e
+                    }
+                }
             val state = lockRun(c, run)
             if (state.sealed) return@onRun
             val cause = state.ending ?: Cause.DEADLINE

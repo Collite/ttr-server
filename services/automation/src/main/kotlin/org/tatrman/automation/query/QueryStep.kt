@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.automation.query
 
+import org.tatrman.automation.EndOfMemory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.EncodeDefault
@@ -336,6 +337,7 @@ class QueryStep(
                     ),
                 )
             }.onFailure {
+                EndOfMemory.tell(it)
                 // The caller is told why the query failed. That the sweep was faster is no failure of the ledger.
                 if (it !is IllegalRunTransition) {
                     log.warn(

@@ -25,6 +25,10 @@ outside this repo could notice is in.
   - **The binding holds on every connection, in reads and in writes.** Where one model serves several connections and their
     `default-schema` or search path chose between copies of the tables, all of them now use the schema of the binding: leave that schema
     unbound there, or give each copy a model of its own.
+- **`automation`: a replica whose memory has run out ends itself and is started again.** The step failed already and the service went on, but a
+  connection could be dead without a word, and later calls hung. Now the replica lets its steps in flight end, as after a stop signal, and
+  exits with the code 3; its log has one line at `ERROR`. **An operator sees restarts where there were none.**
+  Also, `/ready` answers `503` from the moment at which a replica stops, after a stop signal too.
 - **`validate`, `automation`: an estate can say, on a rule for a schema, that none of its connections opens in that schema.** More in the
   [reference](docs/reference/units/validate.md#a-schema-in-which-no-connection-opens).
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
@@ -37,6 +41,9 @@ outside this repo could notice is in.
   to know the new effect.
 - **`automation`: an LLM's answer can be a template with its parameters, in a step and in a recipe.** A call that answers from a
   `def template_list` was refused with `501 workflow_not_supported` before. The model may answer `unknown`, and null for a parameter.
+- **`automation`: the protocol says in which form an LLM was asked.** Each call in `llmCalls` has `form`, the SHA-256 of the JSON schema that
+  was sent. The approval of a call does not cover it, so an update of the service or of the compiler can change it. More in the
+  [reference](docs/reference/units/automation.md#what-an-llm-is-asked).
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each

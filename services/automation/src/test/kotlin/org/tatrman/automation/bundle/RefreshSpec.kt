@@ -33,6 +33,7 @@ import org.tatrman.automation.Unreportable
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.ErrorCode
 import org.tatrman.automation.bundle.BundleFixture.edit
+import org.tatrman.automation.endsTheProcess
 import org.tatrman.automation.endsWithItsScope
 import org.tatrman.automation.outlivesItsWait
 import org.tatrman.automation.config.BundleGitConfig
@@ -497,6 +498,19 @@ class RefreshSpec :
             book.rows shouldBe emptyMap()
             val admitted = bundles.refresh(PreviewFixture.SECOND, fixture.owner).bundle
             bundles.previews().single().bundle shouldBe admitted
+        }
+
+        "a checkout that fails for lack of memory ends the process, of the served branch and of a preview" {
+            // As the library for git reports it: an exception of its own, with the error behind it.
+            val lack = IllegalStateException("object too large", OutOfMemoryError("Java heap space"))
+            for ((cause, ends) in listOf(lack to true, IllegalStateException("away") to false)) {
+                val failed = CheckoutFailedException("fixture refused checkout", cause)
+                withClue("$cause") {
+                    endsTheProcess { BundleFixture.bundles(BundleSource { throw failed }).refresh() } shouldBe ends
+                    val fixture = PreviewFixture(PreviewClock(), MemoryBook(), max = 1) { throw failed }
+                    endsTheProcess { fixture.bundles.refresh(PreviewFixture.FIRST, fixture.owner) } shouldBe ends
+                }
+            }
         }
 
         "one refresh at a time: a second one meanwhile is 409 refresh-in-progress" {
