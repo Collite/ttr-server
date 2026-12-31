@@ -437,8 +437,7 @@ data class OpsConfig(
             val ops = c.getConfig("ops")
             val imports = ops.getConfig("importDeployments")
 
-            fun names(path: String) =
-                if (ops.hasPath(path)) AutomationConfig.names(ops.getString(path)) else emptySet()
+            fun names(path: String) = if (ops.hasPath(path)) AutomationConfig.names(ops.getString(path)) else emptySet()
             return OpsConfig(
                 ops.getStringList("roles").toSet(),
                 ops.getStringList("readerSubjects").toSet(),
