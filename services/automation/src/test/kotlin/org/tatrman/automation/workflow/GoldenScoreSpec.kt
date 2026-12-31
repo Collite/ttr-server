@@ -357,12 +357,14 @@ class GoldenScoreSpec :
                 change("""{"template": "unknown", "params": {}}"""),
                 params("change_day", "\"day\": null", "before_noon"),
                 params("change_quantity", "\"quantity\": 1, \"price\": 1", "price"),
-                // The compiler looks at no value by its type.
+                // The build looks at the types too; a set of an older build comes here without that.
                 params("change_quantity", "\"quantity\": \"$MARKED\"", "quantity"),
                 params("change_quantity", "\"quantity\": \"1\"", "quantity"),
                 params("change_quantity", "\"quantity\": 1.5", "quantity"),
                 params("change_day", "\"day\": \"2027-02-30\", \"before_noon\": true", "day"),
                 params("change_day", "\"day\": null, \"before_noon\": \"true\"", "before_noon"),
+                // More digits than a decimal has here, which no build refuses.
+                params("change_price", "\"price\": 1${"0".repeat(38)}", "price"),
             )) {
                 StandInGateway().use { gateway ->
                     val case = golden("odd", "x", expected, BLOCK.takeIf { name == ORDER_CHANGE })
