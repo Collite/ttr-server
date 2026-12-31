@@ -110,6 +110,12 @@ class ProtocolRetentionSpec :
             }
         }
 
+        /** The clock goes to [now], and the service ran all the time until then. */
+        fun ran(now: Instant) {
+            clock.now = now
+            LedgerTestDb.ranUntil(now)
+        }
+
         beforeEach {
             LedgerTestDb.reset()
             execute("DELETE FROM automation.protocol_retention")
@@ -203,11 +209,11 @@ class ProtocolRetentionSpec :
                 }
                 val retention = standing()
 
-                clock.now = over.minus(1, ChronoUnit.MICROS)
+                ran(over.minus(1, ChronoUnit.MICROS))
                 retention.pass() shouldBe 0
                 LedgerTestDb.everything().compared() shouldBe before.compared()
 
-                clock.now = over
+                ran(over)
                 retention.pass() shouldBe 1
                 marked(run) shouldBe true
                 marked(other) shouldBe false
@@ -221,7 +227,7 @@ class ProtocolRetentionSpec :
             val open = states.map { run(null, it) }
             val closed = run()
             val retention = standing()
-            clock.now = ended.plus(Duration.ofDays(1_000))
+            ran(ended.plus(Duration.ofDays(1_000)))
             retention.pass() shouldBe 1
             open.map(::entries) shouldBe listOf(1, 1, 1, 1)
             entries(closed) shouldBe 0
@@ -231,7 +237,7 @@ class ProtocolRetentionSpec :
             val pending = run().also { execute(CALLBACK, it, "pending") }
             val sent = listOf("delivered", "undelivered").map { state -> run().also { execute(CALLBACK, it, state) } }
             val retention = standing()
-            clock.now = over
+            ran(over)
             retention.pass() shouldBe 2
             entries(pending) shouldBe 1
             withClue("it is not due, or the number would never come back to 0") { retention.due() shouldBe 0 }
@@ -245,7 +251,7 @@ class ProtocolRetentionSpec :
             // The older one goes first.
             val runs = List(45) { run(ended.plusSeconds(it.toLong())) }
             val retention = standing()
-            clock.now = over.plusSeconds(60)
+            ran(over.plusSeconds(60))
             retention.due() shouldBe 45
             retention.pass(Duration.ZERO) shouldBe ProtocolRetention.PORTION
             runs.filter(::marked) shouldBe runs.take(ProtocolRetention.PORTION)
@@ -258,7 +264,7 @@ class ProtocolRetentionSpec :
         "two replicas in the same moment share the runs, and each run is taken once" {
             val runs = List(45) { run() }
             val both = List(2) { standing() }
-            clock.now = over
+            ran(over)
             both.map { CompletableFuture.supplyAsync { it.pass() } }.sumOf { it.get() } shouldBe 45
             runs.sumOf(::entries) shouldBe 0
         }
@@ -266,7 +272,7 @@ class ProtocolRetentionSpec :
         "a run whose row somebody holds is passed over without a wait, and is taken the next time" {
             val runs = List(3) { run() }
             val retention = standing()
-            clock.now = over
+            ran(over)
             holding { holder ->
                 holder.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", runs[1]) {}
                 CompletableFuture.supplyAsync { retention.pass() }.get(20, TimeUnit.SECONDS) shouldBe 2
@@ -280,7 +286,7 @@ class ProtocolRetentionSpec :
         "when the last statement of a portion fails, nothing of the portion is gone" {
             val runs = List(3) { run() }
             val retention = standing()
-            clock.now = over
+            ran(over)
             execute(
                 "CREATE FUNCTION automation.no_mark() RETURNS trigger LANGUAGE plpgsql AS " +
                     "'BEGIN IF NEW.protocol_deleted_at IS NOT NULL THEN RAISE EXCEPTION ''no mark''; END IF; " +
@@ -304,7 +310,7 @@ class ProtocolRetentionSpec :
             val run = run()
             val young = run(ended.plus(Duration.ofDays(10)))
             standing()
-            clock.now = over
+            ran(over)
             LedgerTestDb.dataSource("automation", "automation", "automation").connection.use { c ->
                 ProtocolRetention(OneConnection(c), clock, DAYS).pass() shouldBe 1
                 entries(run) shouldBe 0
@@ -326,7 +332,7 @@ class ProtocolRetentionSpec :
                 val answered = late()
                 rig.protocol(run, "addendum") shouldHaveSize 2
                 val retention = standing()
-                clock.now = over
+                ran(over)
                 retention.pass() shouldBe 1
 
                 rig.cancel(run) shouldBe before
@@ -384,9 +390,9 @@ class ProtocolRetentionSpec :
                 Json.decodeFromString<ProtocolDocument>(text) shouldBe whole
             }
 
-            // Some days after its time was over, for the service was off.
+            // Some days after its time was over.
             val gone = over.plus(Duration.ofDays(3))
-            clock.now = gone
+            ran(gone)
             retention.pass() shouldBe 1
             for ((what, days, now) in listOf(
                 Triple("as it is", DAYS, gone),
@@ -412,7 +418,7 @@ class ProtocolRetentionSpec :
                 rig.sealed(run)
                 rig.end(run)
                 val retention = standing()
-                clock.now = over
+                ran(over)
                 retention.pass() shouldBe 1
                 val rows = KeptRows { null }
                 val door = PartsDoor(listOf("block_id") to emptyList())
@@ -439,15 +445,15 @@ class ProtocolRetentionSpec :
             val retention = ProtocolRetention(db, clock, DAYS)
             retention.begin()
             for (day in listOf(0L, 6L)) {
-                clock.now = first.plus(Duration.ofDays(day))
+                ran(first.plus(Duration.ofDays(day)))
                 withClue("day $day") { retention.pass() shouldBe 0 }
             }
-            clock.now = first.plus(ProtocolRetention.STANDS).minus(1, ChronoUnit.MICROS)
+            ran(first.plus(ProtocolRetention.STANDS).minus(1, ChronoUnit.MICROS))
             retention.pass() shouldBe 0
             // A replica that starts meanwhile with the same number does not begin the week anew.
             ProtocolRetention(db, clock, DAYS).begin()
             entries(run) shouldBe 1
-            clock.now = first.plus(ProtocolRetention.STANDS)
+            ran(first.plus(ProtocolRetention.STANDS))
             retention.pass() shouldBe 1
             entries(run) shouldBe 0
         }
@@ -457,22 +463,110 @@ class ProtocolRetentionSpec :
             val young = run(over)
             standing()
             val wrong = over.plus(Duration.ofDays(5))
-            clock.now = wrong
+            ran(wrong)
             val four = ProtocolRetention(db, clock, 4).also { it.begin() }
             four.pass() shouldBe 0
-            clock.now = wrong.plus(Duration.ofDays(6))
+            ran(wrong.plus(Duration.ofDays(6)))
             four.pass() shouldBe 0
             val right = ProtocolRetention(db, clock, DAYS).also { it.begin() }
             right.pass() shouldBe 0
             withClue("the wrong number's week is over, and the right one's is not") {
-                clock.now = wrong.plus(Duration.ofDays(8))
+                ran(wrong.plus(Duration.ofDays(8)))
                 four.pass() shouldBe 0
                 right.pass() shouldBe 0
             }
             listOf(old, young).map(::entries) shouldBe listOf(1, 1)
-            clock.now = wrong.plus(Duration.ofDays(13))
+            ran(wrong.plus(Duration.ofDays(13)))
             right.pass() shouldBe 1
             listOf(old, young).map(::entries) shouldBe listOf(0, 1)
+        }
+
+        "a number stands on the days on which a replica ran: a longer gap than a day moves its week by the gap" {
+            val first = ended.plus(Duration.ofDays(1_000))
+            val hour = Duration.ofHours(1)
+            val day = Duration.ofDays(1)
+            for ((off, long, moved) in listOf(
+                Triple(day.multipliedBy(3), hour, false),
+                Triple(day.multipliedBy(3), day, false),
+                Triple(day.multipliedBy(3), day.plusSeconds(1), true),
+                Triple(day, day.multipliedBy(14), true),
+                Triple(day.multipliedBy(6), day.multipliedBy(2), true),
+            )) {
+                for (again in listOf(true, false)) {
+                    withClue("off after $off for $long, ${if (again) "a new start" else "the same replica goes on"}") {
+                        execute("DELETE FROM automation.protocol_retention")
+                        val run = run()
+                        clock.now = first
+                        var retention = ProtocolRetention(db, clock, DAYS).also { it.begin() }
+                        ran(first.plus(off))
+                        retention.pass() shouldBe 0
+
+                        clock.now = first.plus(off).plus(long)
+                        val goes = first.plus(ProtocolRetention.STANDS).plus(if (moved) long else Duration.ZERO)
+                        if (again) {
+                            retention = ProtocolRetention(db, clock, DAYS)
+                            logged { retention.begin() }.single() shouldContain "$goes".substringBefore('T')
+                        }
+                        retention.pass() shouldBe 0
+                        ran(goes.minus(1, ChronoUnit.MICROS))
+                        retention.pass() shouldBe 0
+                        entries(run) shouldBe 1
+                        ran(goes)
+                        retention.pass() shouldBe 1
+                    }
+                }
+            }
+        }
+
+        "the ledger keeps once an hour that a replica ran, and one that was off moves nothing while another one ran" {
+            val run = run()
+            val first = ended.plus(Duration.ofDays(1_000))
+            clock.now = first
+            val stays = ProtocolRetention(db, clock, DAYS).also { it.begin() }
+            ProtocolRetention(db, clock, DAYS).begin()
+
+            fun row() = LedgerTestDb.everything().getValue("protocol_retention").single()
+            val begun = row()
+            clock.now = first.plus(Duration.ofMinutes(59))
+            stays.pass() shouldBe 0
+            row() shouldBe begun
+            clock.now = first.plus(Duration.ofMinutes(60))
+            stays.pass() shouldBe 0
+            row().getValue("seen") shouldNotBe begun.getValue("seen")
+            row() - "seen" shouldBe begun - "seen"
+
+            // No help of the test's here: what the replica itself writes carries the number through the week.
+            for (day in 1L..6L) {
+                clock.now = first.plus(Duration.ofDays(day))
+                withClue("day $day") { stays.pass() shouldBe 0 }
+            }
+            clock.now = first.plus(ProtocolRetention.STANDS)
+            val back = ProtocolRetention(db, clock, DAYS).also { it.begin() }
+            back.pass() shouldBe 1
+            entries(run) shouldBe 0
+        }
+
+        "a replica whose number is not the ledger's says so each day, with both numbers, and carries no other's week" {
+            repeat(2) { run() }
+            val before = standing()
+            val roll = ended.plus(Duration.ofDays(1_000))
+            ran(roll)
+            val after = ProtocolRetention(db, clock, 60)
+            logged { after.begin() }.single().let {
+                for (word in listOf("$DAYS days", "60 days")) it shouldContain word
+            }
+            for (day in 1L..14L) {
+                clock.now = roll.plus(Duration.ofDays(day))
+                withClue("day $day") {
+                    logged { repeat(3) { before.pass() shouldBe 0 } }.single().let {
+                        for (word in listOf("$DAYS days", "60 days", "deletes nothing")) it shouldContain word
+                    }
+                }
+            }
+            withClue("nobody ran with 60 days since the first of these days, so its week begins now") {
+                val goes = clock.now.plus(ProtocolRetention.STANDS).toString().substringBefore('T')
+                logged { after.pass() shouldBe 0 }.single() shouldContain goes
+            }
         }
 
         "two replicas that start in the same moment on a ledger without a number both start, and one number is there" {
@@ -498,7 +592,7 @@ class ProtocolRetentionSpec :
         "while a number is put right the next portion waits, and then nothing goes by the wrong one" {
             val run = run()
             val retention = standing()
-            clock.now = over
+            ran(over)
             holding { holder ->
                 val now = over.atOffset(ZoneOffset.UTC)
                 holder.exec("UPDATE automation.protocol_retention SET days = 400, since = ?", now) shouldBe 1
@@ -513,11 +607,11 @@ class ProtocolRetentionSpec :
         "while a roll has two numbers no replica deletes by the one that is not the ledger's" {
             val run = run()
             val before = standing()
-            clock.now = over
+            ran(over)
             val after = ProtocolRetention(db, clock, 60).also { it.begin() }
             before.pass() shouldBe 0
             after.pass() shouldBe 0
-            clock.now = over.plus(Duration.ofDays(10))
+            ran(over.plus(Duration.ofDays(10)))
             withClue("a replica of the old number that stayed") { before.pass() shouldBe 0 }
             withClue("60 days are not over") { after.pass() shouldBe 0 }
             entries(run) shouldBe 1
@@ -533,9 +627,9 @@ class ProtocolRetentionSpec :
                 it shouldContain goes
             }
             logged { repeat(3) { retention.pass() } }.shouldBeEmpty()
-            clock.now = clock.now.plus(Duration.ofDays(1))
+            ran(clock.now.plus(Duration.ofDays(1)))
             logged { repeat(3) { retention.pass() } }.single() shouldContain goes
-            clock.now = clock.now.plus(Duration.ofDays(6))
+            ran(clock.now.plus(Duration.ofDays(6)))
             logged { retention.pass() }.single() shouldContain "3 protocols"
         }
 
@@ -551,7 +645,7 @@ class ProtocolRetentionSpec :
                 )
             }
             val retention = standing()
-            clock.now = over
+            ran(over)
             val began = System.nanoTime()
             retention.pass(Duration.ZERO) shouldBe ProtocolRetention.PORTION
             println("a portion of 20 runs with 10,000 entries: ${(System.nanoTime() - began) / 1_000_000} ms")

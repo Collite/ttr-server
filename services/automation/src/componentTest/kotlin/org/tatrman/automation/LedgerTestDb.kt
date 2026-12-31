@@ -10,6 +10,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.testkit.containers.withMemoryLimit
@@ -119,6 +120,16 @@ object LedgerTestDb {
                     }
                 }
         }
+
+    /**
+     * A replica with the ledger's number of days ran all the time until [now]: without it a jump of a case's clock is
+     * a time in which the service was off, and the number's seven days begin later by it.
+     */
+    fun ranUntil(now: Instant) {
+        ready().getDataSource().readCommitted { c ->
+            c.exec("UPDATE automation.protocol_retention SET seen = ?", now.atOffset(ZoneOffset.UTC))
+        }
+    }
 
     /** Empties the ledger. The retention opt-in lets the TRUNCATE past run_protocol's guard. */
     fun reset() {

@@ -452,6 +452,7 @@ class QueryStepComponentSpec :
             val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
             retention.begin()
             clock.now = ended.plus(Duration.ofDays(400))
+            LedgerTestDb.ranUntil(clock.now)
             retention.pass() shouldBe 1
 
             shouldThrow<AutomationException> { f.run(body("daily")) }.code shouldBe ErrorCode.PROTOCOL_EXPIRED

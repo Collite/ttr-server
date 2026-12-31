@@ -10,14 +10,17 @@ import javax.sql.DataSource
  * result, its effects and its verdicts stay.
  *
  * A number of [days] deletes only after it has stood for [STANDS], for a wrong one would delete for good. The ledger
- * keeps the number and since when; a replica whose own number is another one deletes nothing.
+ * keeps the number and since when; a replica whose own number is another one deletes nothing, and says so each day.
+ *
+ * Only days on which a replica with that number ran count: the ledger keeps, once an hour, when one was last seen, and
+ * a gap of more than a day moves the beginning by the gap.
  */
 class ProtocolRetention(
     private val db: DataSource,
     private val clock: Clock,
     private val days: Long,
 ) {
-    /** At a replica's start: keeps its number in the ledger, with the time of now when it is a new one. */
+    /** At a replica's start: keeps its number in the ledger, with the time of now when it is a new one, and says so. */
     fun begin() = Unit
 
     /**

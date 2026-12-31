@@ -252,6 +252,7 @@ class RouteHistorySpec :
             val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
             retention.begin()
             clock.now = opened.plus(Duration.ofDays(400))
+            LedgerTestDb.ranUntil(clock.now)
             val base = "/automation/runs/$id"
             readApi(ledger, realm) {
                 retention.pass() shouldBe 1
@@ -284,6 +285,7 @@ class RouteHistorySpec :
             val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
             retention.begin()
             clock.now = opened.plus(Duration.ofDays(400))
+            LedgerTestDb.ranUntil(clock.now)
             retention.pass() shouldBe 1
             LedgerTestDb.everything().compared(id) shouldBe before.withoutProtocolOf(id).compared(id)
             readApi(ledger, realm) {
