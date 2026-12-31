@@ -181,8 +181,8 @@ private class SharedStore(
 }
 
 /**
- * A replica that runs checks, in a process of its own, until it is told to leave. It has every bundle from the ledger, and
- * performs no live run.
+ * A replica that runs checks, in a process of its own, until it is told to leave. It has every bundle from the ledger,
+ * and performs no live run.
  */
 object CheckingReplica {
     @JvmStatic
