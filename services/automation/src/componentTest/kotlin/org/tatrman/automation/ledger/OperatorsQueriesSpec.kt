@@ -341,6 +341,7 @@ class OperatorsQueriesSpec :
             item("next", "11:00:00")
             item("over", "10:10:00", kept = "2026-04-01T00:00:00Z")
             item("judged", "08:00:00", judged = "10:59:59")
+            item("judged before", "08:30:00", judged = "10:00:00")
             item("judged next", "10:15:00", judged = "11:00:00")
             item("judged and over", "08:00:00", judged = "10:20:00", kept = "2026-04-01T00:00:00Z")
             val row = listOf("lists", "lists", "v", """{"line": 1}""", "release", "in stock")
@@ -353,9 +354,9 @@ class OperatorsQueriesSpec :
                 rows.map { it.subList(9, 11).map { at -> at?.take(4) } } shouldBe List(2) { listOf("2026", "2100") }
             }
             ask("review_done", *period).let { rows ->
-                rows.runs() shouldBe listOf("item judged")
-                rows.single().subList(2, 10) shouldBe row + listOf("wrong", "rita")
-                withClue("$rows") { rows.single().none { "private" in it.orEmpty() } shouldBe true }
+                rows.runs() shouldBe listOf("item judged", "item judged before")
+                rows.map { it.subList(2, 10) } shouldBe List(2) { row + listOf("wrong", "rita") }
+                withClue("$rows") { rows.flatten().none { "private" in it.orEmpty() } shouldBe true }
             }
         }
 
