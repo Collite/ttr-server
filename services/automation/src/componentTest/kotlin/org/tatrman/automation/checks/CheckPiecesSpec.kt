@@ -22,6 +22,7 @@ import org.tatrman.automation.workflow.Changes
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.text
 import java.nio.file.Path
+import kotlin.io.path.writeText
 
 /** Which pieces a check is of: what a preview changed, what uses that, and what somebody names. */
 class CheckPiecesSpec :
@@ -141,6 +142,38 @@ class CheckPiecesSpec :
                     "workflow:one_of_a_set",
                     "workflow:try_block",
                 )
+        }
+
+        "a changed piece that the service does not read is named as one without a case: the check is not empty" {
+            changed.declares("write_once", "schemaVersion", JsonPrimitive(6))
+            changed.declares("try_block", "kind", JsonPrimitive("job"))
+            // Before the version that says a kind there were recipes alone.
+            changed
+                .resolve(WorkflowBundles.manifest("one_of_a_set"))
+                .writeText("""{"schemaVersion": 3, "recipe": {"name": "one_of_a_set"}}""")
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.getValue("cases").jsonArray.shouldBeEmpty()
+                    answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
+                        listOf("job:try_block", "recipe:one_of_a_set", "workflow:write_once")
+                }
+                withClue("pieces that are named are looked at alone") {
+                    rig.checked("workflow:write_release", slot = CheckRig.SLOT).pieces() shouldBe
+                        listOf("workflow:write_release")
+                }
+            }
+        }
+
+        "a piece that main has so too, and that is not read there either, is no change until something of it moves" {
+            for (dir in listOf(main, changed)) {
+                dir.declares("write_once", "schemaVersion", JsonPrimitive(6))
+                dir.declares("try_block", "kind", JsonPrimitive("job"))
+            }
+            found().shouldBeEmpty()
+            WorkflowRig.reset()
+            changed.declares("write_once", "toolchain", JsonPrimitive("a later one"))
+            found() shouldBe listOf("workflow:write_once")
         }
 
         "without a change there is nothing to check, on a preview and on main, and the check is done" {

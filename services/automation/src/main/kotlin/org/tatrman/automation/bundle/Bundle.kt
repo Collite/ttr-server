@@ -126,6 +126,11 @@ data class Bundle(
     val pieces: Map<String, LoadedPiece> = emptyMap(),
     /** The bundles of the commit that are of a version this service does not read; nothing of them is in here. */
     val passedOver: Set<String> = emptySet(),
+    /**
+     * Every bundle of the commit that this service does not read, for its version or for its kind, by the piece that it is
+     * of, `recipe:still_blocked`: the checksum of its manifest, which has those of all its files.
+     */
+    val unread: Map<String, String> = emptyMap(),
     private val preparation: BundlePreparation = BundlePreparation(model, packages, loadedAt),
 ) {
     // Data-class copies may replace the model/package map. Never carry their old cached outcomes forward.

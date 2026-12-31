@@ -293,6 +293,15 @@ fun Path.withFile(
     )
 }
 
+/** Writes [value] at [key] in the manifest of [piece]. */
+fun Path.declares(
+    piece: String,
+    key: String,
+    value: JsonPrimitive,
+) = resolve(WorkflowBundles.manifest(piece)).let {
+    it.writeText("${JsonObject(json(it.readText()) + (key to value))}")
+}
+
 /** Changes the statement of the decision of the recipe [name] as a changed rule would, with the checksum; not its fingerprint. */
 fun Path.rule(
     name: String,

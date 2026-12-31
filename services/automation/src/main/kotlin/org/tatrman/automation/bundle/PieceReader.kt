@@ -20,10 +20,12 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
 
-/** What the bundles of a commit hold: the [pieces], and why each of the others, by name, is [passedOver]. */
+/** What the bundles of a commit hold: the [pieces], and why each of another version, by name, is [passedOver]. */
 internal class PiecesRead(
     val pieces: Map<String, LoadedPiece>,
     val passedOver: Map<String, String>,
+    /** As [Bundle.unread]. */
+    val unread: Map<String, String> = emptyMap(),
 ) {
     /** What a program can name as its recipe. */
     val recipeNames: Set<String> =
@@ -51,6 +53,7 @@ internal class PieceReader(
     ): PiecesRead {
         if (!automationRoot.isDirectory()) return PiecesRead(emptyMap(), emptyMap())
         val passedOver = sortedMapOf<String, String>()
+        val unread = sortedMapOf<String, String>()
         val pieces = sortedMapOf<String, LoadedPiece>()
         val broken = mutableSetOf<String>()
         if (Files.isSymbolicLink(automationRoot)) {
@@ -77,9 +80,11 @@ internal class PieceReader(
                         }
                 } else {
                     warnings += "bundle ${dir.name}: kind ${piece.manifest.kind} is not known; it is not loaded"
+                    unread["${piece.manifest.kind}:${dir.name}"] = sum(bundle)
                 }
             } catch (e: OtherVersion) {
                 passedOver[dir.name] = "bundle ${dir.name}: ${e.message}"
+                unread["${e.kind}:${dir.name}"] = sum(bundle)
             } catch (e: BundleInvalidException) {
                 broken += dir.name
                 findings += e.diagnostics.map { "bundle ${dir.name}: $it" }
@@ -87,7 +92,7 @@ internal class PieceReader(
         }
         warnings += passedOver.values
         findings += callsWithoutProcess(pieces, broken)
-        return PiecesRead(pieces, passedOver)
+        return PiecesRead(pieces, passedOver, unread)
     }
 
     /** What a later compiler says of a request or a result, and this service does not know. */
@@ -102,8 +107,11 @@ internal class PieceReader(
     }
 
     private class OtherVersion(
+        val kind: String,
         message: String,
     ) : Exception(message)
+
+    private fun sum(bundle: Path) = Fingerprints.sha256(bundle.resolve(MANIFEST).readBytes())
 
     private fun piece(
         name: String,
@@ -150,7 +158,7 @@ internal class PieceReader(
 
     /** The version first, then the binding: what follows them may have another shape in another version. */
     private fun manifest(dir: Path): Pair<PieceManifest, RecipeBody?> {
-        val file = dir.resolve("manifest.json")
+        val file = dir.resolve(MANIFEST)
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) refuse("no manifest.json")
         try {
             val json =
@@ -160,6 +168,8 @@ internal class PieceReader(
                 (json["schemaVersion"] as? JsonPrimitive)?.intOrNull ?: refuse("manifest.json has no schemaVersion")
             if (version != PieceManifest.SCHEMA_VERSION) {
                 throw OtherVersion(
+                    // A version that says no kind has recipes alone.
+                    (json["kind"] as? JsonPrimitive)?.contentOrNull ?: PieceManifest.RECIPE,
                     "manifest schemaVersion $version, this Server reads ${PieceManifest.SCHEMA_VERSION}; it is not loaded",
                 )
             }
@@ -384,6 +394,7 @@ internal class PieceReader(
     private fun refuse(message: String): Nothing = throw BundleInvalidException(listOf(message))
 
     private companion object {
+        const val MANIFEST = "manifest.json"
         const val BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 
         /** The task after a loop, and the one that waits for the answer of a call. */

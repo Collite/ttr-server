@@ -27,6 +27,9 @@ CREATE TABLE automation.checks (
     bundle_id        text        NOT NULL,
     -- The pieces as they were named, in one order; null when the check was to find them itself.
     asked            jsonb,
+    -- The pieces that it was to find itself and that the service does not read, each `recipe:still_blocked`. The kind can be
+    -- one that is not known here.
+    unread           jsonb       NOT NULL DEFAULT '[]'::jsonb,
     caller_principal text        NOT NULL,
     caller_roles     jsonb       NOT NULL,
     state            text        NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'done')),
