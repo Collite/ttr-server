@@ -1072,7 +1072,8 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
   are none. No text is in the service's log.
   The rows that were asked about stand among the rows that the decision was made from too, for [the golden case](#a-run-as-a-golden-case)
   needs them. So a customer's words stay as long as [the rows that were read](#decisions) do: for a key in the run's protocol, and
-  for a decision about all candidates as long as the run's staging.
+  for a decision about all candidates as long as the run's staging. Texts that a context combines from two databases are read whole,
+  also for one key, so those of the other candidates stay there too.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
   sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
@@ -1587,8 +1588,9 @@ check the same piece again without a database:
   A step that only computes has none, nor has a write that [a person has to approve](#a-write-that-a-person-has-to-approve): the result has its values.
   What an LLM answered is there without the prompt: of a `call` as its `rows`, and of a `decide` beside `reads`, as
   `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them; the rows that it was asked about stand in `reads`.
-  So a check of the case asks no LLM. **A case that 0.14.0 or 0.15.0 made of a recipe's run lacks the rows that only an LLM was asked
-  about, and its check fails with "it has no read": make it again.** A row has its values by the names of the columns, each written as in the protocol.
+  So a check of the case asks no LLM. **A run of 0.14.0 or 0.15.0 did not keep the rows that only an LLM was asked
+  about. A case of it lacks them, also when a later version makes the case, and its check fails with "it has no read": make a new run
+  and take its case.** A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
 - **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects, and the `rounds` when it had some.

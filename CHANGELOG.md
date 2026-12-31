@@ -101,10 +101,10 @@ outside this repo could notice is in.
   the service does not start. It is at least 65,536: an installation with a smaller message size has to raise that one first.
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
-- **`automation`: the golden case of a recipe's run that asked an LLM has the rows that the LLM was asked about.** 0.14.0 and 0.15.0 left
-  them out when only the LLM read them, so such a case cannot be checked: make it again. The rows are kept now with
-  those that the rule set read, in the run's protocol or in the staging store, and count towards `staging.maxOutputBytes` as they do. The
-  prompts were in the protocol already.
+- **`automation`: a decision keeps the rows that only an LLM was asked about,** and the golden case of its run has them. A run of 0.14.0 or
+  0.15.0 did not keep them, so a case of it cannot be checked, also when a later version makes the case: make a new run and take its case.
+  The rows are kept with those that the rule set read, in the run's protocol or in the staging store, and count towards
+  `staging.maxOutputBytes` as they do. The prompts were in the protocol already.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
   row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
   rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.
