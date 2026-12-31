@@ -82,6 +82,8 @@ data class Admitted(
     val pieces: JsonArray = JsonArray(emptyList()),
     /** Null for a run of what is served. */
     val trial: Trial? = null,
+    /** The share of each route's decisions that a person looks at, a decimal as the model writes it. */
+    val review: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -215,6 +217,7 @@ class ServedAdmission(
                 settings = deployment,
                 pieces = pieces,
                 trial = trial,
+                review = bundle.reviewRates[deployment.qname.name].orEmpty(),
             )
         }
 

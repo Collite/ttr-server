@@ -143,6 +143,27 @@ def table ops_decisions { description: "What was decided, a row for each verdict
     ]
 }
 
+def table ops_review_items { description: "Decisions that were drawn for a person to look at",
+    primaryKey: ["id"],
+    columns: [
+        def column id { type: text, isKey: true },
+        def column run_id { type: text, optional: true },
+        def column step_path { type: text, optional: true },
+        def column candidate_hash { type: text, optional: true },
+        def column candidate { type: text, optional: true },
+        def column route { type: text, optional: true },
+        def column because { type: text, optional: true },
+        def column rate { type: { type: decimal, length: 5, precision: 4 }, optional: true },
+        def column drawn_at { type: timestamp, optional: true },
+        def column kept_until { type: timestamp, optional: true },
+        def column verdict { type: text, optional: true },
+        def column reviewer { type: text, optional: true },
+        def column reviewed_at { type: timestamp, optional: true },
+        def column recipe { type: text, optional: true },
+        def column workflow { type: text, optional: true }
+    ]
+}
+
 def table ops_callbacks { description: "The results that clients are sent",
     primaryKey: ["id"],
     columns: [
@@ -347,5 +368,35 @@ SELECT refused_at, client, principal, code, workflow, request_id, request_key
 FROM ops_admission_refusals
 WHERE refused_at >= {since} AND refused_at < {until}
 ORDER BY refused_at DESC
+"""
+}
+
+def query review_open {
+    description: "Decisions that wait for the verdict of a person, by the time they were drawn",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT id, run_id, recipe, workflow, step_path, candidate, route, because, rate, drawn_at, kept_until
+FROM ops_review_items
+WHERE verdict IS NULL AND drawn_at >= {since} AND drawn_at < {until}
+ORDER BY drawn_at DESC
+"""
+}
+
+def query review_done {
+    description: "Decisions that a person has judged, by the time of the verdict",
+    language: SQL,
+    parameters: [
+        { name: since, type: timestamp, label: "From" },
+        { name: until, type: timestamp, label: "To, not included" }
+    ],
+    sourceText: """sql
+SELECT id, run_id, recipe, workflow, step_path, candidate, route, because, verdict, reviewer, reviewed_at
+FROM ops_review_items
+WHERE verdict IS NOT NULL AND reviewed_at >= {since} AND reviewed_at < {until}
+ORDER BY reviewed_at DESC
 """
 }

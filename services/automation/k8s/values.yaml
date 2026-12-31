@@ -196,8 +196,11 @@ llm:
 
 # `pauseRoles`: the realm roles that may read and set the pause with /automation/pause; empty = nobody. It needs
 # `auth.audience`: without one the service does not start.
+# `reviewRoles`: the realm roles that may read the decisions drawn for a review and judge them with /automation/reviews;
+# empty = nobody, and they are drawn all the same. It needs `auth.audience` too.
 ops:
   pauseRoles: []
+  reviewRoles: []
 
 # The `automation.ops` policies fragment (D-95, S4.2): rendered as the ConfigMap `<fullname>-policies`
 # (`automation-policies` by default), which the cluster's validate values include. The automation
