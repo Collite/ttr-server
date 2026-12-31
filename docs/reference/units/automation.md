@@ -1070,6 +1070,9 @@ workflow or a recipe that asks an LLM is refused when it is asked for.
   A question without an answer has the code in `failed`, or `given-up` when another one had failed. For each call `rows` counts the texts of the candidates, `withoutText` the blank ones among them, `withoutCandidate` the
   rows whose key is not that of a candidate of this decision, and `withoutKey` those that have none; the last two are left out when there
   are none. No text is in the service's log.
+  The rows that were asked about stand among the rows that the decision was made from too, for [the golden case](#a-run-as-a-golden-case)
+  needs them. So a customer's words stay as long as [the rows that were read](#decisions) do: for a key in the run's protocol, and
+  for a decision about all candidates as long as the run's staging.
   **The gateway can keep the prompts and answers as well**, by settings of its own. [Why not](#why-not) reads the answers from the protocol and asks nobody.
 - **In which form it was asked.** `form` of a call in `llmCalls` is the SHA-256 of the JSON schema of the answer, byte for byte as it was
   sent. The prompt and the model are not in it; they stand beside it. **The approval of a call does not cover this form:** a new version of
@@ -1253,7 +1256,7 @@ what the table says.
 | `automation.effects` | `output`, `effect_detail`, and `verdicts`, which names up to 500 candidates. `error` and `sends`: what a target said, in its own words, and a database names the key of a row that it refused |
 | `automation.verdict_rows` | a row for each verdict, with its candidate |
 | `automation.review_items` | `candidate` of each decision that was [drawn for a person](#the-review-of-decisions), and `note`, a person's own text. An item whose time is over is not shown, and is still there |
-| `automation.run_protocol` | what each step was given and what it read, and the `note` of a review. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
+| `automation.run_protocol` | what each step was given and what it read, the texts that an LLM was asked about among it, and the `note` of a review. The table refuses a deletion unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |
 | `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
 | `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
@@ -1583,7 +1586,9 @@ check the same piece again without a database:
   `reads`, and not those of [a set it is given](#a-decision-over-a-set), which stand under the step that answered them; a write has `"outcome": null`, because a dry run does not send it: whoever keeps the case writes the outcome to check it with.
   A step that only computes has none, nor has a write that [a person has to approve](#a-write-that-a-person-has-to-approve): the result has its values.
   What an LLM answered is there without the prompt: of a `call` as its `rows`, and of a `decide` beside `reads`, as
-  `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them; the texts it was asked about stand in `reads`. So a check of the case asks no LLM. A row has its values by the names of the columns, each written as in the protocol.
+  `"answers": {"<relation>": {"rows": […]}}`, the rows as the rule set read them; the rows that it was asked about stand in `reads`.
+  So a check of the case asks no LLM. **A case that 0.14.0 or 0.15.0 made of a recipe's run lacks the rows that only an LLM was asked
+  about, and its check fails with "it has no read": make it again.** A row has its values by the names of the columns, each written as in the protocol.
   Rows that were read after a write was skipped have `"afterSkippedWrite": true` beside them: with the write done they might have been others.
 - **`asOf`** is when the run started. Its decisions took this as the time, and a check of the case has to do so too.
 - **`result`** is the run's: the end, what was returned, the decisions, the refusals and the effects, and the `rounds` when it had some.
