@@ -431,7 +431,7 @@ class Journal(
                     path,
                 )
             if (finished == 1) {
-                end.verdicts?.takeIf { it.inLedger }?.let { VerdictRows.replace(c, run, path, it) }
+                end.verdicts?.let { VerdictRows.replace(c, run, path, it) }
                 stepEntry(c, run, path, count(c, run, path, step, attempt), end.outcome, answer.evaluation)
                 return@readCommitted end.outcome
             }

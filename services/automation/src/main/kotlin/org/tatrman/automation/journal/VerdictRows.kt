@@ -29,7 +29,7 @@ internal object VerdictRows {
                         row.candidate.toString(),
                         row.route,
                         row.because,
-                        row.values.toString(),
+                        if (verdicts.withValues) row.values.toString() else null,
                         row.refused?.json()?.toString(),
                     ).forEachIndexed { i, value -> insert.setObject(i + 1, value) }
                     insert.addBatch()
