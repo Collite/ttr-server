@@ -9,6 +9,9 @@
 -- The key of a refused request, as far as the piece asked for declares it.
 ALTER TABLE automation.admission_refusals ADD COLUMN key jsonb;
 
+-- A row for each verdict, wherever its values are kept: null where they are in the model's own table.
+ALTER TABLE automation.verdict_rows ALTER COLUMN "values" DROP NOT NULL;
+
 CREATE VIEW automation.ops_runs AS
 SELECT r.id::text AS id,
        r.kind,
