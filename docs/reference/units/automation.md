@@ -1275,7 +1275,7 @@ what the table says.
 | `automation.review_items` | `candidate` of each decision that was [drawn for a person](#the-review-of-decisions), and `note`, a person's own text. An item whose time is over is not shown, and is still there |
 | `automation.run_protocol` | what each step was given and what it read, the texts that an LLM was asked about among it, and the `note` of a review. [Deleted](#when-a-protocol-is-deleted) `retention.protocolDays` after the run's end. The table refuses any other deletion, unless the transaction says `SET LOCAL automation.retention = 'on'` |
 | `automation.outbox` | `address` and `correlation`, as the client gave them |
-| `automation.check_items` | `detail`: how a result differs from its [golden case](#a-check-of-golden-cases), with the values. Emptied `retention.protocolDays` after the check's end; the runs of its cases go whole then |
+| `automation.check_items` | `detail`: how a result differs from its [golden case](#a-check-of-golden-cases), with the values, and which records of a [golden set](#the-golden-set-of-an-llm-call) did not come or were too many, without their free texts. Emptied `retention.protocolDays` after the check's end; the runs of its cases go whole then |
 | `automation.admission_refusals` | `key` and `request_id`. Deleted after `retention.protocolDays` |
 | `automation.batch_rows` | only from an older version: the rows that a recipe's run wrote or would have written |
 | `automation.run_route_rows` | only from an older version: the rows of each route of a recipe's run. Deleted with the run's protocol |
