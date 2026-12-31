@@ -34,8 +34,10 @@ resources:
 # `maxRamPercentage`: the heap's share of the memory limit, in percent. The rest is for what the process holds outside its
 # heap, the buffers of messages on their way among it. With too large a share the kernel ends the pod. `mallocArenas`: how
 # many arenas the C library may use for that rest. With its own default the rest grows larger.
+# This service passes rows on and keeps none, so its heap needs less than those of its neighbours. Java lets the buffers
+# outside the heap grow as large as the heap, so a larger share takes from the limit twice.
 jvm:
-  maxRamPercentage: 40
+  maxRamPercentage: 33
   mallocArenas: 2
 
 # OpenTelemetry. These services read a single OTLP endpoint URL (OTEL_EXPORTER_OTLP_ENDPOINT)

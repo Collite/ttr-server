@@ -101,6 +101,22 @@ configFragment:
 Explicit worlds in query override this routing; see [query worlds](query.md#worlds) before turning
 `QUERY_REQUIRE_WORLD` on for a door that relies on table routing.
 
+## Memory
+
+With the chart's values the heap gets 33 percent of the pod's memory limit of 1 GiB, about 338 MiB, and the C library uses two arenas
+(`jvm.maxRamPercentage`, `jvm.mallocArenas`). `dispatch` passes rows on and keeps none, so it needs little heap. Much of what it holds
+are the buffers of messages on their way, and Java lets them grow about as large as the heap.
+
+- **What a pod holds.** In three runs with up to eight callers at once, with reads of 33 MB and writes of 14 MB, it held up to about
+  860 MiB, and up to about the same when the work was done. The request is 512 MiB, so leave room on the node.
+- **When the buffers are full,** calls that are under way at that moment fail with `worker_stream_failed` or `query_failed`, and the next
+  ones are answered. Four reads of 33 MB at once did not fill them, eight did:
+  [the figures](query.md#large-calls-at-the-same-time).
+- **`query` first, or both together.** It has to be one that has [room for large requests](query.md#room-for-large-requests), and
+  that one knows the setting `QUERY_LARGE_REQUESTS_HEAP_PERCENT`. With an older `query` one of 22 reads with up to four callers
+  failed, because `query` ran out of memory. With an older one keep the share of 40 percent.
+- **The three values belong together.** With a memory limit of your own, set the share as well.
+
 ## Build and test
 
 ```bash

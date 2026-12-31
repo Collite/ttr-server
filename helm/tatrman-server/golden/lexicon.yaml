@@ -839,7 +839,7 @@ spec:
               value: postgres:7303
             
             - name: JDK_JAVA_OPTIONS
-              value: "-XX:MaxRAMPercentage=40"
+              value: "-XX:MaxRAMPercentage=33"
             - name: MALLOC_ARENA_MAX
               value: "2"
           readinessProbe:

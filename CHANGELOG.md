@@ -268,9 +268,16 @@ outside this repo could notice is in.
   Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
   share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
   more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
-  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  only the one call, because the heap and the buffers outside it can together reach the limit.
   A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
+- **`dispatch` chart: the heap gets 33 percent of the memory limit instead of 40.** Java lets the buffers outside the heap grow as large as
+  the heap, so both are smaller now, and the pod keeps more room below its limit: with eight callers at once it held up to about 860 MiB
+  of 1 GiB, before up to about 960. Limit, request and arenas stay. **Update `query` first, or both together,** to a version that has
+  [room for large requests](docs/reference/units/query.md#room-for-large-requests); it knows the setting
+  `QUERY_LARGE_REQUESTS_HEAP_PERCENT`. With an older `query` one of 22 reads with up to four callers failed, because `query` ran out of
+  memory. An installation that takes this chart and keeps an older `query` sets `jvm.maxRamPercentage: 40` for `dispatch`. A share that
+  an installation sets itself stays. More in the [reference](docs/reference/units/dispatch.md#memory).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
   pod's memory limit, and the number of the C library's arenas. A chart that sets neither renders as before, and an own
   `JDK_JAVA_OPTIONS` or `MALLOC_ARENA_MAX` in `extraEnv` stands alone.
