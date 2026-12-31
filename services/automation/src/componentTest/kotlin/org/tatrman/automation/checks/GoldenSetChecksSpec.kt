@@ -284,20 +284,21 @@ class GoldenSetChecksSpec :
 
         "a replica that has lost its set to another one writes nothing of it" {
             changed.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
-            rig { one ->
-                one.gateway.stays(Duration.ofSeconds(3), """{"remark_type": "no_request"}""")
-                val id = one.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
-                await("the first replica asks") { one.gateway.asked.firstOrNull() }
-                rig(name = "r1", start = false) { two ->
-                    // It is still measuring when the first one ends.
-                    two.gateway.stays(Duration.ofSeconds(7), HOLD)
+            // The second one is built first: it has to take the set before the first one ends.
+            rig(name = "r1", start = false) { two ->
+                // And it is still measuring then.
+                two.gateway.stays(Duration.ofSeconds(7), HOLD)
+                rig { one ->
+                    one.gateway.stays(Duration.ofSeconds(3), """{"remark_type": "no_request"}""")
+                    val id = one.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
+                    await("the first replica asks") { one.gateway.asked.firstOrNull() }
                     two.replica.rig.execute("UPDATE automation.check_items SET lease = now() - interval '1 second'")
                     two.checks.start()
                     await("the second replica asks") { two.gateway.asked.firstOrNull() }
                     val score = two.done(id).scores().single()
                     withClue("$score") { score.right() shouldBe 1 }
+                    one.gateway.asked shouldHaveSize 1
                 }
-                one.gateway.asked shouldHaveSize 1
             }
         }
 
@@ -316,8 +317,9 @@ class GoldenSetChecksSpec :
                     "UPDATE automation.check_items SET state = 'running', attempts = 3, " +
                         "lease = now() - interval '1 second' WHERE state = 'waiting'",
                 ) shouldBe 1
-                await("the other one is given up") { states().takeIf { "done" in it } }
-                    .shouldContainExactlyInAnyOrder("running", "done")
+                // Not only when the first one has ended.
+                val given = await("the other one is given up") { states().takeIf { "done" in it } }
+                given shouldBe listOf("running", "done")
             }
         }
 
