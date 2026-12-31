@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.tatrman.automation.bundle.previewPerson
 import org.tatrman.automation.checks.Checks
+import org.tatrman.automation.checks.MeasuredCall
 import org.tatrman.automation.journal.NUL
 import java.util.UUID
 
@@ -43,7 +44,7 @@ fun Route.checkRoutes(
             gate.holder(call, roles)
                 ?: throw AutomationException(ErrorCode.IDENTITY, "a check is not available to this caller")
         val asked = asked(call.receiveText())
-        val id = withContext(Dispatchers.IO) { checks.ask(asker, asked.slot, asked.pieces) }
+        val id = withContext(Dispatchers.IO) { checks.ask(asker, asked.slot, asked.pieces, asked.measure) }
         call.response.header(HttpHeaders.Location, "$CHECKS_PATH/$id")
         call.respondText(
             buildJsonObject { put("checkId", "$id") }.toString(),
@@ -79,6 +80,8 @@ private class Asked(
     val slot: String,
     /** Null when the check is to find them itself. */
     val pieces: List<String>?,
+    /** The LLM calls that it is to measure beside those that it finds. */
+    val measure: List<MeasuredCall>,
 )
 
 /** A name that is not known is refused: with a slip in `pieces` a check would be of other pieces than was meant. */
@@ -89,7 +92,9 @@ private fun asked(text: String): Asked {
         } catch (_: SerializationException) {
             null
         } ?: bad("the body must be a JSON object")
-    (body.keys - setOf("slot", "pieces")).firstOrNull()?.let { bad("the body has slot and pieces, and nothing else") }
+    if (body.keys.any { it !in setOf("slot", "pieces", "measure") }) {
+        bad("the body has slot, and pieces or measure, and nothing else")
+    }
     val slot = body["slot"].text()?.takeIf { it.isNotBlank() && NUL !in it } ?: bad("slot must be main or a branch")
     val pieces =
         when (val given = body["pieces"] ?: JsonNull) {
@@ -98,7 +103,24 @@ private fun asked(text: String): Asked {
             else -> bad("pieces must be a list of names")
         }
     if (pieces?.isEmpty() == true) bad("pieces names at least one piece, or is left out")
-    return Asked(slot, pieces)
+    val measure =
+        when (val given = body["measure"] ?: JsonNull) {
+            JsonNull -> null
+            is JsonArray -> given.map(::measured)
+            else -> bad(MEASURE)
+        }
+    if (measure?.isEmpty() == true) bad("measure names at least one LLM call, or is left out")
+    if (pieces != null && measure != null) bad("a check has pieces or measure: name the LLM call in pieces")
+    return Asked(slot, pieces, measure.orEmpty())
+}
+
+private const val MEASURE = "measure must be a list of LLM calls, each with llmCall and model"
+
+private fun measured(entry: JsonElement): MeasuredCall {
+    val fields = (entry as? JsonObject)?.takeIf { it.keys == setOf("llmCall", "model") } ?: bad(MEASURE)
+
+    fun text(name: String) = fields[name].text()?.takeIf { it.isNotBlank() && NUL !in it } ?: bad(MEASURE)
+    return MeasuredCall(text("llmCall"), text("model"))
 }
 
 private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content

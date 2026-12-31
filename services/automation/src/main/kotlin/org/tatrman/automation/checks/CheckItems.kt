@@ -45,7 +45,13 @@ internal class CheckItem(
         val form: String?,
         /** Null for a file that cannot be read. */
         val cases: Int?,
+        /** What an earlier check has measured, with its id; null when the set is to be measured, or is not. */
+        val score: JsonObject? = null,
     )
+
+    /** This golden set with a [score] that is known already, whatever kept it from being measured now. */
+    fun measured(score: JsonObject): CheckItem =
+        CheckItem(piece, file, sha256, null, null, GoldenSet(checkNotNull(set).form, set.cases, score))
 }
 
 /** The case cannot be run as it is written; the message is for whoever reads the check, and has no value of the case. */

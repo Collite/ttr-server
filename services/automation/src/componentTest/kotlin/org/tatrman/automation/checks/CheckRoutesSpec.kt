@@ -262,6 +262,50 @@ class CheckRoutesSpec :
                 }
         }
 
+        "what to measure is a list of pairs, a call and its model, and does not go with pieces" {
+            fun measure(list: String) = """{"slot": "main", "measure": $list}"""
+
+            fun entry(
+                call: String,
+                model: String = "typing-small",
+            ) = """{"llmCall": "$call", "model": "$model"}"""
+            val good = entry("order_remark_type")
+            rig { rig ->
+                rig.over { post, _ ->
+                    for (body in listOf(
+                        measure("[]"),
+                        measure(good),
+                        measure("""["llm_call:order_remark_type"]"""),
+                        measure("""[{"llmCall": "order_remark_type"}]"""),
+                        measure("""[{"model": "typing-small"}]"""),
+                        measure("""[{"llmCall": "order_remark_type", "model": 1}]"""),
+                        measure("""[{"llmCall": "order_remark_type", "model": "typing-small", "modell": "x"}]"""),
+                        measure("[${entry("")}]"),
+                        measure("[${entry("order_remark_type", " ")}]"),
+                        measure("[${entry("order_remark_type", "typing\\u0000")}]"),
+                        """{"slot": "main", "pieces": ["recipe:line_fits"], "measure": [$good]}""",
+                    )) {
+                        withClue(body) {
+                            post(pipeline, body).let { it.status to it.code shouldBe (400 to "bad-request") }
+                        }
+                    }
+                    post(pipeline, measure("[$good, ${entry("nobody")}]")).let {
+                        it.status to it.code shouldBe (404 to "piece_unknown")
+                        it.text shouldContain "nobody"
+                    }
+                    // Left out, as `pieces` can be.
+                    val none = post(pipeline, measure("null"))
+                    none.status shouldBe 202
+                    rig.done(UUID.fromString(none.json.text("checkId")))
+                    val asked = post(pipeline, measure("[$good]"))
+                    asked.status shouldBe 202
+                    // The call has no golden set here.
+                    rig.done(UUID.fromString(asked.json.text("checkId"))).getValue("withoutCases").jsonArray shouldBe
+                        listOf(JsonPrimitive("llm_call:order_remark_type"))
+                }
+            }
+        }
+
         "the same question again while the check runs is the same check; another one is told which one runs" {
             val held = Held()
             changed.withCases("workflow", "release_each", loops())
