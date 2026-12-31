@@ -151,6 +151,10 @@ class CheckRig(
     /** Takes in the Change of [caller] at [SLOT]; the preview's bundle. */
     fun preview(caller: Caller): Bundle = runBlocking { replica.bundles.refresh(SLOT, caller) }.bundle
 
+    /** The bundle that is served at [slot]. */
+    fun bundleAt(slot: String): Bundle =
+        checkNotNull(if (slot == "main") replica.bundles.served else replica.bundles.previewOf(slot)?.bundle)
+
     /** The answer of a finished check of [pieces]; without any, the check finds them itself. */
     fun checked(
         vararg pieces: String,

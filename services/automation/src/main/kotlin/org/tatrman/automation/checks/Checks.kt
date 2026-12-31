@@ -34,7 +34,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import javax.sql.DataSource
 
-/** What the last check that decided a fingerprint says of it. */
+/** What the last check that decided a piece says of it. */
 enum class CheckVerdict {
     PASSED,
     FAILED,
@@ -43,7 +43,7 @@ enum class CheckVerdict {
     MISSING,
 }
 
-/** The last check that decided a fingerprint, which [verdict] is of; without an [id] when there is none. */
+/** The last check that decided a piece, which [verdict] is of; without an [id] when there is none. */
 data class LastCheck(
     val verdict: CheckVerdict,
     val id: UUID? = null,
@@ -174,7 +174,9 @@ class Checks(
                 if (first) {
                     val withCases = items.map { it.piece }.toSet()
                     for (piece in chosen) {
-                        insert(c, id, piece, piece in withCases, pieces.usersOf(piece).filter(withCases::contains))
+                        val whole = checkNotNull(pieces.whole(piece))
+                        val users = pieces.usersOf(piece).filter(withCases::contains)
+                        insert(c, id, piece, whole, piece in withCases, users)
                     }
                     items.filter { it.piece in chosen }.forEachIndexed { seq, item -> insert(c, id, seq, item) }
                 }
@@ -226,15 +228,17 @@ class Checks(
         c: Connection,
         check: UUID,
         piece: CheckedPiece,
+        whole: String,
         hasCases: Boolean,
         users: List<CheckedPiece>,
     ) = c.exec(
-        "INSERT INTO automation.check_pieces (check_id, kind, name, fingerprint, has_cases, used_by) " +
-            "VALUES (?, ?, ?, ?, ?, ?::jsonb)",
+        "INSERT INTO automation.check_pieces (check_id, kind, name, fingerprint, whole, has_cases, used_by) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?::jsonb)",
         check,
         piece.name.kind,
         piece.name.name,
         piece.fingerprint,
+        whole,
         hasCases,
         JsonArray(users.map { JsonPrimitive("${it.name}") }).toString(),
     )
@@ -340,32 +344,40 @@ class Checks(
         }
 
     /**
-     * What an approval of [fingerprint] in [slot] asks: whether the last finished check of the slot that decided it passed
-     * every case of the piece and of every piece that uses it in that bundle, and which check that was. When the slot has
-     * none, as `main` right after a merge, it is the last one of any slot.
+     * What an approval in [slot] of a piece of [bundle] asks: whether the last finished check of the slot that decided the
+     * piece passed every case of it and of every piece that uses it in the check's bundle, and which check that was. When the
+     * slot has none, as `main` right after a merge, it is the last one of any slot.
+     *
+     * Only a check counts that had the piece as [bundle] has it, with all that it uses. The [fingerprint] is that of its text,
+     * and does not move with a value, a sentence or a piece that it uses: a preview that failed by one of these would answer
+     * for `main` too.
      */
     fun last(
         kind: String,
         name: String,
         fingerprint: String,
+        bundle: Bundle,
         slot: String,
-    ): LastCheck =
-        db.readCommitted { c ->
+    ): LastCheck {
+        val piece = CheckedPiece(PieceName(kind, name), fingerprint)
+        val whole = CheckedPieces(bundle).whole(piece) ?: return LastCheck(CheckVerdict.MISSING)
+        return db.readCommitted { c ->
             c
                 .query(
                     "SELECT p.passed, k.id, k.slot " +
                         "FROM automation.check_pieces p JOIN automation.checks k ON k.id = p.check_id " +
-                        "WHERE p.kind = ? AND p.name = ? AND p.fingerprint = ? AND p.passed IS NOT NULL " +
+                        "WHERE p.kind = ? AND p.name = ? AND p.whole = ? AND p.passed IS NOT NULL " +
                         "ORDER BY (k.slot = ?) DESC, k.ended_at DESC, k.id LIMIT 1",
                     kind,
                     name,
-                    fingerprint,
+                    whole,
                     slot,
                 ) {
                     val verdict = if (it.getBoolean(1)) CheckVerdict.PASSED else CheckVerdict.FAILED
                     LastCheck(verdict, it.getObject(2, UUID::class.java), it.getString(3))
                 }.singleOrNull() ?: LastCheck(CheckVerdict.MISSING)
         }
+    }
 
     /**
      * Deletes the runs and the differences of the checks that ended before [until]; they have rows of the cases. A check
