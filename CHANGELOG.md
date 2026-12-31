@@ -22,9 +22,11 @@ outside this repo could notice is in.
   `METADATA_STRICT_SWAP=false` there is no report and no such warning. More in the
   [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
-  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts or in their cases, and `GET
-  /automation/checks/{checkId}` says which passed and how the others differ. Every read, write and question to an LLM is answered from
-  the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
+  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts, in their cases or in
+  the compiler that built them, and `GET
+  /automation/checks/{checkId}` says which passed and how the others differ. So after an update of the compiler `withoutCases`
+  names every recipe and workflow that has no case, and `ttrp checks` does not end with 0 until each has one. Every read, write and
+  question to an LLM is answered from the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
   is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and
   `checks.maxFileBytes`. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would take a check's run for one
   that nobody ends. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
@@ -39,7 +41,8 @@ outside this repo could notice is in.
   **An entity or an attribute that is bound to two different things is no longer read.** Until now one of the bindings counted, without a
   word. A query of such an entity is refused with `entity_unmapped`, and such an attribute is an unknown column. The load warns of both,
   and where two packages declare the table of a binding. **Before the update,** look for `meta/binding-ambiguous` in the issues of
-  `/status` on a test estate, and keep one binding. More in the [reference](docs/reference/units/metadata.md#model-loading).
+  `/status` on a test estate that runs `metadata` 0.20.0, and keep one binding. More in the
+  [reference](docs/reference/units/metadata.md#model-loading).
 - **`automation`: a client is sent the result of its run.** A `callback` in a request was only recorded; now the result goes to its address
   when the run has ended, as a `webhook` or as a message to a Camunda 7 process (`callback_format`). It comes at least once, with the same
   `X-Ttr-Delivery` each time, and is tried for `callbacks.windowHours` (24). **An address with a query is now refused**, `422
