@@ -1162,7 +1162,8 @@ class AdmissionSpec :
                 r.rig.execute(
                     "UPDATE automation.admission_refusals SET at = now() - interval '2 days' WHERE request_id IS NULL",
                 )
-                AdmissionRefusals(r.rig.db).purge(Instant.now().minusSeconds(86_400)) shouldBe 2
+                val refusals = AdmissionRefusals(r.rig.db)
+                r.rig.db.readCommitted { refusals.purge(it, Instant.now().minusSeconds(86_400)) } shouldBe 2
                 r.refused().size shouldBe 1
             }
         }

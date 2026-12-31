@@ -420,7 +420,6 @@ fun Application.module(
             automation.version,
         )
     val refusals = AdmissionRefusals(db.getDataSource())
-    val protocolHistory = Duration.ofDays(automation.retention.protocolDays)
     val queryStep =
         QueryStep(
             served,
@@ -451,7 +450,7 @@ fun Application.module(
                 "waiting runs" to { ledger.failWaitingRuns() },
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
-                "refused requests" to { refusals.purge(clock.instant().minus(protocolHistory)) },
+                "refused requests" to { protocols.whenItStands(refusals::purge) },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
                 // The last one: it may take seconds.
                 "protocols" to { protocols.pass() },

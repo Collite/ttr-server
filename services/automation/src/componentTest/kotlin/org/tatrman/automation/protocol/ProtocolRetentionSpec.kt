@@ -59,6 +59,7 @@ import org.tatrman.automation.ledger.RunStatus
 import org.tatrman.automation.ledger.Runs
 import org.tatrman.automation.runner.PartsDoor
 import org.tatrman.automation.staging.LocalStagingStore
+import org.tatrman.automation.workflow.AdmissionRefusals
 import org.tatrman.automation.workflow.Decisions
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.Instances
@@ -648,6 +649,29 @@ class ProtocolRetentionSpec :
                 pass.get(20, TimeUnit.SECONDS) shouldBe 0
             }
             entries(run) shouldBe 1
+        }
+
+        "a refused request goes by the same number, and by none that does not stand" {
+            fun refused(at: Instant) =
+                execute(
+                    "INSERT INTO automation.admission_refusals (principal, code, at) VALUES ('maya', 'bad-request', ?)",
+                    at.atOffset(ZoneOffset.UTC),
+                )
+            refused(ended)
+            refused(ended.plus(1, ChronoUnit.MICROS))
+
+            fun ProtocolRetention.refusals(): Int = whenItStands(AdmissionRefusals(db)::purge)
+            standing()
+            ran(ended.plus(Duration.ofDays(5)))
+            val four = ProtocolRetention(db, clock, 4).also { it.begin() }
+            withClue("a wrong number, from its first moment") { four.refusals() shouldBe 0 }
+            val right = ProtocolRetention(db, clock, DAYS).also { it.begin() }
+            ran(over.minus(1, ChronoUnit.MICROS))
+            withClue("a replica with the wrong one that stayed") { four.refusals() shouldBe 0 }
+            right.refusals() shouldBe 0
+            ran(over)
+            right.refusals() shouldBe 1
+            right.refusals() shouldBe 0
         }
 
         "while a roll has two numbers no replica deletes by the one that is not the ledger's" {

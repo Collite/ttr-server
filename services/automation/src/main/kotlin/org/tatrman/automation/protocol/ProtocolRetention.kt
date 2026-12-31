@@ -111,6 +111,16 @@ class ProtocolRetention(
         return deleted
     }
 
+    /**
+     * For what is no protocol and is kept as long as one: [delete] gets the time before which it is over, in the
+     * transaction that has asked for the ledger's number. While this replica's number does not stand there, nothing is
+     * deleted.
+     */
+    fun whenItStands(delete: (Connection, Instant) -> Int): Int {
+        val now = now()
+        return db.readCommitted { c -> if (stands(c, now)) delete(c, now.minus(Duration.ofDays(days))) else 0 }
+    }
+
     /** The runs whose time is over and whose protocol is still there. */
     fun due(): Long = due(now())
 
@@ -150,9 +160,7 @@ class ProtocolRetention(
         var runs = emptyList<UUID>()
         try {
             db.readCommitted { c ->
-                // A number that is being changed is waited for, and until the end of the portion none is changed.
-                val kept = kept(c, "FOR SHARE")
-                if (kept == null || kept.days != days || !kept.stands(now)) return@readCommitted
+                if (!stands(c, now)) return@readCommitted
                 runs =
                     c.query(
                         "SELECT r.id FROM automation.runs r WHERE $DUE ORDER BY r.ended_at, r.id LIMIT $PORTION " +
@@ -184,6 +192,18 @@ class ProtocolRetention(
             days,
             now.utc(),
         )
+    }
+
+    /**
+     * Whether this replica's number is the ledger's and may delete. A number that is being changed is waited for, and
+     * until the end of the transaction none is changed.
+     */
+    private fun stands(
+        c: Connection,
+        now: Instant,
+    ): Boolean {
+        val kept = kept(c, "FOR SHARE")
+        return kept != null && kept.days == days && kept.stands(now)
     }
 
     private fun kept(
