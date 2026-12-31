@@ -53,10 +53,17 @@ its end.
 - **The statements of one write come from one model.** `UnparseFromRelNode` names its model in `model_name`. The worker sends that
   name with the other rows of the write, and metadata is asked once for all of them. When translate has another model by then, the
   answer is `UNAVAILABLE` and the write is refused before anything is sent to the database.
+  **Update the workers before translate.** A worker of an earlier version does not send the name, so metadata is asked for each row:
+  the statements of 9,999 rows then take 2 seconds and not 1.
 - **While metadata still parses the stored queries of a new model,** translate goes on with the one it has (more below). A call is
   refused with `UNAVAILABLE` when the new model leads a table of its plan to another place, or when one of the two does not have the
   table. The call may come again. **A statement over a table that only the new model has** is answered as over any unknown table
   until then, `METADATA_UNPARSED_LIMIT_SECONDS` at the longest: the model that is held cannot read it.
+- **What it costs.** Asking metadata adds 0.3 to 0.9 ms to the translation of a question, and 1.2 to 2.6 ms when ten callers ask
+  at once; a large write takes about as long as without it. This was measured on a laptop, without a network between the services.
+  One replica with one processor translates a third to a half fewer questions in a second than it would without asking. **With
+  many callers, give translate another replica.** Each caller keeps its connection to one replica, so `query` and the workers can
+  share the load between two of them, and one `query` alone cannot.
 
 **The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
 refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.

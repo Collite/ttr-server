@@ -39,8 +39,11 @@ outside this repo could notice is in.
     `worker_execution_failed`. Nothing has been sent to the database, so the request may come again.
     `automation` says of a step that ended so: "the question could not be translated just now; it can be asked again".
   - **All rows of one write are written from one model.** For this `UnparseRequest` and `UnparseResponse` have the new field `model_name`.
-  - **Update `worker-postgres` and `worker-mssql` first, or together with `translate`:** for an older worker `translate` asks `metadata` for
-    each row of a write.
+  - **What it costs.** The translation of a question takes 0.3 to 0.9 ms longer, and 1.2 to 2.6 ms when ten callers ask at once (on a
+    laptop, without a network). One replica of `translate` with one processor translates a third to a half fewer questions in a second:
+    with many callers give it another one.
+  - **Update `worker-postgres` and `worker-mssql` before `translate`.** For an older worker `translate` asks `metadata` for each row of a
+    write: the statements of 9,999 rows then take 2 seconds and not 1.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
