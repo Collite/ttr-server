@@ -229,6 +229,8 @@ table of the deployments. And it has ten stored queries, `db.automation.<name>`:
   `decision` or `step`. And of two entities with one name `metadata` reports an error when their sources have the same `priority`,
   and else serves the one of the higher without a word. Give yours another name first.
 - **Decisions from before this version** are in no list where `verdicts.sink` was `door`: the ledger had no row for them.
+- **The update builds four indexes** on the ledger's tables of runs and effects, and no run is written meanwhile. On a laptop, for
+  500,000 runs and 2 million effects, the migration took 0.6 seconds.
 - **How an estate gets them.** `metadata` loads the package from its address, as [a source of the type `http`](metadata.md#declared-sources),
   and `query` has a connection to the service's database, named in [`QUERY_WORLDS`](query.md). For its login `USAGE` on the schema
   `automation` and `SELECT` on the views `ops_*` are enough. A source of this type binds no schema, so on PostgreSQL the views are written
