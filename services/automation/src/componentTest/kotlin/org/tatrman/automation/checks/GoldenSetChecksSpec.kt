@@ -62,8 +62,7 @@ class GoldenSetChecksSpec :
             block(it)
         }
 
-        fun CheckRig.measured(vararg pieces: String): List<JsonObject> =
-            checked(*pieces, slot = CheckRig.SLOT).scores()
+        fun CheckRig.measured(vararg pieces: String): List<JsonObject> = checked(*pieces, slot = CheckRig.SLOT).scores()
 
         "a call that is named is measured, and stands among the scores with the checksum of its set" {
             changed.withCases(CALL, REMARK_TYPE, wait("one"), wait("two"), thanks("three"), of = RECIPE)
@@ -74,7 +73,10 @@ class GoldenSetChecksSpec :
                     score.text("llmCall") shouldBe REMARK_TYPE
                     score.text("goldenSet") shouldBe changed.sum(RECIPE)
                     score.text("fingerprint") shouldBe changed.fingerprint(REMARK_TYPE)
-                    score.text("form") shouldBe rig.gateway.asked.first().form
+                    score.text("form") shouldBe
+                        rig.gateway.asked
+                            .first()
+                            .form
                     listOf("cases", "right").map { score.getValue(it) } shouldBe listOf(3, 2).map(::JsonPrimitive)
                     val wrong = score.getValue("wrong").jsonArray.map { it.jsonObject.text("case") }
                     wrong shouldBe listOf("three")
@@ -185,7 +187,12 @@ class GoldenSetChecksSpec :
                 rig { rig ->
                     val answer = rig.checked("recipe:$RECIPE", slot = CheckRig.SLOT)
                     withClue("$answer") {
-                        val case = answer.getValue("cases").jsonArray.single().jsonObject
+                        val case =
+                            answer
+                                .getValue("cases")
+                                .jsonArray
+                                .single()
+                                .jsonObject
                         case.getValue("passed") shouldBe JsonPrimitive(false)
                         case.text("reason") shouldContain SET
                         case.text("reason") shouldContain "line 2"
@@ -250,10 +257,14 @@ class GoldenSetChecksSpec :
             rig { rig ->
                 rig.gateway.stays(Duration.ofSeconds(30))
                 id = rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
-                await("the first text is asked") { rig.gateway.asked.firstOrNull() }
+                await("the first text is asked") { Unit.takeIf { rig.gateway.asked.isNotEmpty() } }
             }
             rig(name = "r1") { rig ->
-                rig.done(id).scores().single().right() shouldBe 2
+                rig
+                    .done(id)
+                    .scores()
+                    .single()
+                    .right() shouldBe 2
                 rig.gateway.asked shouldHaveSize 2
             }
         }
@@ -310,6 +321,7 @@ class GoldenSetChecksSpec :
             rig(start = false) { rig ->
                 rig.gateway.stays(Duration.ofSeconds(6), HOLD)
                 rig.checks.ask(WorkflowRig.CALLER, CheckRig.SLOT, listOf("$CALL:$REMARK_TYPE"))
+
                 fun states() =
                     rig.replica.rig.rows("SELECT state FROM automation.check_items ORDER BY seq") { it.getString(1) }
                 states() shouldHaveSize 2
@@ -337,7 +349,11 @@ class GoldenSetChecksSpec :
                 } finally {
                     rig.replica.rig.execute("ALTER TABLE automation.check_items RENAME COLUMN away TO outcome")
                 }
-                rig.done(id).scores().single().right() shouldBe 1
+                rig
+                    .done(id)
+                    .scores()
+                    .single()
+                    .right() shouldBe 1
                 rig.gateway.asked shouldHaveSize 1
             }
         }
@@ -366,7 +382,9 @@ class GoldenSetChecksSpec :
                     score.right() shouldBe 0
                     "$score" shouldNotContain MARKED
                 }
-                rig.gateway.asked.first().body shouldContain MARKED
+                rig.gateway.asked
+                    .first()
+                    .body shouldContain MARKED
                 for (table in listOf("checks", "check_pieces", "check_items")) {
                     val sql = "SELECT to_jsonb(t)::text FROM automation.$table t"
                     val rows = rig.replica.rig.rows(sql) { it.getString(1) }

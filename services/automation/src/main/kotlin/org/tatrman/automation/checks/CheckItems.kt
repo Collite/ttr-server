@@ -88,7 +88,11 @@ internal class CheckItems(
         fun CheckItems.onlyIn(
             here: Map<Test, String>,
             there: Map<Test, String>,
-        ) = here.filterValues { it !in there.values }.keys.flatMap { items(held(c, it)) }.map { it.piece }
+        ) = here
+            .filterValues { it !in there.values }
+            .keys
+            .flatMap { items(held(c, it)) }
+            .map { it.piece }
         return (onlyIn(now, before) + main.onlyIn(before, now).flatMap { pieces.named(it.name) }).toSet()
     }
 

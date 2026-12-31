@@ -179,6 +179,7 @@ class GoldenScoreSpec :
                 loaded("llm_schemas") {
                     it
                         .replace("{ remark: text, block: int }", "{ block: int, remark: text, note: text }")
+                        .replace("column block { type: int }] }", "column block { type: int }, $NOTE] }")
                         .replace("order block {block}: {remark}", "order block {block}: {remark} ({note})")
                 }
             StandInGateway().use { gateway ->
@@ -521,7 +522,12 @@ class GoldenScoreSpec :
         "a NUL in the name of a case is left out, for the ledger takes none" {
             StandInGateway().use { gateway ->
                 gateway.answering = { type("no_request") }
-                val wrong = gateway.score(listOf(remark("a\u0000b", "please wait", "hold"))).measured().wrong.single()
+                val wrong =
+                    gateway
+                        .score(listOf(remark("a\u0000b", "please wait", "hold")))
+                        .measured()
+                        .wrong
+                        .single()
                 wrong["case"] shouldBe JsonPrimitive("ab")
                 val none = gateway.score(listOf(remark("a\u0000b", "please wait", "wait"))).missing()
                 none.reason shouldContain "the case ab:"
@@ -557,7 +563,11 @@ class GoldenScoreSpec :
                 val set = List(3) { remark("$it", "text $it", "hold") }
                 gateway.score(set, atOnce = 1).measured().models shouldContainExactly listOf("large-1", "small-7")
                 gateway.answering = { type("hold") }
-                gateway.score(set).measured().models.shouldBeEmpty()
+                gateway
+                    .score(set)
+                    .measured()
+                    .models
+                    .shouldBeEmpty()
             }
         }
 
@@ -692,6 +702,7 @@ private val CHECK = UUID.fromString("3b0f9f0e-51f7-4f5a-8a51-0b0e0a4d6f10")
 private val OTHER = "sha256:" + "6".repeat(64)
 private val QUICK: Duration = Duration.ofMillis(400)
 private const val BLOCK = """{"block": 1}"""
+private const val NOTE = "def column note { type: text, optional: true }"
 private val CANCEL = row("""{"change": {"template": "cancel", "params": {}}}""")
 
 private fun AskedLlmCall.with(
@@ -718,7 +729,14 @@ private fun loaded(
 /** With the recipe's schema of the same call in another order. */
 private fun Bundle.withOtherForm() =
     withRecipe(pieces.getValue(RECIPE).manifest) { call ->
-        call.copy(schema = JsonObject(call.schema.entries.reversed().associate { it.key to it.value }))
+        call.copy(
+            schema =
+                JsonObject(
+                    call.schema.entries
+                        .reversed()
+                        .associate { it.key to it.value },
+                ),
+        )
     }
 
 /** With another call of the same name in the recipe. */

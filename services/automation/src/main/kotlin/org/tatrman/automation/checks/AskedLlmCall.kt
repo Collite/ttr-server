@@ -42,7 +42,10 @@ internal class AskedLlmCall private constructor(
     val fields: Map<String, LlmField> = call.fields.associate { it.name to checkNotNull(call.field(it)) }
 
     /** The parameter that the text of a golden case is: the first text that the call declares. Null when it has none. */
-    val ofText: String? = call.input.params.firstOrNull { it.type == "text" }?.name
+    val ofText: String? =
+        call.input.params
+            .firstOrNull { it.type == "text" }
+            ?.name
 
     /** The question that a run would ask with [values] for the parameters. */
     fun about(values: Map<String, BoundValue>): TypingAsk {

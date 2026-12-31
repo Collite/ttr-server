@@ -200,7 +200,7 @@ object CheckingReplica {
                 Pause(service),
             )
         engine.start()
-        Checks(service, bundles, engine, performers, config).start()
+        Checks(service, bundles, engine, performers, config, LedgerBundles(), golden = null).start()
         Thread.sleep(Long.MAX_VALUE)
     }
 }

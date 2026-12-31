@@ -81,7 +81,9 @@ internal class GoldenQuestion(
 
     private fun parameters(): Map<String, BoundValue> {
         val text = call.ofText ?: refuse("the call has no parameter of the type `text`, so no text can be asked about")
-        val types = call.call.input.params.associate { it.name to it.type }
+        val types =
+            call.call.input.params
+                .associate { it.name to it.type }
         val given = case.parameters.keys
         if (text in given) refuse("`$text` is what `text:` holds, and it stands under `parameters:` too")
         if ((given - types.keys).isNotEmpty()) {
@@ -216,7 +218,11 @@ internal class GoldenQuestion(
             when (of) {
                 is JsonObject -> of.mapValues { byValue(it.value) }
                 is JsonPrimitive ->
-                    of.takeUnless { it.isString }?.content?.toBigDecimalOrNull()?.stripTrailingZeros() ?: of
+                    of
+                        .takeUnless { it.isString }
+                        ?.content
+                        ?.toBigDecimalOrNull()
+                        ?.stripTrailingZeros() ?: of
                 is JsonArray -> of
             }
     }

@@ -283,7 +283,10 @@ class Checks(
         // Without a score a call has neither passed nor failed.
         if (item.problem == null || item.set != null) null else false,
         item.problem,
-        item.set?.cases?.takeIf { item.problem != null }?.let { "${ScoreRuns.cases(it)}" },
+        item.set
+            ?.cases
+            ?.takeIf { item.problem != null }
+            ?.let { "${ScoreRuns.cases(it)}" },
     )
 
     /** What the check [id] has come to; null when there is none. For whoever may read every check. */
