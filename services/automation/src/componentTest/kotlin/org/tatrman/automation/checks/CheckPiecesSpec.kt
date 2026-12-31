@@ -56,6 +56,9 @@ class CheckPiecesSpec :
             block(it)
         }
 
+        fun JsonObject.names(field: String): List<String> =
+            getValue(field).jsonArray.map { it.jsonPrimitive.content }
+
         /** What a check of the preview finds by itself. */
         fun found(compared: Boolean = true): List<String> {
             lateinit var pieces: List<String>
@@ -155,12 +158,14 @@ class CheckPiecesSpec :
                 val answer = rig.checked(slot = CheckRig.SLOT)
                 withClue("$answer") {
                     answer.getValue("cases").jsonArray.shouldBeEmpty()
-                    answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
-                        listOf("job:try_block", "recipe:one_of_a_set", "workflow:write_once")
+                    val three = listOf("job:try_block", "recipe:one_of_a_set", "workflow:write_once")
+                    answer.names("withoutCases") shouldBe three
+                    answer.names("notRead") shouldBe three
                 }
                 withClue("pieces that are named are looked at alone") {
-                    rig.checked("workflow:write_release", slot = CheckRig.SLOT).pieces() shouldBe
-                        listOf("workflow:write_release")
+                    val named = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                    named.names("withoutCases") shouldBe listOf("workflow:write_release")
+                    named.names("notRead").shouldBeEmpty()
                 }
             }
         }
@@ -182,6 +187,26 @@ class CheckPiecesSpec :
                         )
                     answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
                         listOf("workflow:write_once")
+                }
+            }
+        }
+
+        "beside a piece that is not read, one that only has no case is not taken for such" {
+            changed.declares("write_once", "schemaVersion", JsonPrimitive(6))
+            changed.changed("workflow", "write_release")
+            changed.withCases("workflow", "write_release", released())
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.passed() shouldBe mapOf("released" to JsonPrimitive(true))
+                    answer.names("withoutCases") shouldBe
+                        listOf(
+                            "workflow:release_lines",
+                            "workflow:release_lines_inside",
+                            "workflow:write_inside",
+                            "workflow:write_once",
+                        )
+                    answer.names("notRead") shouldBe listOf("workflow:write_once")
                 }
             }
         }

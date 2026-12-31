@@ -308,23 +308,24 @@ class Checks(
                     ),
                 ),
             )
-            put(
-                "withoutCases",
-                JsonArray(
-                    c
-                        .query(
-                            "SELECT kind, name FROM automation.check_pieces WHERE check_id = ? AND NOT has_cases " +
-                                "UNION SELECT split_part(u.value, ':', 1), substr(u.value, strpos(u.value, ':') + 1) " +
-                                "FROM automation.checks k, jsonb_array_elements_text(k.unread) u WHERE k.id = ?",
-                            id,
-                            id,
-                        ) { PieceName(it.getString(1), it.getString(2)) }
-                        .sorted()
-                        .map { JsonPrimitive("$it") },
-                ),
-            )
+            val without =
+                c.query(
+                    "SELECT kind, name FROM automation.check_pieces WHERE check_id = ? AND NOT has_cases",
+                    id,
+                ) { PieceName(it.getString(1), it.getString(2)) }
+            val notRead =
+                c.query(
+                    "SELECT u.value FROM automation.checks k, jsonb_array_elements_text(k.unread) u WHERE k.id = ?",
+                    id,
+                ) { it.getString(1).run { PieceName(substringBefore(':'), substringAfter(':')) } }
+            // In both: who knows the first alone must not take the check for a passed one.
+            put("withoutCases", names(without + notRead))
+            put("notRead", names(notRead))
             put("scores", JsonArray(emptyList()))
         }
+
+    private fun names(pieces: List<PieceName>) =
+        JsonArray(pieces.distinct().sorted().map { JsonPrimitive("$it") })
 
     private fun case(row: ResultSet): JsonObject =
         buildJsonObject {
