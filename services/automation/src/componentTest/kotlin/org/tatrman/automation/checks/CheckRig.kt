@@ -23,6 +23,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.CallerVerifier
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.readCommitted
+import org.tatrman.automation.ledger.LedgerBundles
 import org.tatrman.automation.llm.StandInGateway
 import org.tatrman.automation.runner.Door
 import org.tatrman.automation.runner.DoorCall
@@ -142,7 +143,16 @@ class CheckRig(
             checking = answers,
             admissionOf = admissionOf?.invoke(live) ?: { EveryClient(ServedWorkflows(it, live, answers)) },
         )
-    val checks = Checks(replica.rig.service, replica.bundles, replica.rig.engine, answers, config)
+    val checks =
+        Checks(
+            replica.rig.service,
+            replica.bundles,
+            replica.rig.engine,
+            answers,
+            config,
+            LedgerBundles(),
+            GoldenScore(gateway.client, 4, 3, config),
+        )
 
     init {
         if (served) replica.refresh()

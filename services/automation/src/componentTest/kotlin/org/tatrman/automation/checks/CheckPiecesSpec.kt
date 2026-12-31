@@ -43,9 +43,10 @@ class CheckPiecesSpec :
             OwnStores.clear()
         }
 
-        /** The pieces that a check of the preview was of, with a case or without. */
+        /** The pieces that a check of the preview was of, with a case or a golden set, or without. */
         fun JsonObject.pieces(): List<String> =
             getValue("cases").jsonArray.map { it.jsonObject.text("piece") }.distinct() +
+                getValue("scores").jsonArray.map { "llm_call:${it.jsonObject.text("llmCall")}" }.distinct() +
                 getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content }
 
         fun preview(

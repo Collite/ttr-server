@@ -23,6 +23,11 @@ outside this repo could notice is in.
   is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and
   `checks.maxFileBytes`. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would take a check's run for one
   that nobody ends. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
+- **`automation`: a check measures how an LLM call does on its golden set.** It asks an LLM about every text of the set as a run would, and
+  `scores` of the check says how many were answered as expected and what was wrong with the others, without any text of the set. The
+  texts go to a model that an approved call asks already, and to another one only when the check names the call. New settings:
+  `checks.maxScoreCases`, `checks.scoreTimeout` and `checks.scorePerMinute`. More in the
+  [reference](docs/reference/units/automation.md#the-golden-set-of-an-llm-call).
 - **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
   `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
   entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
