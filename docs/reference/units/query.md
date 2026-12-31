@@ -69,23 +69,24 @@ for this one now; nothing has run". Send it again a little later.
 - **What is not counted:** a smaller request, the rows of an answer, and a large question that goes to `translate` directly.
 
 <a id="large-calls-at-the-same-time"></a>
-**Large calls at the same time.** Send at most four large reads at once, and large writes one after the other. With the charts' values
-four large reads at once are answered. Of eight at once most fail, and mostly together: in eight tries all eight were answered twice,
-five once, and one or none five times. After such a failure send fewer at a time. Measured in two runs on a laptop,
-with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each. A read had 9,999 rows and
-33 MB, a write 9,999 rows, about 14 MB sent and 10 MB answered:
+**Large calls at the same time.** Send at most four large reads at once, and send a large write again when it is
+[refused for want of room](#room-for-large-requests). With the charts' values four large reads at once are answered. Of eight at once
+most fail, and mostly together: in eight tries seven of the eight were answered twice, six once, and one or none five times. After such
+a failure send fewer at a time. Of writes of 14 MB one is taken at a time, and the others are refused until it is done. Measured in two
+runs on a laptop, with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each, and 33 percent
+of it for the heap of `dispatch`. A read had 9,999 rows and 33 MB, a write 9,999 rows, about 14 MB sent and 10 MB answered. A refused
+write was sent again for up to 120 seconds, after 0.2 seconds and then after twice as long each time, as `automation` does it:
 
 | At the same time | Answered |
 |---|---|
 | four reads, half of the tries beside one write | 32 of 32 |
-| eight reads, half of the tries beside one write | 25 of 64 |
+| eight reads, half of the tries beside one write | 24 of 64 |
 | one write beside four or eight reads | 8 of 8 |
-| four or eight writes, with some reads beside them | 1 of 24 |
+| four writes, with some reads beside them | 8 of 8, the last after 64 seconds |
+| eight writes, with some reads beside them | 10 of 16, the last after 115 seconds; the other six were refused each time |
 
-Two or three writes at once, five to seven reads, more pods and more memory were not measured. The failed reads had
-`worker_stream_failed` or `query_failed`, most of the failed writes `query_unavailable`, and a few a gRPC status. A failed write said so
-after 7 to 100 seconds; one that ran beside reads alone took 12 to 18. None of the failed writes left a row, but a gRPC status does not
-say so: read the rows back before you send such a write again.
+Five to seven reads at once, more pods and more memory were not measured. The failed reads had `worker_stream_failed` or `query_failed`.
+A write took 12 to 18 seconds once it was taken. None of the refused writes left a row.
 
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first

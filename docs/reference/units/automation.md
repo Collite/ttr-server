@@ -1348,13 +1348,14 @@ names the size, as `a message of 40000123 bytes is over the limit of 33554432 by
     sample recipe has, 51 columns together; four reads of 9,999 rows and about 33 MB each at the same time; and those four reads beside the
     widest write. It was measured in the services' images on arm64, with one CPU for each, a PostgreSQL database beside them and one
     caller, which sent what `automation` sends; `automation` itself was not part of it. With more callers at the same time most of eight
-    such reads failed, and nearly all of four or more large writes; two or three were not measured:
+    such reads failed. Of large writes `query` takes as many as it has [room for](query.md#room-for-large-requests), and a step sends a
+    refused one again: four of 14 MB at once were all written, within 64 seconds, and of eight five within the 120 seconds of a step:
     [the figures](query.md#large-calls-at-the-same-time).
   - **What sends large calls at the same time.** One replica sends the large writes of its decisions one after the other, for it makes
     [one large decision at a time](#large-decisions). Several replicas do not wait for each other, and the `call`s of queries are not held
     apart in one replica either. So with several replicas, or with workflows that read much by a `call`, start the large ones at
     different times.
-  - **Many large steps at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
+  - **Many large reads at once can end a pod of `query` or `worker-postgres`,** and with it every call that is under way there. By default
     Java lets the buffers outside the heap grow as large as the heap, and with a share of 50 percent the two together can reach the memory
     limit. With the smaller heap before, single calls failed instead.
   - **What their pods hold.** Up to about 180 MiB after the start, up to about 900 MiB under the widest steps, and up to about 680 MiB
