@@ -239,6 +239,9 @@ class LedgerBundles :
                           AND NOT EXISTS (SELECT 1 FROM automation.served_bundles s WHERE s.bundle_id = b.id)
                           AND NOT EXISTS (SELECT 1 FROM automation.runs r WHERE r.bundle_id = b.id AND r.sealed_at IS NULL)
                           AND NOT EXISTS (SELECT 1 FROM automation.runs r WHERE r.bundle = b.id AND r.ended_at IS NULL)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM automation.checks c WHERE c.bundle_id = b.id AND c.state = 'running'
+                          )
                         RETURNING f.bundle_id
                     )
                     SELECT DISTINCT bundle_id FROM gone

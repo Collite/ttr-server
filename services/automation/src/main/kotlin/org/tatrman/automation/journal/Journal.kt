@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.ledger.RUN_KIND_CHECK
 import org.tatrman.automation.workflow.Counting
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
@@ -61,7 +62,9 @@ internal fun lockRun(
     c.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
     return c
         .query(
-            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run, " +
+            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, " +
+                // A check's writes are performed: what answers them is the golden case.
+                "dry_run AND kind <> '$RUN_KIND_CHECK', " +
                 "floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::text, " +
                 "cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ?",
             run,

@@ -41,7 +41,7 @@ class ServicePerformers(
     /** What the sets that one expression reads may hold in the heap. */
     private val maxHeldBytes: Long = Long.MAX_VALUE,
     /** Null where no LLM gateway is set up. */
-    typist: Typist? = null,
+    typist: Typists? = null,
 ) : Performers by ValuePerformers {
     private val llm = typist?.let { LlmStep(it, queries.staging) }
 
@@ -194,13 +194,9 @@ class ServicePerformers(
 }
 
 /** The tag a value of each type travels under at the door. */
-internal fun argument(
-    reference: Reference,
-    value: JsonElement,
-): BoundValue {
-    val type = checkNotNull(reference.type)
-    val tag =
-        when (type) {
+internal val ValueType.tag: String
+    get() =
+        when (this) {
             ValueType.INTEGER -> "int"
             ValueType.NUMBER -> "decimal"
             ValueType.FLOAT -> "float"
@@ -209,8 +205,11 @@ internal fun argument(
             ValueType.DATE -> "date"
             ValueType.TIME -> "timestamp"
         }
-    return BoundValue(tag, ValuePerformers.bound(reference, value).value)
-}
+
+internal fun argument(
+    reference: Reference,
+    value: JsonElement,
+): BoundValue = BoundValue(checkNotNull(reference.type).tag, ValuePerformers.bound(reference, value).value)
 
 internal fun StepAnswer.saying(
     name: String,

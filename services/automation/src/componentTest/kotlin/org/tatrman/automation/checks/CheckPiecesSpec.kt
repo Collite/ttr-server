@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.automation.checks
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.automation.api.RequestErrorCode
+import org.tatrman.automation.api.RequestRefused
+import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.identity.Caller
+import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.workflow.Changes
+import org.tatrman.automation.workflow.WorkflowRig
+import org.tatrman.automation.workflow.text
+import java.nio.file.Path
+
+/** Which pieces a check is of: what a preview changed, what uses that, and what somebody names. */
+class CheckPiecesSpec :
+    StringSpec({
+        val realm = TestRealm()
+        afterSpec { realm.close() }
+        val maya = checkNotNull(Caller.of(realm.person("maya", listOf(Changes.REFRESHER))))
+
+        lateinit var main: Path
+        lateinit var changed: Path
+        beforeEach {
+            WorkflowRig.reset()
+            main = WorkflowBundles.compiledNow()
+            changed = WorkflowBundles.compiledNow()
+        }
+        afterEach {
+            listOf(main, changed).forEach { it.toFile().deleteRecursively() }
+            OwnStores.clear()
+        }
+
+        /** The pieces that a check of the preview was of, with a case or without. */
+        fun JsonObject.pieces(): List<String> =
+            getValue("cases").jsonArray.map { it.jsonObject.text("piece") }.distinct() +
+                getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content }
+
+        fun preview(
+            compared: Boolean = true,
+            block: (CheckRig) -> Unit,
+        ) = CheckRig(main, changed, compared = compared).use {
+            it.preview(maya)
+            block(it)
+        }
+
+        /** What a check of the preview finds by itself. */
+        fun found(compared: Boolean = true): List<String> {
+            lateinit var pieces: List<String>
+            preview(compared) { pieces = it.checked(slot = CheckRig.SLOT).pieces() }
+            return pieces
+        }
+
+        "a changed recipe is checked, and every workflow that decides by it" {
+            changed.changed("recipe", "still_blocked")
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "recipe:still_blocked",
+                    "workflow:decide_state",
+                    "workflow:decide_twice",
+                    "workflow:judge_each",
+                    "workflow:one_of_a_set",
+                    "workflow:try_block",
+                )
+        }
+
+        "a changed workflow is checked with those that run it, to any depth" {
+            changed.changed("workflow", "write_release")
+            // release_lines runs it, and release_lines_inside runs that one.
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "workflow:write_release",
+                    "workflow:write_inside",
+                    "workflow:release_lines",
+                    "workflow:release_lines_inside",
+                )
+        }
+
+        "a parameter's new value is a change, though no text has moved" {
+            changed.changedParameter()
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "recipe:release_payment_block",
+                    "workflow:decide_payment",
+                    "workflow:release_blocked_order",
+                    "workflow:release_order",
+                )
+        }
+
+        "a changed rule set reaches the recipes that use it, and what uses them" {
+            changed.changed("rule_set", "overdue_invoice")
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "recipe:release_payment_block",
+                    "workflow:decide_payment",
+                    "workflow:release_blocked_order",
+                    "workflow:release_order",
+                )
+        }
+
+        "a changed LLM call is among them, and stands without a case while it has no golden set" {
+            changed.changed("llm_call", "block_wish")
+            preview(compared = false) { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.getValue("cases").jsonArray.shouldBeEmpty()
+                    val without = answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content }
+                    without shouldContainExactlyInAnyOrder
+                        listOf("llm_call:block_wish", "recipe:wish_block", "workflow:decide_wish")
+                }
+                rig.gateway.asked.shouldBeEmpty()
+            }
+        }
+
+        "a new piece is a change, and one that is gone is none" {
+            main
+                .resolve("automation/still_blocked")
+                .toFile()
+                .deleteRecursively()
+            for (user in listOf("decide_state", "decide_twice", "judge_each", "one_of_a_set", "try_block")) {
+                main.resolve("automation/$user").toFile().deleteRecursively()
+            }
+            changed.resolve("automation/write_once").toFile().deleteRecursively()
+            found() shouldContainExactlyInAnyOrder
+                listOf(
+                    "recipe:still_blocked",
+                    "workflow:decide_state",
+                    "workflow:decide_twice",
+                    "workflow:judge_each",
+                    "workflow:one_of_a_set",
+                    "workflow:try_block",
+                )
+        }
+
+        "without a change there is nothing to check, on a preview and on main, and the check is done" {
+            preview { rig ->
+                for (slot in listOf(CheckRig.SLOT, "main")) {
+                    val answer = rig.checked(slot = slot)
+                    answer.text("state") shouldBe "done"
+                    answer.pieces().shouldBeEmpty()
+                }
+            }
+        }
+
+        "a piece without a case is named and has not passed, and a case counts for its own piece alone" {
+            changed.changed("workflow", "write_release")
+            changed.withCases("workflow", "write_release", released())
+            preview { rig ->
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.passed() shouldBe mapOf("released" to JsonPrimitive(true))
+                    answer.case("released").text("piece") shouldBe "workflow:write_release"
+                    val without = answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content }
+                    without shouldContainExactlyInAnyOrder
+                        listOf("workflow:write_inside", "workflow:release_lines", "workflow:release_lines_inside")
+                }
+            }
+        }
+
+        "a golden set that travels in a recipe's bundle is no case of the recipe" {
+            val set =
+                """
+                piece: { kind: llm_call, name: order_remark_type }
+                cases:
+                  - name: asks to wait
+                    text: "please wait with this one"
+                    result: { rows: [ { remark_type: hold } ] }
+                """.trimIndent()
+            changed.withFile("release_comment_block", "tests/remarks.yaml", set)
+            preview { rig ->
+                val answer = rig.checked("recipe:release_comment_block", slot = CheckRig.SLOT)
+                answer.getValue("cases").jsonArray.shouldBeEmpty()
+                answer.getValue("withoutCases").jsonArray.map { it.jsonPrimitive.content } shouldBe
+                    listOf("recipe:release_comment_block")
+                rig.gateway.asked.shouldBeEmpty()
+            }
+        }
+
+        "the cases of a piece may stand in several files, and a file of a rule set's cases is passed over" {
+            changed.withCases("workflow", "write_release", released(), file = "a.yaml")
+            changed.withCases("workflow", "write_release", released("again"), file = "b.yml")
+            changed.withFile("write_release", "tests/rules.yaml", "rules: block_state\ncases: []\n")
+            preview { rig ->
+                val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                answer.passed() shouldBe mapOf("released" to JsonPrimitive(true), "again" to JsonPrimitive(true))
+            }
+        }
+
+        "a file that cannot be read any more fails the piece, and names the file and the line" {
+            // The build refuses it; a service with another reader's rules meets it here.
+            changed.withFile(
+                "write_release",
+                "tests/cases.yaml",
+                "piece: { kind: workflow, name: write_release }\ncases:\n  - name: one\n    wish: 1\n",
+            )
+            preview { rig ->
+                val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                val case = answer.getValue("cases").jsonArray.single().jsonObject
+                withClue("$answer") {
+                    case.getValue("passed") shouldBe JsonPrimitive(false)
+                    case.text("piece") shouldBe "workflow:write_release"
+                    case.text("reason") shouldContain "tests/cases.yaml"
+                    case.text("reason") shouldContain "line 4"
+                }
+            }
+        }
+
+        "a file for a piece that the bundle does not have fails the piece whose folder holds it" {
+            changed.withCases("workflow", "write_nothing", released(), of = "write_release")
+            preview { rig ->
+                val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                val case = answer.getValue("cases").jsonArray.single().jsonObject
+                withClue("$answer") {
+                    case.getValue("passed") shouldBe JsonPrimitive(false)
+                    case.text("piece") shouldBe "workflow:write_release"
+                    case.text("case") shouldBe "tests/cases.yaml"
+                    case.text("reason") shouldContain "write_nothing"
+                }
+            }
+        }
+
+        "a case and a file over the bound are not run, and the reason names the bound" {
+            changed.withCases("workflow", "write_release", released())
+            for ((config, bound) in listOf(
+                ChecksConfig(maxCaseBytes = 50) to "checks.maxCaseBytes",
+                ChecksConfig(maxFileBytes = 50) to "checks.maxFileBytes",
+            )) {
+                WorkflowRig.reset()
+                CheckRig(main, changed, config = config).use { rig ->
+                    rig.preview(maya)
+                    val answer = rig.checked("workflow:write_release", slot = CheckRig.SLOT)
+                    val case = answer.getValue("cases").jsonArray.single().jsonObject
+                    case.getValue("passed") shouldBe JsonPrimitive(false)
+                    case.text("reason") shouldContain bound
+                    rig.runs().shouldBeEmpty()
+                }
+            }
+        }
+
+        "a named piece is checked alone; one that the slot does not have, or a slot that is not there, is refused" {
+            changed.withCases("workflow", "write_release", released())
+            preview { rig ->
+                rig.checked("workflow:write_release", slot = CheckRig.SLOT).pieces() shouldBe
+                    listOf("workflow:write_release")
+
+                fun code(
+                    piece: String,
+                    slot: String,
+                ) = shouldThrow<RequestRefused> { rig.checked(piece, slot = slot) }.code
+                // A recipe is no workflow of the same name.
+                for (piece in listOf("workflow:nobody", "recipe:write_release", "llm_call:nobody")) {
+                    code(piece, CheckRig.SLOT) shouldBe RequestErrorCode.PIECE_UNKNOWN
+                }
+                code("workflow:write_release", "model/maya/2") shouldBe RequestErrorCode.SLOT_UNKNOWN
+            }
+        }
+    })
+
+/** The case of a write that was done. */
+private fun released(name: String = "released"): JsonObject =
+    goldenCase(
+        name,
+        """{"workflow": "write_release", "key": {"block": 7}}""",
+        """{"release": {"outcome": "Returned", "code": 0, "outs": {}}}""",
+        """{"status": "done", "effects": [{"step": "release", "effect": "done_confirmed"}]}""",
+    )

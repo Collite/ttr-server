@@ -127,6 +127,12 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
   value: {{ .Values.verdicts.sink | quote }}
 - name: AUTOMATION_PAUSED
   value: {{ .Values.paused | quote }}
+- name: AUTOMATION_CALLBACKS_WINDOW_HOURS
+  value: {{ .Values.callbacks.windowHours | int64 | quote }}
+{{- with .Values.callbacks.credentials }}
+- name: AUTOMATION_CALLBACKS_CREDENTIALS
+  value: {{ join "," . | quote }}
+{{- end }}
 - name: AUTOMATION_RAW_ENABLED
   value: {{ .Values.raw.enabled | quote }}
 {{- with .Values.llm }}
@@ -151,6 +157,14 @@ incomplete values file is a diff in olymp, not a crash loop on the cluster.
 {{- with .Values.ops.pauseRoles }}
 - name: AUTOMATION_OPS_PAUSE_ROLES
   value: {{ join "," . | quote }}
+{{- end }}
+{{- with .Values.ops.checkRoles }}
+- name: AUTOMATION_OPS_CHECK_ROLES
+  value: {{ join "," . | quote }}
+- name: AUTOMATION_CHECKS_PARALLEL
+  value: {{ $.Values.checks.parallel | int64 | quote }}
+- name: AUTOMATION_CHECKS_CASE_TIMEOUT
+  value: {{ $.Values.checks.caseTimeout | quote }}
 {{- end }}
 {{- $ca := .Values.previewAuthorityCa | default dict }}
 {{- if ne (empty $ca.configMapName) (empty (or $ca.authorityKey $ca.tokenKey)) }}

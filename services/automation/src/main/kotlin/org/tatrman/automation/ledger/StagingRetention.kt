@@ -117,7 +117,7 @@ open class StagingRetention(
          */
         const val DUE =
             "(status = 'abandoned' OR CASE " +
-                "WHEN kind = '$RUN_KIND_WORKFLOW' AND sealed_at IS NULL THEN deadline <= t.lifetime " +
+                "WHEN kind IN $PIECE_RUN_KINDS_SQL AND sealed_at IS NULL THEN deadline <= t.lifetime " +
                 "WHEN kind = '$RUN_KIND_WORKFLOW' AND dry_run " +
                 "THEN started_at <= t.lifetime AND ended_at <= t.grace " +
                 "ELSE started_at <= t.lifetime OR (status = 'closed' AND ended_at <= t.grace) END)"

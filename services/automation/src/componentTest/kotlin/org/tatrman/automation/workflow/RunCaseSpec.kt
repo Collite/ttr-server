@@ -23,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.DecisionReaders
 import org.tatrman.automation.api.ON_BEHALF_OF
@@ -162,7 +163,7 @@ class RunCaseSpec :
                         authenticate(
                             AUTOMATION_AUTH,
                         ) {
-                            val readers = DecisionReaders(setOf(OPS), verifier)
+                            val readers = DecisionReaders(setOf(OPS), RoleGate({ bundles.served }, verifier))
                             caseRoutes(RunCases(rig.db, staging, most, rows), protocol, readers)
                         }
                     }
@@ -185,7 +186,7 @@ class RunCaseSpec :
         "a dry run with a read, a decision by a key, a batch and a write is a case with every answer it was given" {
             served { b ->
                 // The callback is no part of the case: its address can hold a secret.
-                val callback = """{"address": "https://shop.example/done?token=s3cret", "correlation": "c-1"}"""
+                val callback = """{"address": "https://shop.example/done/7f3a", "correlation": "c-1"}"""
                 val run = b.done(more = """$DRY, "origin": "a spec", "callback": $callback""")
                 val sealed =
                     b.rig.runs
@@ -601,7 +602,7 @@ class RunCaseSpec :
                         .result
                 }
                 b.case(trial, token = chat.token).first shouldBe refused
-                b.case(trial, token = shy, user = maya).first shouldBe unknown
+                b.case(trial, token = shy, user = maya).first shouldBe "403 client_unknown"
                 b.case(trial, token = chat.token, user = realm.person("karel", listOf(DESK))).first shouldBe unknown
                 val (status, text) = b.case(trial, token = chat.token, user = maya)
                 status shouldBe "200"

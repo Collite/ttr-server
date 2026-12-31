@@ -24,7 +24,8 @@ import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
 import org.tatrman.automation.journal.storable
-import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
+import org.tatrman.automation.ledger.PIECE_RUN_KINDS
+import org.tatrman.automation.ledger.PIECE_RUN_KINDS_SQL
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
 import org.tatrman.automation.workflow.Loops
@@ -126,6 +127,7 @@ class Sealing(
                 run,
             )
             protocol(c, run, "result", result)
+            Outbox.add(c, run)
         }
     }
 
@@ -301,7 +303,7 @@ class Sealing(
             c.query(
                 "SELECT step_path, operation, effect, effect_detail::text, " +
                     // The author of a workflow says with its `return` what a caller sees; a direct call has no author.
-                    "CASE WHEN (SELECT kind FROM automation.runs WHERE id = run_id) <> '$RUN_KIND_WORKFLOW' " +
+                    "CASE WHEN (SELECT kind FROM automation.runs WHERE id = run_id) NOT IN $PIECE_RUN_KINDS_SQL " +
                     "THEN output::text END FROM automation.effects " +
                     "WHERE run_id = ? AND write AND effect IS NOT NULL ORDER BY started_at, step_path",
                 run,
@@ -337,7 +339,7 @@ class Sealing(
             ) { row ->
                 val (subject, name) =
                     when {
-                        row.getString(8) != RUN_KIND_WORKFLOW -> row.getString(8) to row.getString(7)
+                        row.getString(8) !in PIECE_RUN_KINDS -> row.getString(8) to row.getString(7)
                         row.getString(2) == SingleRecipe.WORKFLOW -> "recipe" to row.getString(7)
                         else -> "workflow" to row.getString(2)
                     }

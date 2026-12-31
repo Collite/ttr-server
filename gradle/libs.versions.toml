@@ -24,8 +24,10 @@ tatrman-ttr-metadata      = "0.23.3"
 # SB P2 S2.0: 0.14.5 adds `ModelTable.physicalSchema` and breaks `ModelTable`'s binary signature, so the grammar
 # modules that build one work with it only from grammar 0.22.19. Never 0.14.5 with a grammar below that (SB-C9).
 # 0.15.0 adds the plan's `ProcedureCall` node; grammar 0.23.0 is cut against it.
-tatrman-ttr-translator    = "0.15.0"
-tatrman-ttr-plan-proto    = "0.15.0"
+# 0.16.0 writes a bound table's schema for PostgreSQL. No public signature changed, so grammar 0.23.3, whose POMs
+# name 0.15.0, works with it.
+tatrman-ttr-translator    = "0.16.0"
+tatrman-ttr-plan-proto    = "0.16.0"
 # SV-P1 S4 — Maven Central publishing via the Central Portal.
 vanniktech-publish        = "0.37.0"
 

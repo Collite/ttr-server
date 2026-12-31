@@ -218,6 +218,8 @@ class BundleReplica(
     /** False to serve a commit that is not taken in, as one that was stored before. */
     compared: Boolean = true,
     configured: (WorkflowConfig) -> WorkflowConfig = { it },
+    /** Who carries out the runs of a check. */
+    checking: Performers = NotBuilt,
     admissionOf: (Bundles) -> Admission = { EveryClient(ServedWorkflows(it, performers)) },
 ) : AutoCloseable {
     /** The commit the next refresh finds. */
@@ -242,7 +244,7 @@ class BundleReplica(
         )
     val rig =
         WorkflowRig(
-            ServedWorkflows(bundles, performers),
+            ServedWorkflows(bundles, performers, checking),
             configured(WorkflowConfig(name, smallBytes = smallBytes)),
             admission = admissionOf(bundles),
             callers = callers,

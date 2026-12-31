@@ -9,6 +9,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.tatrman.automation.checks.ChecksConfig
 import org.tatrman.automation.llm.LlmConfig
 import org.tatrman.automation.runner.ProcedureRoute
 import java.net.URI
@@ -83,6 +84,22 @@ class AutomationConfigSpec :
             load("$required\nautomation.verdicts.sink = direct").verdictSink shouldBe VerdictSink.DIRECT
             shouldThrow<IllegalArgumentException> { load("$required\nautomation.verdicts.sink = table") }
                 .message shouldBe "automation.verdicts.sink must be door or direct, not table"
+        }
+
+        "a callback is tried for a day, or for as many hours as the operator says" {
+            load(required).callbacks.window shouldBe Duration.ofHours(24)
+            load("$required\nautomation.callbacks.windowHours = \"48\"").callbacks.window shouldBe Duration.ofHours(48)
+            for (hours in listOf(0, -1, 721)) {
+                shouldThrow<IllegalArgumentException> { load("$required\nautomation.callbacks.windowHours = $hours") }
+                    .message shouldBe "automation.callbacks.windowHours must be from 1 to 720"
+            }
+        }
+
+        "no credential leaves with a callback but those the operator names, with or without the prefix" {
+            load(required).callbacks.credentials shouldBe emptySet()
+            load("$required\nautomation.callbacks.credentials = \"\"").callbacks.credentials shouldBe emptySet()
+            load("$required\nautomation.callbacks.credentials = \"DESK, TTR_CONN_SHOP\"").callbacks.credentials shouldBe
+                setOf("TTR_CONN_DESK", "TTR_CONN_SHOP")
         }
 
         "the raw route is on unless the operator switches it off" {
@@ -387,6 +404,32 @@ class AutomationConfigSpec :
             load("$required\nautomation.auth.audience = automation$roles").ops.pauseRoles shouldBe
                 setOf("operators", "on-call")
             shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+        }
+
+        "checks: nobody may ask for one unless roles are given, and each bound has a default and is above zero" {
+            val c = load(required).checks
+            c.roles shouldBe emptySet()
+            c.parallel shouldBe 2
+            c.maxCaseBytes shouldBe 1L shl 20
+            c.maxFileBytes shouldBe 8L shl 20
+            val roles = "\nautomation.ops.checkRoles = \"release-ci, operators\""
+            load("$required\nautomation.auth.audience = automation$roles").checks.roles shouldBe
+                setOf("release-ci", "operators")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+            val given = "\nautomation.checks { parallel = 1, caseTimeout = 90s, maxCaseBytes = 10, maxFileBytes = 2m }"
+            load(required + given).checks shouldBe
+                ChecksConfig(
+                    parallel = 1,
+                    caseTimeout = Duration.ofSeconds(90),
+                    maxCaseBytes = 10,
+                    maxFileBytes = 2L shl 20,
+                )
+            for (key in listOf("parallel", "caseTimeout", "maxCaseBytes", "maxFileBytes")) {
+                withClue(key) {
+                    shouldThrow<IllegalArgumentException> { load("$required\nautomation.checks.$key = 0") }
+                        .message shouldContain key
+                }
+            }
         }
 
         "that no connection opens in the service's schemas is said by the estate alone" {

@@ -18,7 +18,12 @@ import org.tatrman.automation.api.ServedBundle
 import org.tatrman.automation.api.AutomationException
 import org.tatrman.automation.api.DescriptorSources
 import org.tatrman.automation.api.DecisionReaders
+import org.tatrman.automation.api.PieceReaders
+import org.tatrman.automation.api.RoleGate
+import org.tatrman.automation.api.graphRoutes
+import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
+import org.tatrman.automation.api.checkRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.directCallsClosed
 import org.tatrman.automation.api.directRoutes
@@ -36,8 +41,11 @@ import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
+import org.tatrman.automation.checks.CasePerformers
+import org.tatrman.automation.checks.Checks
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.config.VerdictSink
+import org.tatrman.automation.delivery.Callbacks
 import org.tatrman.automation.engine.DeploymentDefinitions
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AuthorMap
@@ -70,6 +78,7 @@ import org.tatrman.automation.workflow.ServedWorkflows
 import org.tatrman.automation.workflow.ServicePerformers
 import org.tatrman.automation.workflow.KeptRows
 import org.tatrman.automation.workflow.RunCases
+import org.tatrman.automation.workflow.Instances
 import org.tatrman.automation.workflow.WhyNot
 import org.tatrman.automation.workflow.WorkflowEngine
 import org.tatrman.automation.workflow.WorkflowRuns
@@ -139,7 +148,7 @@ fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
-    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles, Performers, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
 ) {
     // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
@@ -200,7 +209,7 @@ val Draining = EventDefinition<Application>()
  */
 fun Application.module(
     config: Config,
-    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles, Performers, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
     loaderOf: (AutomationConfig, Clock, List<HeldFiles>) -> BundleLoader = ::bundleLoader,
 ) {
@@ -346,9 +355,27 @@ fun Application.module(
             automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
             typist,
         )
-    val workflows = workflowsOf(bundles, performers)
+    val checking =
+        CasePerformers(
+            staging,
+            CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
+            automation.checks,
+            automation.workflow.maxRounds,
+            automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
+        )
+    val workflows = workflowsOf(bundles, performers, checking)
     // It stops the start when the database does not suit it.
     workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
+    val callbacks =
+        Callbacks(
+            db.getDataSource(),
+            bundles::clients,
+            automation.connections,
+            automation.callbacks,
+        )
+    val callbacksRead = telemetry.callbacks(callbacks::open)
+    val checks =
+        Checks(db.getDataSource(), bundles, workflowEngine, checking, automation.checks, automation.version)
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         // Before the database goes: a request that still comes is refused, not answered with its failure.
@@ -371,9 +398,20 @@ fun Application.module(
     monitor.subscribe(ApplicationStopping) { draining.set(true) }
     monitor.subscribe(Draining) {
         draining.set(true)
+        callbacks.stopTaking()
+        // First: a case that it started now would wait for another replica.
+        checks.close()
         workflowEngine.drain()
     }
     workflowEngine.start()
+    checks.start()
+    callbacks.start(this)
+    // Before the database closes; the calls under way end first.
+    monitor.subscribe(ApplicationStopping) {
+        callbacksRead.close()
+        checks.close()
+        runBlocking(Dispatchers.Default) { callbacks.stop() }
+    }
     val served = { bundles.served }
     val admission = admissionOf(ServedAdmission(served, performers, ledgerBundles, callers, bundles::previewAt))
     val workflowRuns =
@@ -425,6 +463,7 @@ fun Application.module(
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
                 "route history" to { ledger.purgeExpiredRouteHistory() },
                 "refused requests" to { refusals.purge(clock.instant().minus(protocolHistory)) },
+                "runs of checks" to { checks.forget(clock.instant().minus(protocolHistory)) },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
             ),
         ).start(this)
@@ -433,7 +472,8 @@ fun Application.module(
 
     // One for both routes: what either loads is in the same memory.
     val keptRows = KeptRows(workflowEngine::tryLargePlace)
-    val decisionReaders = DecisionReaders(automation.ops.roles, callers)
+    val gate = RoleGate(served, callers)
+    val decisionReaders = DecisionReaders(automation.ops.roles, gate)
 
     install(StatusPages) {
         installAutomationErrors()
@@ -448,6 +488,7 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 automation.budgets.displayRows,
                 automation.ops.roles,
+                gate,
             )
             whyRoutes(
                 WhyNot(
@@ -461,7 +502,7 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
-            devRoutes(automation.devRoutes, Approver(served, ledgerBundles, clock::instant), served)
+            devRoutes(automation.devRoutes, gate, Approver(served, ledgerBundles, clock::instant), served)
             queryRoutes(queryStep, served, ledger, pause::holds)
             requestRoutes(workflowRuns, pause::holds)
             caseRoutes(
@@ -469,9 +510,12 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
+            graphRoutes(PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders))
+            instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
+            checkRoutes(checks, automation.checks.roles, gate)
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
-            pauseRoutes(pause, automation.ops.pauseRoles)
-            opsRoutes(automation.ops)
+            pauseRoutes(pause, automation.ops.pauseRoles, gate)
+            opsRoutes(automation.ops, gate)
             runImportRoutes(automation.ops, bundles, ledger)
             descriptorRoutes(
                 DescriptorSources(
@@ -492,6 +536,7 @@ fun Application.module(
                             )
                         },
                     previewRefreshRoles = automation.previews.refreshRoles,
+                    gate = gate,
                 ),
             )
         }
@@ -510,7 +555,13 @@ private fun bundleLoader(
     automation: AutomationConfig,
     clock: Clock,
     held: List<HeldFiles>,
-) = BundleLoader(AuthorMap(automation.auth.authorMap), clock, automation.workflow.longestStep, held)
+) = BundleLoader(
+    AuthorMap(automation.auth.authorMap),
+    clock,
+    automation.workflow.longestStep,
+    held,
+    automation.callbacks.credentials,
+)
 
 /**
  * Flyway over schema `automation` (its history table lives there too); answers how many migrations ran.

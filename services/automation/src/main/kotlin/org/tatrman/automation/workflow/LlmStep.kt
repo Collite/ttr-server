@@ -32,7 +32,7 @@ import java.time.Duration
 
 /** Carries out a call of a workflow whose operation asks an LLM: about one text, as a recipe asks about each of its own. */
 internal class LlmStep(
-    private val typist: Typist,
+    private val typist: Typists,
     private val staging: StagingStore,
 ) {
     fun perform(
@@ -69,7 +69,7 @@ internal class LlmStep(
         rest: Duration,
     ): StepAnswer {
         val end = System.nanoTime() + rest.toNanos()
-        val session = typist.Session(call.path, call.run, holds = {}) { Duration.ofNanos(end - System.nanoTime()) }
+        val session = typist.session(call.path, call.path, call.run, holds = {}) { Duration.ofNanos(end - System.nanoTime()) }
         val answer =
             try {
                 val typed = runBlocking { session.type(listOf(ask)) }.single().table

@@ -3,6 +3,7 @@ package org.tatrman.automation.config
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigValueFactory
+import org.tatrman.automation.checks.ChecksConfig
 import org.tatrman.automation.identity.ClientCredential
 import org.tatrman.automation.llm.LlmConfig
 import org.tatrman.automation.runner.ProcedureRoute
@@ -36,6 +37,27 @@ data class CallsConfig(
 ) {
     init {
         require(defaultRetry > 0) { "automation.calls.defaultRetry must be positive" }
+    }
+}
+
+/** The results that clients are sent. */
+data class CallbacksConfig(
+    /** How long after a run's end its result is still tried. */
+    val window: Duration = Duration.ofHours(24),
+    /**
+     * The credentials that may leave the service with a callback, as `TTR_CONN_<NAME>`. The model names both the address and
+     * the credential, so the installation says which of its own may be sent.
+     */
+    val credentials: Set<String> = emptySet(),
+) {
+    init {
+        require(window in Duration.ofHours(1)..Duration.ofHours(MAX_HOURS)) {
+            "automation.callbacks.windowHours must be from 1 to $MAX_HOURS"
+        }
+    }
+
+    private companion object {
+        const val MAX_HOURS = 720L
     }
 }
 
@@ -460,8 +482,10 @@ data class AutomationConfig(
     val query: QueryConfig = QueryConfig(),
     val engine: EngineConfig = EngineConfig(),
     val ops: OpsConfig = OpsConfig(),
+    val checks: ChecksConfig = ChecksConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
     val calls: CallsConfig = CallsConfig(),
+    val callbacks: CallbacksConfig = CallbacksConfig(),
     val verdictSink: VerdictSink = VerdictSink.DOOR,
     /** Whether a procedure that no model names can be called. */
     val rawEnabled: Boolean = true,
@@ -485,7 +509,9 @@ data class AutomationConfig(
             "automation.staging.expiryHours (${staging.expiryHours}) must be longer than " +
                 "automation.retention.stagingHours (${retention.stagingHours})"
         }
-        require(auth.audience != null || ops == OpsConfig()) { "automation.ops requires automation.auth.audience" }
+        require(auth.audience != null || (ops == OpsConfig() && checks.roles.isEmpty())) {
+            "automation.ops requires automation.auth.audience"
+        }
     }
 
     companion object {
@@ -617,6 +643,16 @@ data class AutomationConfig(
                     ),
                 version = if (c.hasPath("version")) c.getString("version") else "dev",
                 calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
+                callbacks =
+                    CallbacksConfig(
+                        Duration.ofHours(
+                            if (c.hasPath("callbacks.windowHours")) c.getLong("callbacks.windowHours") else 24,
+                        ),
+                        // With or without the prefix: the chart's `credentials` name them without.
+                        names(c.optString("callbacks.credentials").orEmpty())
+                            .map { CONNECTION_ENV_PREFIX + it.removePrefix(CONNECTION_ENV_PREFIX) }
+                            .toSet(),
+                    ),
                 query =
                     QueryConfig(
                         defaultLimit = if (c.hasPath("query.defaultLimit")) c.getInt("query.defaultLimit") else 1000,
@@ -646,6 +682,7 @@ data class AutomationConfig(
                         ) { "automation config: invalid engine.timeout" }
                     },
                 ops = OpsConfig.load(c),
+                checks = ChecksConfig.load(c),
                 workflow = WorkflowConfig.load(c),
                 replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
                 maxMessageBytes = if (root.hasPath(MAX_MESSAGE_SIZE)) root.getInt(MAX_MESSAGE_SIZE) else 33_554_432,
