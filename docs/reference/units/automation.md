@@ -45,6 +45,16 @@ other token is a person's, by the whole user name. Refused with `401 unauthentic
 a user name of the service account's form without the matching client id, a token without a user name, and one with two client ids
 that differ. So the token of each client must carry its `client_id` and its user name, that of a named identity too.
 
+**Whose role is asked.** A route that is not for everybody asks one role: those of `ops.roles`, `ops.pauseRoles`, `auth.refreshRoles`
+or `previews.refreshRoles`. When a client asks for a person, with that person's own token in `X-Ttr-On-Behalf-Of`, **the
+person's roles count and the client's own do not**; what they do has the person's name. Without the header the roles are those of the
+token that the call came with, a client's or a person's. The header is refused as it is for a request, before any role is looked at:
+`403 impersonation_not_allowed` when the client's `may_impersonate` is not `true`, `403 client_unknown` when no world declares the
+client, `403 user_not_allowed` when the token is a service's, `401 unauthenticated` when it does not verify, and
+`503 bundle_not_loaded` while nothing is served. The client's `user_roles` are not asked here. A service that
+`ops.readerSubjects` names reads the ops artefacts as itself, with the header too. An approval that a client seeds on a development
+service (`POST /automation/dev/approvals`) for a person is the person's, and needs the role of that person.
+
 A deployment runs **as caller** (the door sees the caller's own token), **as author** (the deployer, mapped from the
 bundle's commit author through `AUTOMATION_AUTHOR_MAP`) or **as a named identity** (`def identity` in the world,
 running on its client credentials `TTR_CONN_<NAME>` = `<client id>:<client secret>`). Running as someone else needs a
@@ -91,6 +101,14 @@ require the bearer. `{id}` is a run UUID.
 | POST | `/automation/requests/{runId}/cancel` | Ask for the run's end: `{runId, status: "running", cancelled: true}`, or the result when the run has ended. See [The cancel](#the-cancel). |
 | POST | `/automation/requests/cancel?requestId=<id>` | The same, for this client's run with that id, when you may cancel it. |
 | GET | `/automation/runs/{runId}/steps/{path}/why?key=<the candidate's key as JSON>` | Why a `decide` gave a candidate the route it has, and no other: see [Why not](#why-not). For a caller with a role in `ops.roles`, and for the person of [a trial](#a-trial-on-a-preview) with their token in `X-Ttr-On-Behalf-Of`; everybody else gets the protocol's `403 identity`, also for a run that does not exist. |
+
+**What the Studio draws** (read only)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/automation/workflows/{name}/graph?slot=<slot>` | The steps of a workflow and what leads from one to another. `runId=<id>` in the place of `slot` takes the bundle of that run. See [A workflow's graph](#a-workflows-graph). |
+| GET | `/automation/instances` | The runs, the newest first, each with the step it is in. See [The instances](#the-instances). |
+| GET | `/automation/instances/{runId}` | One of them with all its steps. |
 
 **Direct calls**
 
@@ -158,7 +176,7 @@ exception details and inherited diagnostic context.
 | GET | `/automation/ops/package.ttrm` | The bundled automation ops TTR-M package; `Accept: application/x-tar+gzip` returns it as a tarball. ETag and `If-None-Match`. |
 | GET | `/automation/ops/policies.conf` | The ops policies with the configured `ops.roles` and `ops.onlyByName` substituted: for the entities `run` and `deployment`, and for every table in the schemas `automation`, `engine` and `pgmq`. A rule on an entity does not cover its table. A caller without a role in `ops.roles` is refused with `access_denied`. |
 
-Both need a role in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
+Both need [a role](#identity) in `ops.roles`, or a service token whose subject is in `ops.readerSubjects`.
 
 The rules go by these names in the model, whatever the connection. A model that names the service's schemas otherwise, or
 has a view over their tables, needs a rule of its own. A schema of the estate's own that is called `engine` is covered too.
@@ -190,7 +208,7 @@ model gives it no schema.
 | GET | `/automation/pause` | Whether the service is paused: `{"paused", "reason", "by", "since", "static"}`. |
 | PUT | `/automation/pause` | `{"paused": true, "reason": "…"}` pauses every replica, `{"paused": false}` ends it. The same answer. `reason` may be missing and has at most 500 characters. |
 
-Both need a role in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
+Both need [a role](#identity) in `ops.pauseRoles`, else `403 identity`; it is empty by default, and then nobody may. See [The pause](#the-pause).
 
 **Development only** (mounted when `AUTOMATION_DEV_ROUTES=true`, otherwise 404; each needs the world's ops role)
 
@@ -1263,6 +1281,82 @@ The runs and their protocols stay, but no client finds them again, also after a 
 the next one. If step 3 was forgotten, it can be run while the older version is up; until then the trials are visible to every
 caller of their client.
 
+### A workflow's graph
+
+`GET /automation/workflows/{name}/graph` answers what a drawing needs, from the compiled workflow alone. Cut short:
+
+```json
+{
+  "bundleId": "…", "workflow": "release_order", "fingerprint": "sha256:…",
+  "steps": [{"path": "blocks", "kind": "call", "name": "blocks", "operation": "read_blocks", "write": false},
+            {"path": "per_block", "kind": "for_each", "name": "per_block", "item": "block"},
+            {"path": "per_block/verdict", "kind": "decide", "name": "verdict", "loop": "per_block", "recipe": "still_blocked"},
+            {"path": "ttr_return_1", "kind": "return"}],
+  "edges": [{"from": "blocks", "to": "per_block", "kind": "next"},
+            {"from": "per_block", "to": "per_block/verdict", "kind": "round"},
+            {"from": "per_block", "to": "ttr_return_1", "kind": "next"},
+            {"from": "blocks", "to": "per_block/verdict", "kind": "uses", "ref": "block.block_id"}]
+}
+```
+
+- **A step** has its `path`, `kind` and `name`, and what it has of these: the `operation` and `write` of a call, `approval` when a
+  person has to approve it, the `recipe` of a decision, the `workflow` of a `do`, the `item` of a loop, and the `loop` it stands in. A
+  `do` names its workflow and has none of that one's steps: ask for the graph of that workflow.
+- **An edge** is of one of four kinds. `next` leads to the step that follows. `branch` leads from an `if` or a `switch` into a branch, or
+  past one that is empty, with its name in `branch` and in `value` the value that takes it. `round` leads from a loop into the first step of
+  its round. `uses` leads from the step that answered a value to the one that reads it, with the reference in `ref`; what is read of the
+  request has no edge. A `return` and a `fail` lead nowhere.
+- **A path is the journal's**, but for the number of a round: `per_block/verdict` here is `per_block[2]/verdict` in a run. So the
+  steps of a run can be laid over the drawing.
+- No statement, no prompt and no expression is in it.
+
+**Which bundle.** Without a query, or with `slot=main`, it is what is served; with the branch of a preview that preview; with `runId`
+the bundle the run was pinned to, also when another one is served by now. A `slot` and a `runId` together are `400 bad-request`,
+and so is any other name in the query.
+
+| Who | sees |
+|---|---|
+| a role in `ops.roles` | every slot, and the bundle of every run |
+| the person a preview is of, by their own token or through a client that may ask for them | that preview. Any other slot is `404 slot_unknown` for them, whether there is one or not |
+| the person of [a trial](#a-trial-on-a-preview), through the client that asked for it | the bundle of that run. Any other run is `404 request_unknown` for them |
+| everybody else | nothing: `403 identity` for what is served |
+
+`404 workflow_unknown`: the bundle has no workflow of this name. `404 bundle_unknown`: the run's bundle is no longer kept; its files go some
+time after nothing has used them. `422 bundle-invalid`: its files are there, and this version of the service does not take them; `diagnostics`
+says why. An operator who looks at a preview does not keep it longer.
+
+### The instances
+
+For a role in `ops.roles`; everybody else gets `403 identity`. Both routes read the ledger and the journal, so every replica answers
+the same. `GET /automation/instances` answers `{"instances": […], "next": "…"}`, the runs of workflows, of single recipes and of
+direct calls:
+
+```json
+{"runId": "…", "workflow": "release_all", "state": "running", "client": "chat", "requestId": "…", "key": {"order": 3},
+ "origin": "…", "dryRun": false, "startedAt": "…", "deadline": "…",
+ "step": {"path": "per_block[2]/lines/seen", "kind": "call", "since": "…", "replica": "automation-0"}}
+```
+
+- **`step`** is where a running run is, and since when. In a loop or a `do` several steps are begun, one in the other; this is the innermost.
+  A run between two steps has none. `replica` began that step.
+- **`state`** is `running`, or the end: `done`, `partial` or `failed`. A run that has ended has `sealedAt`, and one that failed the
+  `failure` of its result. `cancelled` is there when somebody asked for its end.
+- **Filters:** `state`, `workflow` (also the name of a recipe or of a direct call's operation), `origin`, `dryRun`, and `from` and `to` for the
+  start, each a time with its offset; `to` itself is not in it. [Trials](#a-trial-on-a-preview) are listed only with their `slot`.
+  A name that is none of these is `400 bad-request`, for otherwise a slip would list everything.
+- **Pages:** `limit` runs, 50 without it and at most 200. `next` is there when there may be more: give it as `cursor` with the same filters.
+  One page looks at 5 000 runs, those of its time and for `state=running` only the running ones, and asks the other filters of these. So with
+  a filter that few runs meet **a page can be short or empty and still have a `next`**: go on until there is none, or name the time with `from`.
+  A run that begins meanwhile is newer than the page and moves nothing; ask without a cursor to see it.
+
+`GET /automation/instances/{runId}` answers the same for one run, with `steps` in the order they began: `path`, `kind`, `operation`,
+`write`, `state`, `effect`, `heldBy`, `attempt`, `startedAt`, `finishedAt`, `replica`, and of one that failed the `failure`, with the
+service's own sentence. Of a run with more than 5 000 steps the first 5 000 are there, and `"more": true`. **No row, no output and nothing of the request but its key is in it**; those are in
+[the protocol](#the-protocol-of-a-workflow-run). `404 request_unknown`: there is no such run.
+
+The migration that comes with this builds two indexes on the ledger's table of runs. Nothing can write to it
+meanwhile, so a service with very many runs is updated when little is asked of it.
+
 ### Why not
 
 `GET /automation/runs/{runId}/steps/{path}/why?key={"block_id":1}` (the key percent-encoded, as are a `/`, a `[` and a `]` in the path) answers for a candidate that a `decide` decided about,
@@ -1284,7 +1378,7 @@ decision that was made, and not one on the data of today.
 
 | Status, code | When |
 |---|---|
-| `403 identity` | the caller has no role in `ops.roles` and sends no token of a person, whatever the run |
+| `403 identity` | the caller has no role in `ops.roles` and sends no token of a person, whatever the run. With such a token [the person's role](#identity) is the one that counts |
 | `404 request_unknown` | a person's token was sent, and the run is no [trial](#a-trial-on-a-preview) of theirs by this client, or there is none |
 | `400 bad-request` | `key` is missing or is no JSON object |
 | `404 step_unknown` | the run has no decision at this path |
@@ -1555,7 +1649,7 @@ the database is cut off by the new value too.
 | Refresh | Role | Whose it is |
 |---|---|---|
 | the served bundle: no `?branch=`, or the served branch by its name | `auth.refreshRoles` | everybody's |
-| a preview, with a person's token | `previews.refreshRoles` | that person's; only a change of their own is authorized |
+| a preview, with a person's token, or through a client that asks for a person | `previews.refreshRoles` | that person's; only a change of their own is authorized |
 | a preview, with a service's token | `previews.refreshRoles` | the person's who made the change, as if they had refreshed it. The service that asked cannot read it |
 
 For a service's token the preview authority is asked without a `person`, and its answer names the person as
