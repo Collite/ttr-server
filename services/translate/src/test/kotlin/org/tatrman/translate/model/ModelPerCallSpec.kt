@@ -213,13 +213,17 @@ class ModelPerCallSpec :
             val m = Metadata(Model("v1"))
             m.gate = CompletableDeferred()
             coroutineScope {
-                val leaving = async(start = CoroutineStart.UNDISPATCHED) { m.provider.forCall() }
+                val first = async(start = CoroutineStart.UNDISPATCHED) { m.version() }
                 eventually(5.seconds) { m.snapshots.get() shouldBe 1 }
+                // These two share the request that comes after the first one's.
+                val leaving = async(start = CoroutineStart.UNDISPATCHED) { m.provider.forCall() }
                 val staying = async(start = CoroutineStart.UNDISPATCHED) { m.version() }
                 leaving.cancel()
                 delay(50)
                 m.gate!!.complete(Unit)
+                first.await() shouldBe "v1"
                 staying.await() shouldBe "v1"
+                m.snapshots.get() shouldBe 2
             }
         }
 
