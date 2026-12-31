@@ -27,7 +27,7 @@ fun withModelNames(
 fun tableNamesIn(plan: PlanNode): Set<QualifiedName> {
     val names = LinkedHashSet<QualifiedName>()
     renamed(plan) { name ->
-        if (name.schemaCode in DATABASE) names += name.toBuilder().clearPackage().build()
+        if (name.schemaCode in DATABASE) names += name.withoutPackage()
         name
     }
     return names
