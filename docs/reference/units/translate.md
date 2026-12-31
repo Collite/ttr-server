@@ -32,6 +32,14 @@ a `JOIN_*` warning naming the sides.
 **The names in a plan.** `ParseToRelNode` writes the model's own name of a table, an entity or a stored query into the
 plan, whatever letters the source has. [validate](validate.md#the-names-in-a-rule) compares its rules with that name.
 
+**A table's schema in the SQL.** `db-schema` under `[schemas.<name>]` in `modeler.toml` binds a schema of the model to one of the
+database, and a table of it is written under that one, for PostgreSQL as for SQL Server: `"Sales"."ITEM"`, `[Sales].[ITEM]`. On
+PostgreSQL the name is quoted, so `db-schema` is the schema's name in the database letter by letter; another spelling is a
+table that is not found. **The binding holds on every connection, in reads and in writes,** whatever `default-schema` or the search
+path says: where connections of one model choose between copies of the tables, leave the schema unbound, or give each copy a model of
+its own. **Without a binding** SQL Server gets the schema's name in the model, and PostgreSQL the table's name alone, which it looks up
+on the connection's search path. A view of the model (`def view`) is always written so, bound or not.
+
 **The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
 refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.
 It also changes when metadata restarts or finishes parsing a stored query. The mark names one metadata process, so run

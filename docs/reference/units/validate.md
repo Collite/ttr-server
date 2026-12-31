@@ -101,7 +101,8 @@ uses it.
   are, and sees a table that another schema leads there only when that schema of the database has the rule's name. The log names
   such a rule at each new model.
 - **On PostgreSQL bind every schema of the model:** a table whose schema is not bound is read where the connection opens, and
-  `validate` does not know where that is.
+  `validate` does not know where that is. A view of the model (`def view`) is always read where the connection opens. Update
+  `translate`, `metadata` and `validate` together.
 
 ### A schema in which no connection opens
 

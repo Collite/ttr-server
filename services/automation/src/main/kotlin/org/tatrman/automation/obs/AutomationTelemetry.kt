@@ -5,6 +5,7 @@ import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Tracer
+import org.tatrman.automation.delivery.OpenCallbacks
 import org.tatrman.automation.ledger.RUN_KIND_PERFORM
 import org.tatrman.automation.ledger.RUN_KIND_QUERY
 import org.tatrman.automation.ledger.RUN_KIND_RECIPE
@@ -55,6 +56,34 @@ class AutomationTelemetry(
 
     fun abandoned(run: TerminalRun) = abandonedTotal.add(1, Attributes.of(RECIPE, run.recipeLabel))
 
+    /** The results not delivered yet and those given up, as [read] finds them; nothing is told when it cannot. */
+    fun callbacks(read: () -> OpenCallbacks): AutoCloseable {
+        val pending = gauge(CALLBACKS_PENDING, "Results that still wait to be delivered")
+        val undelivered = gauge(CALLBACKS_UNDELIVERED, "Results that were given up")
+        return meter.batchCallback(
+            {
+                try {
+                    val open = read()
+                    pending.record(open.pending)
+                    undelivered.record(open.undelivered)
+                } catch (_: Exception) {
+                    // The database is away; the next reading comes.
+                }
+            },
+            pending,
+            undelivered,
+        )
+    }
+
+    private fun gauge(
+        name: String,
+        description: String,
+    ) = meter
+        .gaugeBuilder(name)
+        .ofLongs()
+        .setDescription(description)
+        .buildObserver()
+
     companion object {
         const val SCOPE = "automation"
 
@@ -68,6 +97,8 @@ class AutomationTelemetry(
         const val RUN_DURATION = "automation_run_duration_seconds"
         const val REFRESH_TOTAL = "automation_refresh_total"
         const val ABANDONED_TOTAL = "automation_abandoned_total"
+        const val CALLBACKS_PENDING = "automation_callbacks_pending"
+        const val CALLBACKS_UNDELIVERED = "automation_callbacks_undelivered"
 
         /** The span attributes of `automation.run` (§10) and the metrics' labels. */
         val RECIPE: AttributeKey<String> = AttributeKey.stringKey("recipe")

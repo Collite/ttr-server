@@ -87,6 +87,18 @@ class CompiledBundleLoadSpec :
             loop.stepAt("${process}__a_", "b_")?.kind shouldBe "do"
         }
 
+        "a client whose credential may not leave with a callback is loaded, with a warning" {
+            val b =
+                WorkflowBundles
+                    .loader(callbackCredentials = setOf("TTR_CONN_OTHER"))
+                    .load(WorkflowBundles.checkout(WorkflowBundles.compiled()), BundleKind.SERVED)
+            b.warnings shouldContainExactly
+                listOf(
+                    "client process_engine: its credential TTR_CONN_PROCESS_ENGINE is not in callbacks.credentials; " +
+                        "its callbacks are not sent",
+                )
+        }
+
         "the service's own loader refuses what the grammar has cut, and names it" {
             fun refusal(
                 file: String,
