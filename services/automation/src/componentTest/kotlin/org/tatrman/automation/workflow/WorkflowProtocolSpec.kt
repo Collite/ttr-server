@@ -31,6 +31,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.MutableClock
 import org.tatrman.automation.api.installAutomationErrors
@@ -72,16 +73,15 @@ class WorkflowProtocolSpec :
             testApplication {
                 application {
                     install(ContentNegotiation) { json() }
-                    install(Authentication) {
-                        AutomationBearerProvider.register(
-                            this,
-                            CallerVerifier(
-                                JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER),
-                            ),
-                        )
-                    }
+                    val keys = HttpJwksKeySource(realm.jwksUrl)
+                    val verifier = CallerVerifier(JwksBearerVerifier(keys, issuer = TestRealm.ISSUER))
+                    install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                     install(StatusPages) { installAutomationErrors() }
-                    routing { authenticate(AUTOMATION_AUTH) { protocolRoutes(ProtocolRecorder(ledger), setOf("ops")) } }
+                    routing {
+                        authenticate(AUTOMATION_AUTH) {
+                            protocolRoutes(ProtocolRecorder(ledger), setOf("ops"), ownRoles(verifier))
+                        }
+                    }
                 }
                 block()
             }

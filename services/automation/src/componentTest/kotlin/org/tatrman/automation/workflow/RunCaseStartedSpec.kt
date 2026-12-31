@@ -34,6 +34,7 @@ import org.tatrman.automation.bundle.ApprovalRecord
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.bundle.ManifestColumn
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.delivery.Receiver
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
@@ -92,16 +93,23 @@ class RunCaseStartedSpec :
                 .start()
         val dir = WorkflowBundles.compiledNow()
         val own = Files.createTempDirectory("case-started-")
+        val receiver = Receiver()
         afterSpec {
             server.shutdownNow().awaitTermination()
             realm.close()
+            receiver.close()
             listOf(dir, own).forEach { it.toFile().deleteRecursively() }
         }
 
-        "the running service answers a dry run with the rows it read, and explains each of its candidates" {
+        "the running service answers a dry run with the rows it read, explains its candidates and sends the result" {
             WorkflowRig.reset()
             dir.resolve("model/worlds/hero.ttrm").let {
-                it.writeText(it.readText().trimEnd().removeSuffix("}") + STATE + "\n}\n")
+                val text =
+                    it.readText().replace(
+                        "https://process-engine.hartland.example/engine-rest",
+                        receiver.address,
+                    )
+                it.writeText(text.trimEnd().removeSuffix("}") + STATE + "\n}\n")
             }
             val owner = PersonIdent("Process Owner", "owner@example.org")
             Git.init().setDirectory(dir.toFile()).setInitialBranch("master").call().use {
@@ -141,6 +149,8 @@ class RunCaseStartedSpec :
                 automation.ops.roles = ["$OPS"]
                 automation.pgSchemas = "hero=case_hero"
                 automation.verdicts.sink = direct
+                automation.connections.PROCESS_ENGINE = "engine:word"
+                automation.callbacks.credentials = "PROCESS_ENGINE"
                 automation.staging.path = "${own.resolve("staging")}"
                 automation.bundle.git.url = "${dir.toUri()}"
                 automation.bundle.git.checkoutDir = "${own.resolve("checkout")}"
@@ -176,7 +186,10 @@ class RunCaseStartedSpec :
                         this.client.post("/automation/requests") {
                             bearerAuth(client)
                             contentType(ContentType.Application.Json)
-                            setBody("""{"recipe": "still_blocked", "requestId": "one", "key": {}, "dryRun": true}""")
+                            setBody(
+                                """{"recipe": "still_blocked", "requestId": "one", "key": {}, "dryRun": true,
+                                    "callback": {"address": "${receiver.address}", "correlation": "p-1"}}""",
+                            )
                         }
                     withClue(asked.bodyAsText()) { asked.status.value shouldBe 202 }
                     val place = checkNotNull(asked.headers["Location"])
@@ -213,6 +226,11 @@ class RunCaseStartedSpec :
                             parameter("key", """{"block_id": 8}""")
                         }
                     withClue(why.bodyAsText()) { why.status.value shouldBe 200 }
+                    val sent = await("the result is sent") { receiver.got.firstOrNull() }
+                    sent.path shouldBe "/back/message"
+                    sent.headers["x-ttr-run-id"] shouldBe run
+                    sent.headers["authorization"] shouldBe "Basic ZW5naW5lOndvcmQ="
+                    sent.json().text("processInstanceId") shouldBe "p-1"
                 }
             } finally {
                 // The service has closed the pool it made; the other specs go on with theirs.

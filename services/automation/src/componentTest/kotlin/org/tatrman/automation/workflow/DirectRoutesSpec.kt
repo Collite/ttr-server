@@ -36,6 +36,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.tatrman.automation.api.ownRoles
 import org.tatrman.automation.api.ON_BEHALF_OF
 import org.tatrman.automation.api.directRoutes
 import org.tatrman.automation.api.installAutomationErrors
@@ -125,7 +126,11 @@ class DirectRoutesSpec :
                             authenticate(AUTOMATION_AUTH) {
                                 directRoutes(runs.direct(r), audience, raw, r.rig.pause::holds)
                                 requestRoutes(r.rig.runs, r.rig.pause::holds)
-                                protocolRoutes(ProtocolRecorder(Ledger(Duration.ofMinutes(30))), setOf(OPS))
+                                protocolRoutes(
+                                    ProtocolRecorder(Ledger(Duration.ofMinutes(30))),
+                                    setOf(OPS),
+                                    ownRoles(runs.verifier),
+                                )
                             }
                         }
                     }

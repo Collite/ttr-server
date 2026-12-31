@@ -39,6 +39,27 @@ data class CallsConfig(
     }
 }
 
+/** The results that clients are sent. */
+data class CallbacksConfig(
+    /** How long after a run's end its result is still tried. */
+    val window: Duration = Duration.ofHours(24),
+    /**
+     * The credentials that may leave the service with a callback, as `TTR_CONN_<NAME>`. The model names both the address and
+     * the credential, so the installation says which of its own may be sent.
+     */
+    val credentials: Set<String> = emptySet(),
+) {
+    init {
+        require(window in Duration.ofHours(1)..Duration.ofHours(MAX_HOURS)) {
+            "automation.callbacks.windowHours must be from 1 to $MAX_HOURS"
+        }
+    }
+
+    private companion object {
+        const val MAX_HOURS = 720L
+    }
+}
+
 /** Where the verdicts of a workflow's decisions are written. */
 enum class VerdictSink {
     /** Into the model's verdict tables, through `query`. */
@@ -290,6 +311,8 @@ data class WorkflowConfig(
     val maxHeldShare: Int = 55,
     /** The most rounds that a loop may bring its run to when it begins. */
     val maxRounds: Int = MAX_ROUNDS,
+    /** `retention.protocolDays`: as long as a run's protocol can be read, a decision of it can be reviewed. */
+    val protocolKept: Duration = Duration.ofDays(400),
 ) {
     /** What the parts of one decision may hold, of a largest heap of [heap] bytes. */
     fun maxHeldBytes(heap: Long): Long = heap / 100 * maxHeldShare
@@ -344,6 +367,7 @@ data class WorkflowConfig(
                 smallBytes = long("decide.smallBytes", d.smallBytes),
                 maxHeldShare = long("decide.maxHeldShare", d.maxHeldShare.toLong()).toInt(),
                 maxRounds = if (c.hasPath("engine.maxRounds")) c.getInt("engine.maxRounds") else d.maxRounds,
+                protocolKept = Duration.ofDays(long("retention.protocolDays", d.protocolKept.toDays())),
             )
         }
 
@@ -388,6 +412,8 @@ data class OpsConfig(
     val importDeployments: Map<String, Set<String>> = emptyMap(),
     /** Who may pause the service by the route; nobody when it is empty. */
     val pauseRoles: Set<String> = emptySet(),
+    /** Who may read the decisions that were drawn for a review and judge them; nobody when it is empty. */
+    val reviewRoles: Set<String> = emptySet(),
     /** The estate's word that none of its connections opens in the service's own schemas; for the offered policies. */
     val onlyByName: Boolean = false,
 ) {
@@ -410,6 +436,8 @@ data class OpsConfig(
             if (!c.hasPath("ops")) return OpsConfig()
             val ops = c.getConfig("ops")
             val imports = ops.getConfig("importDeployments")
+
+            fun names(path: String) = if (ops.hasPath(path)) AutomationConfig.names(ops.getString(path)) else emptySet()
             return OpsConfig(
                 ops.getStringList("roles").toSet(),
                 ops.getStringList("readerSubjects").toSet(),
@@ -420,7 +448,8 @@ data class OpsConfig(
                                 .joinPath(it),
                         ).toSet()
                 },
-                if (ops.hasPath("pauseRoles")) AutomationConfig.names(ops.getString("pauseRoles")) else emptySet(),
+                names("pauseRoles"),
+                names("reviewRoles"),
                 ops.hasPath("onlyByName") && ops.getBoolean("onlyByName"),
             )
         }
@@ -462,6 +491,7 @@ data class AutomationConfig(
     val ops: OpsConfig = OpsConfig(),
     val workflow: WorkflowConfig = WorkflowConfig(replica = "automation"),
     val calls: CallsConfig = CallsConfig(),
+    val callbacks: CallbacksConfig = CallbacksConfig(),
     val verdictSink: VerdictSink = VerdictSink.DOOR,
     /** Whether a procedure that no model names can be called. */
     val rawEnabled: Boolean = true,
@@ -473,9 +503,15 @@ data class AutomationConfig(
     val replicas: Int = 1,
     /** `grpc.max-message-size-bytes`: the largest message taken from `query`, and the largest sent to it. */
     val maxMessageBytes: Int = 33_554_432,
+    /** The largest body of a request; the import of runs has its own bound. */
+    val maxRequestBytes: Int = 1_048_576,
 ) {
     init {
         require(maxMessageBytes > 0) { "$MAX_MESSAGE_SIZE must be positive" }
+        require(maxRequestBytes in LEAST_REQUEST_BYTES..maxMessageBytes) {
+            "automation.maxRequestBytes ($maxRequestBytes) must be in $LEAST_REQUEST_BYTES..$maxMessageBytes, " +
+                "which is $MAX_MESSAGE_SIZE"
+        }
         require(replicas > 0) { "automation.replicas must be positive" }
         require(replicas == 1 || staging.kind != "local") {
             "automation.staging.kind = local keeps a run's rows in one replica's own directory; with " +
@@ -493,6 +529,7 @@ data class AutomationConfig(
 
         /** Beside [ROOT], under the name that the other services have it. */
         const val MAX_MESSAGE_SIZE = "grpc.max-message-size-bytes"
+        private const val LEAST_REQUEST_BYTES = 65_536
         val REQUIRED = listOf("db.host", "door.queryUrl", "door.metadataUrl", "auth.jwksUrl", "auth.issuer")
         const val CONNECTION_ENV_PREFIX = "TTR_CONN_"
 
@@ -505,6 +542,13 @@ data class AutomationConfig(
             require(missing.isEmpty()) {
                 "automation config: missing required keys ${missing.joinToString { "$ROOT.$it" }}"
             }
+            // Its bounds are held first: the workflows' part counts with its days.
+            val retention =
+                RetentionConfig(
+                    stagingHours = c.getLong("retention.stagingHours"),
+                    graceHours = c.getLong("retention.graceHours"),
+                    protocolDays = c.getLong("retention.protocolDays"),
+                )
             return AutomationConfig(
                 db = c.getConfig("db").boundedBy(WorkflowConfig.load(c)),
                 door =
@@ -584,12 +628,7 @@ data class AutomationConfig(
                         expiryHours = c.getLong("staging.expiryHours"),
                         maxOutputBytes = c.getLong("staging.maxOutputBytes"),
                     ),
-                retention =
-                    RetentionConfig(
-                        stagingHours = c.getLong("retention.stagingHours"),
-                        graceHours = c.getLong("retention.graceHours"),
-                        protocolDays = c.getLong("retention.protocolDays"),
-                    ),
+                retention = retention,
                 budgets =
                     BudgetsConfig(
                         syncDefault = c.getDuration("budgets.syncDefault"),
@@ -617,6 +656,16 @@ data class AutomationConfig(
                     ),
                 version = if (c.hasPath("version")) c.getString("version") else "dev",
                 calls = CallsConfig(if (c.hasPath("calls.defaultRetry")) c.getInt("calls.defaultRetry") else 3),
+                callbacks =
+                    CallbacksConfig(
+                        Duration.ofHours(
+                            if (c.hasPath("callbacks.windowHours")) c.getLong("callbacks.windowHours") else 24,
+                        ),
+                        // With or without the prefix: the chart's `credentials` name them without.
+                        names(c.optString("callbacks.credentials").orEmpty())
+                            .map { CONNECTION_ENV_PREFIX + it.removePrefix(CONNECTION_ENV_PREFIX) }
+                            .toSet(),
+                    ),
                 query =
                     QueryConfig(
                         defaultLimit = if (c.hasPath("query.defaultLimit")) c.getInt("query.defaultLimit") else 1000,
@@ -649,6 +698,7 @@ data class AutomationConfig(
                 workflow = WorkflowConfig.load(c),
                 replicas = if (c.hasPath("replicas")) c.getInt("replicas") else 1,
                 maxMessageBytes = if (root.hasPath(MAX_MESSAGE_SIZE)) root.getInt(MAX_MESSAGE_SIZE) else 33_554_432,
+                maxRequestBytes = if (c.hasPath("maxRequestBytes")) c.getInt("maxRequestBytes") else 1_048_576,
             )
         }
 

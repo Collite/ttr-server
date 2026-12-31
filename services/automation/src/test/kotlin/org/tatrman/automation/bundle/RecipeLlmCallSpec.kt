@@ -10,6 +10,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import org.tatrman.automation.llm.withUnknownAndNull
+import org.tatrman.automation.llm.withoutUnknownAndNull
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.readText
@@ -61,7 +62,9 @@ class RecipeLlmCallSpec :
                 .shouldBeEmpty()
         }
 
-        "a manifest that has unknown and null for a template already is taken as one without them" {
+        "a manifest without unknown and null for a template, of an older compiler, is taken as one with them" {
+            val file = WorkflowBundles.manifest("wish_block")
+
             fun wishes(change: (Path) -> Unit = {}) =
                 load(change)
                     .pieces
@@ -71,17 +74,22 @@ class RecipeLlmCallSpec :
                     .typings
                     .single()
                     .call
-            val said =
+            val older =
                 wishes { dir ->
-                    dir.resolve(WorkflowBundles.manifest("wish_block")).let {
-                        it.writeText("${Json.parseToJsonElement(it.readText()).withUnknownAndNull()}")
+                    dir.resolve(file).let {
+                        val now = Json.parseToJsonElement(it.readText())
+                        val before = now.withoutUnknownAndNull()
+                        withClue("what the specs add is what the compiler writes") {
+                            before.withUnknownAndNull() shouldBe now
+                        }
+                        it.writeText("$before")
                     }
                 }
-            "${said.schema}" shouldContain """{"const":"unknown"}"""
-            "${wishes().schema}" shouldNotContain """{"const":"unknown"}"""
-            said.readable shouldBe true
-            val wish = said.fields.single { it.name == "wish" }
-            said.field(wish)!!.sent shouldBe wishes().field(wish)!!.sent
+            "${wishes().schema}" shouldContain """{"const":"unknown"}"""
+            "${older.schema}" shouldNotContain """{"const":"unknown"}"""
+            older.readable shouldBe true
+            val wish = older.fields.single { it.name == "wish" }
+            older.field(wish)!!.sent shouldBe wishes().field(wish)!!.sent
         }
 
         "a call whose text is not the one the recipe was compiled with refuses the commit" {

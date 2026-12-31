@@ -53,11 +53,13 @@ object Fingerprints {
     /**
      * The deployment of a workflow or a recipe: its [world], where the names it uses are declared; which of the two it
      * is of; each other property it can have, always in this order, whether it is written or not; then any other one that
-     * is written, by name. The order of the text and a comment do not count.
+     * is written, by name. The order of the text and a comment do not count. `review` names parameters whose values can
+     * change without the deployment, so the values stand beside the names: [rates], by the route.
      */
     fun deployment(
         world: String,
         d: WorkflowDeployment,
+        rates: Map<String, String>,
     ): String =
         sha256(
             listOfNotNull(
@@ -70,11 +72,19 @@ object Fingerprints {
                 "deadline=${d.deadline?.let { "${number(it.amount)} ${it.unit}" }}",
                 "enabled=${d.enabled}",
                 "dry_run=${d.dryRun}",
-                "review={${d.review.toSortedMap().entries.joinToString(", ") { "${it.key}: ${it.value}" }}}",
+                "review={${review(d.review, rates)}}",
                 "target=${d.target}",
                 "{" + entries(d.properties.filter { it.first !in OF_A_WORKFLOW }.sortedBy { it.first }) + "}",
             ).joinToString("\n"),
         )
+
+    private fun review(
+        parameters: Map<String, String>,
+        rates: Map<String, String>,
+    ): String =
+        parameters.toSortedMap().entries.joinToString(", ") { (route, name) ->
+            "$route: $name" + rates[route]?.let { " = $it" }.orEmpty()
+        }
 
     private val OF_A_WORKFLOW =
         setOf("workflow", "recipe", "run_as", "user", "deadline", "enabled", "dry_run", "review", "target")

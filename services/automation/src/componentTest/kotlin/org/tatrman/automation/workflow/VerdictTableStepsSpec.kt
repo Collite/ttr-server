@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.VerdictTable
@@ -121,8 +122,21 @@ class VerdictTableStepsSpec :
                 .getValue("verdictTable")
                 .jsonObject
 
-        fun BundleReplica.inLedger() =
-            rig.rows("SELECT count(*) FROM automation.verdict_rows") { it.getInt(1) }.single()
+        /** `step candidate ordinal route because refused` per decision of [run] as an operator reads it. */
+        fun BundleReplica.decisions(run: UUID): List<String> =
+            rig.rows(
+                "SELECT concat_ws(' | ', step_path, candidate, ordinal, coalesce(route, '-'), " +
+                    "coalesce(because, '-'), coalesce(refused_reason, '-')) " +
+                    "FROM automation.ops_decisions WHERE run_id = ? " +
+                    "ORDER BY step_path, candidate, ordinal",
+                run.toString(),
+            ) { it.getString(1) }
+
+        /** How many rows of the ledger have values. */
+        fun BundleReplica.withValues(): Int =
+            rig
+                .rows("SELECT count(\"values\") FROM automation.verdict_rows") { it.getInt(1) }
+                .single()
 
         /** The first end of the step `verdict`, or `verdicts`, is lost: its process enters the step again. */
         fun losingTheEnd(block: () -> Unit) {
@@ -156,7 +170,7 @@ class VerdictTableStepsSpec :
                 rig.result(run)
             }
 
-        "a decision with a key leaves one row, with all its columns, and none in the ledger" {
+        "a decision with a key leaves one row, with all its columns, and one in the ledger without the values" {
             val parts =
                 PartsDoor(
                     PAYMENT_BLOCKS to listOf(listOf(1L, 10L, "active", 7L)),
@@ -188,7 +202,9 @@ class VerdictTableStepsSpec :
                 withClue("as_of is the run's start, in UTC") { row[4] shouldBe true }
                 withClue("written_at is now, in UTC") { row[5] shouldBe true }
                 b.table(run).text("outcome") shouldBe "written"
-                b.inLedger() shouldBe 0
+                b.decisions(run) shouldContainExactly
+                    listOf("""verdict | {"block_id": 1} | 0 | keep | 1 overdue invoices, 90.10 owed | -""")
+                b.withValues() shouldBe 0
                 door.requests.size shouldBe 1
             }
         }
@@ -208,10 +224,17 @@ class VerdictTableStepsSpec :
                     it.first() shouldContain "verdicts 1 0 "
                     it.last() shouldContain "verdicts 2 0 - {\"reason\":\"missing_input\""
                 }
+                b.decisions(run).let {
+                    it.size shouldBe 2
+                    it.first() shouldContain """verdicts | {"line_id": 1} | 0 | """
+                    it.last() shouldBe """verdicts | {"line_id": 2} | 0 | - | - | missing_input"""
+                }
                 val notices = b.ask("decide_notices", """{"block": 1}""", "notices")
                 b.ended(notices).text("status") shouldBe "done"
                 rows(notices, "notify_block") shouldContainExactly
                     listOf("notices 1 0 desk -", "notices 1 1 warehouse -", "notices 1 2 export -")
+                b.decisions(notices).map { it.split(" | ").subList(2, 4) } shouldContainExactly
+                    listOf(listOf("0", "desk"), listOf("1", "warehouse"), listOf("2", "export"))
             }
         }
 
@@ -228,6 +251,7 @@ class VerdictTableStepsSpec :
                     b.rig.journal(run).first() shouldBe "verdicts finished ok - 2"
                     door.requests.size shouldBe 2
                     rows(run, "release_stock_block") shouldContainExactly listOf("verdicts 1 0 release -")
+                    b.decisions(run).single() shouldContain """verdicts | {"block_id": 1} | 0 | release | """
                 }
             }
         }
@@ -392,6 +416,7 @@ class VerdictTableStepsSpec :
                         failure.text("message") shouldContain code
                         door.answers.shouldBeEmpty()
                         rows(run, "still_blocked").shouldBeEmpty()
+                        b.decisions(run).shouldBeEmpty()
                         b.table(run).text("outcome") shouldBe "not_written"
                     }
                     WorkflowRig.reset()
@@ -519,17 +544,21 @@ class VerdictTableStepsSpec :
                 }
                 door.answers.shouldBeEmpty()
                 b.table(run).text("outcome") shouldBe "not_written"
+                b.decisions(run) shouldContainExactly
+                    listOf("""verdicts | {"line_id": 1} | 0 | - | - | missing_input""")
             }
         }
 
-        "a dry run decides, and leaves no row" {
+        "a dry run decides, and leaves no row in the table; the ledger has its decision" {
             served(PartsDoor(BLOCKS to listOf(listOf(1L, 10L, "active")))) { b, door ->
                 val run = b.ask("decide_state", """{"block": 1}""", dry = true)
                 val result = b.ended(run)
                 result.getValue("decisions").jsonArray.size shouldBe 1
                 door.requests.shouldBeEmpty()
                 rows(run, "still_blocked").shouldBeEmpty()
-                b.inLedger() shouldBe 0
+                b.decisions(run) shouldContainExactly
+                    listOf("""verdict | {"block_id": 1} | 0 | active | the block is active | -""")
+                b.withValues() shouldBe 0
             }
         }
 
@@ -570,6 +599,47 @@ class VerdictTableStepsSpec :
             shouldThrow<AutomationException> {
                 Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(WorkflowBundles.load(dir))
             }.message!! shouldContain "destructive primary key change ${VerdictRuns.SCHEMA}.still_blocked_verdict"
+        }
+
+        "a key that a newer compiler made a bigint: the table of before takes it, its rows stay, and it is read back" {
+            val name = "release_payment_block"
+            Ddl(ds, { listOf(VerdictRuns.SCHEMA) }).refresh(WorkflowBundles.load(dir))
+            sql(
+                "INSERT INTO ${VerdictRuns.SCHEMA}.${name}_verdict (run, step, block_id, ordinal, as_of, " +
+                    "parameters_fp, run_as, written_at) VALUES ('before', 'verdict', 7, 0, now(), 'fp', 'caller', now())",
+            )
+            val catalog = dir.resolve("automation/$name/$name.bundle/catalog/${name}_verdict.ttrm")
+            val before = catalog.readText()
+            val after = before.replace("block_id { type: int,", "block_id { type: bigint,")
+            catalog.writeText(after)
+            dir.resolve(WorkflowBundles.manifest(name)).let {
+                val column = Regex("(\"columns\": \\[[^\\]]*?\"name\": \"block_id\",\\s*\"type\": )\"int\"")
+                // The manifest has the sum of the file too.
+                val text = it.readText().replace(Fingerprints.sha256(before), Fingerprints.sha256(after))
+                val from = text.indexOf("\"verdictSchema\"")
+                it.writeText(text.take(from) + text.drop(from).replaceFirst(column, "$1\"bigint\""))
+            }
+            val block = 3_000_000_000
+            val parts =
+                PartsDoor(
+                    PAYMENT_BLOCKS to listOf(listOf(block, 10L, "active", 7L)),
+                    INVOICES to listOf(listOf(block, 7L, 100L, "90.10".toBigDecimal())),
+                )
+            losingTheEnd {
+                served(parts) { b, door ->
+                    val run = b.ask("decide_payment", """{"block": $block}""")
+                    val result = b.ended(run)
+                    withClue("$result") { result.text("status") shouldBe "done" }
+                    rows(run, name) shouldContainExactly listOf("verdict $block 0 keep -")
+                    // The second one read the row of the first by its key, and took it away.
+                    door.requests.size shouldBe 2
+                    ds.readCommitted { c ->
+                        c.query("SELECT block_id FROM ${VerdictRuns.SCHEMA}.${name}_verdict WHERE run = 'before'") {
+                            it.getLong(1)
+                        }
+                    } shouldBe listOf(7L)
+                }
+            }
         }
 
         "a thousand candidates, and the same entered again" {

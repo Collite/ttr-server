@@ -55,6 +55,8 @@ data class Failure(
 class Sealing(
     private val db: DataSource,
     private val starting: () -> Connection? = { null },
+    /** How long a decision that is drawn for a person is shown to them. */
+    private val reviewKept: Duration = Duration.ofDays(400),
 ) {
     private fun <T> onRun(block: (Connection) -> T): T {
         val own = starting()
@@ -126,6 +128,8 @@ class Sealing(
                 run,
             )
             protocol(c, run, "result", result)
+            Outbox.add(c, run)
+            ReviewDraw.draw(c, run, reviewKept)
         }
     }
 

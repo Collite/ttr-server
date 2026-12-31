@@ -50,6 +50,7 @@ class CurrentCompilerLoadSpec :
                     "decide_typed",
                     "decide_wish",
                     "format_release",
+                    "given_each",
                     "judge_each",
                     "line_inside",
                     "lines_inside",
@@ -74,7 +75,7 @@ class CurrentCompilerLoadSpec :
                 )
             b.pieces.values
                 .map { it.manifest.toolchain }
-                .toSet() shouldBe setOf("org.tatrman:ttrp:0.23.3")
+                .toSet() shouldBe setOf("org.tatrman:ttrp:0.23.4")
         }
 
         "a recipe loads with its statements; one that is missing or is not the manifest's refuses the commit" {

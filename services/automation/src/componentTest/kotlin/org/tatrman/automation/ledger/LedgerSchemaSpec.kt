@@ -34,13 +34,13 @@ class LedgerSchemaSpec :
                 exec(sql) { rs -> buildList { while (rs.next()) add(read(rs)) } } ?: emptyList()
             }
 
-        "Flyway applies V1–V30 on a clean database; a second migrate applies nothing" {
-            LedgerTestDb.firstMigration shouldBe 30
+        "Flyway applies V1–V34 on a clean database; a second migrate applies nothing" {
+            LedgerTestDb.firstMigration shouldBe 34
             rows(
                 "SELECT version, success FROM automation.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
             ) {
                 it.getString(1) to it.getBoolean(2)
-            } shouldContainExactly (1..30).map { it.toString() to true }
+            } shouldContainExactly (1..34).map { it.toString() to true }
             migrateLedger(db) shouldBe 0
         }
 
@@ -124,6 +124,20 @@ class LedgerSchemaSpec :
         /** AU contracts §2, column for column (S3.2: the engine-run columns and `program_windows`). */
         val CONTRACT_COLUMNS =
             mapOf(
+                "outbox" to
+                    listOf(
+                        "id",
+                        "run_id",
+                        "client",
+                        "format",
+                        "address",
+                        "correlation",
+                        "state",
+                        "attempts",
+                        "losses",
+                        "next_at",
+                        "last_error",
+                    ),
                 "runs" to
                     listOf(
                         "id",
@@ -197,7 +211,8 @@ class LedgerSchemaSpec :
                     ),
                 "bundle_files" to listOf("bundle_id", "path", "sha256", "content"),
                 "served_bundles" to listOf("slot", "bundle_id", "since", "preview"),
-                "admission_refusals" to listOf("id", "at", "client", "principal", "request_id", "workflow", "code"),
+                "admission_refusals" to
+                    listOf("id", "at", "client", "principal", "request_id", "workflow", "code", "key"),
             )
     }
 }

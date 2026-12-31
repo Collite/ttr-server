@@ -34,16 +34,20 @@ private class OpsArtefact(
     val etag = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("", "\"", "\"") { "%02x".format(it) }
 }
 
-fun Route.opsRoutes(config: OpsConfig) {
-    val model = OpsArtefact(opsModel(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
-    val archive = OpsArtefact(opsArchive(model.bytes), archiveType)
+fun Route.opsRoutes(
+    config: OpsConfig,
+    gate: RoleGate,
+) {
+    val files = opsFiles()
+    val model = OpsArtefact(files.getValue(OPS_ENTITIES), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
+    val archive = OpsArtefact(opsArchive(files), archiveType)
     val policies =
         OpsArtefact(
             opsPolicies(config.roles, config.onlyByName).encodeToByteArray(),
             ContentType.Text.Plain.withCharset(Charsets.UTF_8),
         )
     get(OPS_PACKAGE_PATH) {
-        call.requireOpsReader(config)
+        gate.requireOpsReader(call, config)
         call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
         val accept = call.request.headers[HttpHeaders.Accept]
         val wantsArchive =
@@ -53,16 +57,19 @@ fun Route.opsRoutes(config: OpsConfig) {
         call.respondArtefact(if (wantsArchive) archive else model)
     }
     get("/automation/ops/policies.conf") {
-        call.requireOpsReader(config)
+        gate.requireOpsReader(call, config)
         call.respondArtefact(policies)
     }
 }
 
-private fun ApplicationCall.requireOpsReader(config: OpsConfig) {
-    val caller = caller()
-    if (caller.roles.none(config.roles::contains) &&
-        !(caller.kind == TokenKind.SERVICE && caller.sub in config.readerSubjects)
-    ) {
+private suspend fun RoleGate.requireOpsReader(
+    call: ApplicationCall,
+    config: OpsConfig,
+) {
+    val caller = call.caller()
+    // A service that the installation names reads them as itself, whomever it asks for.
+    if (caller.kind == TokenKind.SERVICE && caller.sub in config.readerSubjects) return
+    if (holder(call, config.roles) == null) {
         throw AutomationException(ErrorCode.IDENTITY, "ops artefacts are not available to this caller")
     }
 }
@@ -82,19 +89,27 @@ private suspend fun ApplicationCall.respondArtefact(artefact: OpsArtefact) {
     }
 }
 
-internal fun opsModel(): ByteArray =
-    checkNotNull(OpsArtefact::class.java.getResourceAsStream("/ops/automation-ops.ttrm")).use { it.readBytes() }
+/** The entities, which are the whole answer for a caller that takes no archive. */
+internal const val OPS_ENTITIES = "automation-ops.ttrm"
 
-internal fun opsArchive(model: ByteArray): ByteArray =
+/** The package's files: a file of a model is about entities, tables or bindings alone. */
+internal fun opsFiles(): Map<String, ByteArray> =
+    listOf(OPS_ENTITIES, "automation-ops-tables.ttrm", "automation-ops-binding.ttrm").associateWith { name ->
+        checkNotNull(OpsArtefact::class.java.getResourceAsStream("/ops/$name")) { name }.use { it.readBytes() }
+    }
+
+internal fun opsArchive(files: Map<String, ByteArray>): ByteArray =
     ByteArrayOutputStream()
         .apply {
             TarArchiveOutputStream(GZIPOutputStream(this)).use { tar ->
-                val entry = TarArchiveEntry("automation/ops/automation-ops.ttrm")
-                entry.size = model.size.toLong()
-                entry.modTime = Date(0)
-                tar.putArchiveEntry(entry)
-                tar.write(model)
-                tar.closeArchiveEntry()
+                for ((name, bytes) in files) {
+                    val entry = TarArchiveEntry("automation/ops/$name")
+                    entry.size = bytes.size.toLong()
+                    entry.modTime = Date(0)
+                    tar.putArchiveEntry(entry)
+                    tar.write(bytes)
+                    tar.closeArchiveEntry()
+                }
             }
         }.toByteArray()
 

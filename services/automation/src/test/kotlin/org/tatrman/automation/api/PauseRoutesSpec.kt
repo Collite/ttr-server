@@ -55,12 +55,9 @@ class PauseRoutesSpec :
         ) = testApplication {
             application {
                 install(ContentNegotiation) { json() }
-                install(Authentication) {
-                    AutomationBearerProvider.register(
-                        this,
-                        CallerVerifier(JwksBearerVerifier(HttpJwksKeySource(realm.jwksUrl), issuer = TestRealm.ISSUER)),
-                    )
-                }
+                val keys = HttpJwksKeySource(realm.jwksUrl)
+                val verifier = CallerVerifier(JwksBearerVerifier(keys, issuer = TestRealm.ISSUER))
+                install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                 install(StatusPages) {
                     installAutomationErrors()
                     installRequestErrors()
@@ -71,7 +68,7 @@ class PauseRoutesSpec :
                         post("/automation/requests") { call.respondText("taken") }.refusedWhilePaused { paused }
                         get("/automation/requests/{runId}") { call.respondText("read") }
                         post("/automation/requests/{runId}/cancel") { call.respondText("cancelled") }
-                        pauseRoutes(Pause(nowhere), roles)
+                        pauseRoutes(Pause(nowhere), roles, ownRoles(verifier))
                     }
                 }
             }

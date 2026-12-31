@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "kind": "recipe",
   "ttrpVersion": 2,
-  "toolchain": "org.tatrman:ttrp:0.23.3",
+  "toolchain": "org.tatrman:ttrp:0.23.4",
   "world": {
     "qname": "hartland.worlds.hero",
     "fingerprint": "sha256:190ca4f6390656d053c01b261a71b1e57c17be877d622b0bb35f3cedd0a4d4b3"
@@ -31,7 +31,7 @@
     },
     {
       "path": "catalog/release_stock_block_verdict.ttrm",
-      "sha256": "sha256:7783d60e9991b9e2c1027b4dd3f3b00b18e254b9a93ea04be4dabb94139e889d"
+      "sha256": "sha256:5e5ec9a68cd0c3b739f91600d4e97db6952e88feb16d9d1f78f055921f3758a0"
     },
     {
       "path": "islands/blocks.blocks.sql",
@@ -293,11 +293,11 @@
         },
         {
           "name": "lines_missing",
-          "type": "int"
+          "type": "bigint"
         },
         {
           "name": "pieces_short",
-          "type": "int"
+          "type": "bigint"
         },
         {
           "name": "parameters_fp",
@@ -381,7 +381,90 @@
       "ruleSets": [
         {
           "name": "goods_not_in_stock",
-          "fingerprint": "sha256:4c8cc55010ba35de25c300cfb54317d3b87b8054a10b816eb82df1e72fd300b7"
+          "fingerprint": "sha256:4c8cc55010ba35de25c300cfb54317d3b87b8054a10b816eb82df1e72fd300b7",
+          "table": {
+            "inputs": [
+              {
+                "name": "missing",
+                "type": "missing_line",
+                "set": true
+              },
+              {
+                "name": "substitute_agreed",
+                "type": "bool",
+                "set": false
+              }
+            ],
+            "bindings": [
+              {
+                "name": "n",
+                "value": "count(missing)"
+              },
+              {
+                "name": "short",
+                "value": "sum(missing.short_quantity)"
+              }
+            ],
+            "columns": [
+              "n",
+              "substitute_agreed"
+            ],
+            "mode": "exclusive",
+            "rows": [
+              {
+                "row": 1,
+                "cells": [
+                  "0",
+                  "-"
+                ],
+                "route": "release",
+                "because": "every line is in stock"
+              },
+              {
+                "row": 2,
+                "cells": [
+                  "> 0",
+                  "true"
+                ],
+                "route": "release",
+                "because": "the customer agreed to a substitute"
+              },
+              {
+                "row": 3,
+                "cells": [
+                  "> 0",
+                  "false"
+                ],
+                "route": "hand_over",
+                "because": "{n} order lines are not in stock, {short} pieces short",
+                "values": [
+                  {
+                    "name": "lines_missing",
+                    "value": "n"
+                  },
+                  {
+                    "name": "pieces_short",
+                    "value": "short"
+                  }
+                ]
+              },
+              {
+                "row": 4,
+                "cells": [
+                  "> 0",
+                  "null"
+                ],
+                "route": "hand_over",
+                "because": "nobody has asked the customer about a substitute",
+                "values": [
+                  {
+                    "name": "lines_missing",
+                    "value": "n"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ],
       "engine": "duckdb",
