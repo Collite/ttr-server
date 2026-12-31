@@ -81,7 +81,10 @@ class AutomationOpsFragmentSpec :
 
         "the ops entities are for the configured ops role alone, and nobody else gets an empty answer" {
             val engine = PolicyEngine(PolicyRegistry(policies(listOf(fixtureRole))))
-            for (entity in listOf("run", "deployment", "step", "effect", "decision", "callback", "admission_refusal")) {
+            val entities =
+                listOf("run", "deployment", "step", "effect", "decision", "review_item", "callback") +
+                    "admission_refusal"
+            for (entity in entities) {
                 withClue(entity) {
                     val refused = evaluate(engine, entity, "analyst")
                     refused.refused() shouldBe true

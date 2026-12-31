@@ -214,6 +214,8 @@ class OperatorsQueriesSpec :
                     "runs_by_key",
                     "counts_by_route_and_effect",
                     "admission_refused",
+                    "review_open",
+                    "review_done",
                 )
         }
 
@@ -291,6 +293,43 @@ class OperatorsQueriesSpec :
             }
             ask("callbacks_undelivered").map { listOf(names[it[1]], it[4], it[6], it[7]) } shouldBe
                 listOf(listOf("first", "https://shop.example/done", "3", "gone"))
+        }
+
+        "the decisions that wait for a person, and those that have their verdict, each by its own time" {
+            fun item(
+                hash: String,
+                drawn: String,
+                judged: String? = null,
+                kept: String = "2100-01-01T00:00:00Z",
+            ) {
+                val verdict = judged?.let { "'wrong', 'a private note', 'rita', 'i', 's', '2026-03-01T${it}Z'" }
+                execute(
+                    "INSERT INTO automation.review_items (run_id, step_path, candidate_hash, candidate, route, " +
+                        "because, rate, drawn_at, kept_until, verdict, note, reviewer, reviewer_issuer, " +
+                        "reviewer_subject, at) VALUES ('${id("first")}', 'v', '$hash', '{\"line\": 1}', 'release', " +
+                        "'in stock', 0.05, '2026-03-01T${drawn}Z', '$kept', " +
+                        "${verdict ?: "NULL, NULL, NULL, NULL, NULL, NULL"})",
+                )
+            }
+            item("early", "09:59:59")
+            item("open", "10:00:00")
+            item("open later", "10:30:00")
+            item("next", "11:00:00")
+            item("over", "10:10:00", kept = "2026-04-01T00:00:00Z")
+            item("judged", "08:00:00", judged = "10:59:59")
+            item("judged next", "10:15:00", judged = "11:00:00")
+            item("judged and over", "08:00:00", judged = "10:20:00", kept = "2026-04-01T00:00:00Z")
+            val row = listOf("lists", "lists", "v", """{"line": 1}""", "release", "in stock")
+            ask("review_open", *period).let { rows ->
+                rows.runs(at = 1) shouldBe listOf("first", "first")
+                rows.map { it.subList(2, 8) } shouldBe listOf(row, row)
+                rows.map { it[8]?.toBigDecimal()?.compareTo("0.05".toBigDecimal()) } shouldBe listOf(0, 0)
+                rows.map { it[9]?.substring(11, 16) } shouldBe listOf("10:30", "10:00")
+            }
+            ask("review_done", *period).single().let {
+                it.subList(2, 10) shouldBe row + listOf("wrong", "rita")
+                withClue("$it") { it.none { text -> "private" in text.orEmpty() } shouldBe true }
+            }
         }
 
         "a refused request is listed with its key" {

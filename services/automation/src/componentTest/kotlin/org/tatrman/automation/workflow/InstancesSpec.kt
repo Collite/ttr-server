@@ -425,7 +425,7 @@ class InstancesSpec :
                     "from" to "2025-01-01T00:00:00",
                     "to" to "+99999-01-01T00:00:00Z",
                     "cursor" to "bm90aGluZw",
-                    "cursor" to Instances.Cursor(Instant.parse("+1000000-01-01T00:00:00Z"), UUID.randomUUID()).text(),
+                    "cursor" to PageCursor(Instant.parse("+1000000-01-01T00:00:00Z"), UUID.randomUUID()).text(),
                     "origin" to "",
                     "origin" to "a\u0000b",
                 )) {

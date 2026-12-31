@@ -386,6 +386,14 @@ class AutomationConfigSpec :
             shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
         }
 
+        "who may review: names separated by commas, nobody unless they are given; it needs an audience" {
+            load(required).ops.reviewRoles shouldBe emptySet()
+            val roles = "\nautomation.ops.reviewRoles = \"clerks, leads\""
+            load("$required\nautomation.auth.audience = automation$roles").ops.reviewRoles shouldBe
+                setOf("clerks", "leads")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+        }
+
         "that no connection opens in the service's schemas is said by the estate alone" {
             load(required).ops.onlyByName shouldBe false
             val word = "\nautomation.auth.audience = automation\nautomation.ops.onlyByName ="
