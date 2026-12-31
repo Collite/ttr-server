@@ -62,7 +62,8 @@ outside this repo could notice is in.
     write: the statements of 9,999 rows then take 2 seconds and not 1.
 - **`translate` writes the SQL of a question from the model that the question was compiled with, and asks `metadata` less often.** More in
   the [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
-  - **`metadata` is asked once for the translation of a question,** or twice where no rule on tables is loaded. It was two to four times.
+  - **`metadata` is asked once for the translation of a question,** or twice where no rule on tables is loaded. While
+    every call asked, as the entry above on the new model says, it was two to four times.
   - **A question can be refused with `translator_unavailable` when the model changes while the question is on its way.** Nothing has been
     sent to the database, and it may come again. While `metadata` itself is updated this can last some seconds.
   - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so. The

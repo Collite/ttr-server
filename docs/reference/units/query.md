@@ -47,9 +47,9 @@ again." This holds for `Run`, `Compile` and row writes, and always before anythi
 `query_model_changed_total` has the attribute `outcome`: `asked_again` or `refused`. A translate that names no model is
 not compared. Each call after the first one tells translate the model's name, so metadata is asked once for them all.
 
-The plan goes to dispatch with the name of the model that validate checked it with. When the model changes after that, the worker
-answers `translator_unavailable`. Nothing has been sent to the database, and query does not ask again by itself: the caller may
-([a new model](translate.md#a-new-model)).
+The plan goes to dispatch with the name of the model that validate checked it with. When the model changes after that and
+translate no longer has the named one, the worker answers `translator_unavailable`. Nothing has been sent to the database, and query
+does not ask again by itself: the caller may ([a new model](translate.md#a-new-model)).
 
 **A message that is too large.** When translate or validate refuses a message for its size, or their answer is over query's own limit,
 the message of `detector_unavailable`, `translator_unavailable` or `validator_unavailable` is the gRPC library's own, as

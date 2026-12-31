@@ -74,7 +74,7 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
 
 `translate` takes a new model with the next question, as `validate` does: a change of the model needs no restart of either. The answer
 names the model that the plan was checked with, in `checked_model`, and the SQL is written from that one. The field is empty when
-no rule on tables applies: none is loaded, an administrator has switched security off, or the plan calls a procedure. Run
+no rule on tables is loaded, when an administrator has switched security off, and when the plan calls a procedure. Run
 `validate` and `translate` of one release. More in [translate](translate.md#a-new-model).
 
 | Code | Meaning |

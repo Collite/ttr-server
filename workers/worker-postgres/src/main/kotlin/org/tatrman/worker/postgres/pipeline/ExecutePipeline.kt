@@ -509,7 +509,7 @@ class ExecutePipeline(
                 try {
                     require(request.plan.rowWrites.rowsCount > 0) { "row_writes must not be empty" }
                     val contexts = RowWriteContexts(request.context)
-                    // The first row takes the current model and the others the same one: a write goes to one place.
+                    // The first row takes the model that the plan was checked with, and the others the same one.
                     var model = ""
                     val unparsed =
                         request.plan.rowWrites.rowsList.mapIndexed { index, row ->

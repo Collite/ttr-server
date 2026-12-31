@@ -22,8 +22,8 @@ plan into their dialect. It reads the model from metadata.
 - `DetectSourceSchema`: infer the schema a source's identifiers resolve against.
 
 The `Language` and `SqlDialect` enums come from the library's `translator.proto` (same package). Translate asks
-metadata's `GetSnapshot` for the model at every call and calls `GetQuery` for saved-query bodies. It has no MCP door; agents compile
-through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value key `translate`.
+metadata's `GetSnapshot` for the model at every call that does not name the one it holds, and calls `GetQuery` for saved-query bodies. It has
+no MCP door; agents compile through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value key `translate`.
 
 **Joins.** A bare `JOIN` with no `ON` that the model cannot condition, and that no table foreign key completes, is
 refused with `join_unconditioned` instead of running as a Cartesian product. A comma list or a `CROSS JOIN` runs, with
@@ -54,8 +54,8 @@ translate has that model. A call that names no model asks.
 - **The SQL of a question is written from the model that its plan was checked with.** `validate` names that model in its answer,
   `checked_model`, and `query`, `dispatch` and the worker hand the name on to `UnparseFromRelNode`. When translate has another model
   it asks metadata, and when the current one is not the named one either, the answer is `UNAVAILABLE`: nothing has been sent to the
-  database, and the question may come again. This happens when the model changes while a question is on its way. A plan for which
-  no rule on tables applies comes without a name, and gets the current model.
+  database, and the question may come again. This happens when the model changes while a question is on its way. Where no
+  rule on tables is loaded the plan comes without a name, and gets the current model.
 - **Run `validate` and `translate` of one release.** The name begins with the form in which it was made. When translate does not
   know the form, it takes the current model, and its log has one warning for each such form.
 - **While metadata itself is updated,** the old and the new instance both answer for some seconds, and `validate` can be connected to
