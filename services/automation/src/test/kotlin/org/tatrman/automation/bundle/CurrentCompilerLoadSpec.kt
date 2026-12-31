@@ -50,6 +50,7 @@ class CurrentCompilerLoadSpec :
                     "decide_typed",
                     "decide_wish",
                     "format_release",
+                    "given_each",
                     "judge_each",
                     "line_inside",
                     "lines_inside",

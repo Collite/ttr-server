@@ -402,6 +402,83 @@ class ForEachSpec :
             }
         }
 
+        /** Blocks to decide about, and in each round, by its block, lines of all blocks: those of another round would tell. */
+        fun linesOf(rounds: Map<Long, List<List<Any?>>>) =
+            RoundsDoor(PartsDoor(AGREED to rounds.keys.map { listOf(it, false) })) { query ->
+                if (query.label == "blocks") {
+                    rounds.keys.map { listOf(it, "stock") }
+                } else {
+                    rounds.getValue(query.only() as Long)
+                }
+            }
+
+        "a decision in a round is given the set of this round, and not the one of the round before" {
+            val door =
+                linesOf(
+                    mapOf(
+                        1L to listOf(listOf(1L, 3L), listOf(1L, 4L), listOf(2L, 30L)),
+                        2L to listOf(listOf(2L, 5L), listOf(1L, 50L)),
+                    ),
+                )
+            served(door) { b ->
+                val run = b.ask("given_each")
+                val result = b.rig.sealed(run)
+                val told =
+                    listOf(
+                        "2 order lines are not in stock, 7 pieces short",
+                        "1 order lines are not in stock, 5 pieces short",
+                    )
+                withClue("$result") {
+                    result.text("status") shouldBe "done"
+                    result.becauses() shouldContainExactly
+                        listOf("per_block[0]/verdict: ${told[0]}", "per_block[1]/verdict: ${told[1]}")
+                }
+                val why =
+                    Decisions(door, 1_000, 1_000_000, Long.MAX_VALUE).let {
+                        WhyNot(b.rig.db, b.bundles::bundle, it, Duration.ofSeconds(20), kept, KeptRows { null })
+                    }
+                listOf(3, 2).forEachIndexed { round, rows ->
+                    val path = "per_block[$round]/verdict"
+                    b.record(run, path).getValue("given") shouldBe
+                        array("""[{"part": "missing", "step": "per_block[$round]/lines", "rows": $rows}]""")
+                    "${why.of(run, path, """{"block_id": ${round + 1}}""")}" shouldContain told[round]
+                }
+            }
+        }
+
+        "a round whose set has no row decides over none, and a golden case has each set under its own round" {
+            served(linesOf(mapOf(1L to listOf(listOf(1L, 3L), listOf(2L, 30L)), 2L to emptyList()))) { b ->
+                val run = b.ask("given_each", DRY)
+                val result = b.rig.sealed(run)
+                val case = b.case(run)
+                withClue("$case") {
+                    result.becauses() shouldContainExactly
+                        listOf(
+                            "per_block[0]/verdict: 1 order lines are not in stock, 3 pieces short",
+                            "per_block[1]/verdict: every line is in stock",
+                        )
+                    b.record(run, "per_block[1]/verdict").getValue("given") shouldBe
+                        array("""[{"part": "missing", "step": "per_block[1]/lines", "rows": 0}]""")
+                    val responses = case.getValue("responses").jsonObject
+                    responses
+                        .getValue("per_block[0]/lines")
+                        .jsonObject
+                        .getValue("rows")
+                        .jsonArray shouldHaveSize 2
+                    responses.getValue("per_block[1]/lines") shouldBe json("""{"rows": []}""")
+                    // What the recipe read itself, and not the set once more.
+                    (1..2).map {
+                        responses
+                            .getValue("per_block[${it - 1}]/verdict")
+                            .jsonObject
+                            .getValue("reads")
+                            .jsonObject.values
+                            .single()
+                    } shouldBe (1..2).map { array("""[{"block_id": $it, "substitute_agreed": false}]""") }
+                }
+            }
+        }
+
         "the deadline, a cancel and a pause in a round end the run there, and no other round begins" {
             val ends =
                 listOf<Pair<String, (BundleReplica, UUID) -> Any?>>(
@@ -737,6 +814,10 @@ private fun JsonObject.rounds(): List<String> =
         "${it.text("step")} ${it.text("round")} ${it.text("outcome")} $at"
     }
 
+/** Of every decision its step, and why it was made. */
+private fun JsonObject.becauses(): List<String> =
+    getValue("decisions").jsonArray.map { it.jsonObject }.map { "${it.text("step")}: ${it.text("because")}" }
+
 private fun JsonObject.items(): List<JsonElement> = getValue("rounds").jsonArray.map { it.jsonObject.getValue("item") }
 
 /** Every run that [block] starts is, as admission leaves it, one of a deployment that runs as its caller. */
@@ -814,6 +895,7 @@ internal class RoundsDoor(
 
 private const val DRY = """, "dryRun": true"""
 private val BLOCKS = listOf("block_id", "order_number", "state")
+private val AGREED = listOf("block_id", "substitute_agreed")
 private val STOCK_BLOCKS = listOf("block_id", "order_number", "state", "substitute_agreed")
 private val MISSING = listOf("block_id", "line_id", "short_quantity")
 private val LINES = listOf("line_id", "quantity", "item")
