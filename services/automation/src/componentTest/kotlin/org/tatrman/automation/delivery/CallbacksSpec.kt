@@ -345,8 +345,34 @@ class CallbacksSpec :
             }
         }
 
+        "a result that was lost waits until its replica has nothing else out, and none is taken in its place" {
+            val gate = CountDownLatch(1)
+            delivering(webhook(), callTime = Duration.ofSeconds(20)) { rig, receiver ->
+                receiver.before = { gate.await() }
+                val before = clients
+                clients = null
+                val runs = (1..3).map { rig.asked("r$it", receiver.address) }.onEach { rig.sealed(it) }
+                val due =
+                    "UPDATE automation.outbox SET losses = ?, next_at = clock_timestamp() + ? * interval '1 second' " +
+                        "WHERE run_id = ?"
+                rig.execute(due, 1, 3600, runs[1])
+                rig.execute(due, 0, 3600, runs[2])
+                clients = before
+                await("the first call is out") { receiver.got.firstOrNull() }
+                // The lost one has been due the longest, and there is room for another call.
+                rig.execute(due, 1, -2, runs[1])
+                rig.execute(due, 0, -1, runs[2])
+                delay(500)
+                receiver.got shouldHaveSize 1
+                gate.countDown()
+                await("all are delivered") { rig.outbox().takeIf { rows -> rows.all { " delivered " in it } } }
+                receiver.got.map { it.headers.getValue("x-ttr-run-id") } shouldContainExactly runs.map { "$it" }
+            }
+        }
+
         "a record that comes late changes nothing when it is a failure, and counts when it is a delivery" {
-            for (late in listOf(500, 204)) {
+            // What the first replica is answered, late, and the second one before it: 503 leaves the row pending.
+            for ((late, then) in listOf(500 to 204, 500 to 503, 204 to 500)) {
                 val gate = CountDownLatch(1)
                 delivering(webhook(), callTime = Duration.ofSeconds(20)) { rig, receiver ->
                     Receiver().use { other ->
@@ -357,7 +383,7 @@ class CallbacksSpec :
                         rig.sealed(run)
                         await("the first call is out") { receiver.got.firstOrNull() }
                         // The second replica has the other receiver for the same address.
-                        other.answers(if (late == 204) 500 else 204)
+                        other.answers(then)
                         rig.execute("UPDATE automation.outbox SET address = ?", other.address)
                         val second =
                             Callbacks(
@@ -369,11 +395,12 @@ class CallbacksSpec :
                         try {
                             second.start(scope) { delay(20) }
                             rig.dueNow()
-                            rig.attempted(run, 2).text("state") shouldBe if (late == 204) "pending" else "delivered"
+                            rig.attempted(run, 2).text("state") shouldBe if (then == 204) "delivered" else "pending"
                             gate.countDown()
-                            rig.attempted(run, 1).text("state") shouldBe "delivered"
-                            rig.outbox() shouldContainExactly listOf("$run delivered 2")
-                            rig.lastError() shouldBe ""
+                            val state = if (then == 503) "pending" else "delivered"
+                            rig.attempted(run, 1).text("state") shouldBe state
+                            rig.outbox() shouldContainExactly listOf("$run $state 2")
+                            rig.lastError() shouldBe if (then == 503) "the receiver answered 503" else ""
                         } finally {
                             second.stop()
                             scope.cancel()
