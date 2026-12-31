@@ -16,6 +16,7 @@ import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.ApprovalRecord
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import java.sql.Connection
@@ -40,6 +41,7 @@ import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import org.tatrman.automation.ledger.BundleFiles as LedgerBundleFiles
 import java.time.Instant
 import java.time.ZoneOffset
@@ -295,6 +297,7 @@ class LedgerBundles :
                         Approvals.fp,
                         Approvals.approver,
                         Approvals.at,
+                        Approvals.toolchain,
                     ).where { (Approvals.status eq "approved") and (Approvals.obj inList objects.distinct()) }
                     .orderBy(Approvals.at to SortOrder.DESC, Approvals.id to SortOrder.DESC)
                     .mapNotNull { row ->
@@ -308,11 +311,16 @@ class LedgerBundles :
                 kind: String,
                 obj: String,
                 fp: String,
+            ): GivenApproval? = rows.firstOrNull { it.first == Triple(kind, obj, fp) }?.let { given(it.second) }
+
+            override fun latest(
+                kind: String,
+                obj: String,
             ): GivenApproval? =
-                rows
-                    .firstOrNull { it.first == Triple(kind, obj, fp) }
-                    ?.second
-                    ?.let { GivenApproval(it[Approvals.approver], it[Approvals.at].toInstant()) }
+                rows.firstOrNull { (of) -> of.first == kind && of.second == obj }?.let { given(it.second) }
+
+            private fun given(row: ResultRow) =
+                GivenApproval(row[Approvals.approver], row[Approvals.at].toInstant(), row[Approvals.toolchain])
 
             override fun approved(
                 kind: String,
@@ -324,8 +332,8 @@ class LedgerBundles :
 
     /**
      * S2.3 (D-60): one transaction, serialized per (kind, object) by an advisory lock. An `approved` row under the same
-     * fingerprint is answered as is (`created = false`); otherwise the row is inserted and the other `approved` rows of
-     * that kind and object become `superseded`. Rows are never updated otherwise and never deleted.
+     * fingerprint is answered as is (`created = false`); otherwise the row is inserted. What is approved under another one
+     * stays: `main` serves the earlier fingerprint while the next is approved ahead. No row is ever deleted.
      */
     override fun approve(record: ApprovalRecord): ApprovalRecord =
         transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED) {
@@ -334,7 +342,7 @@ class LedgerBundles :
                 listOf(
                     org.jetbrains.exposed.v1.core
                         .TextColumnType() to
-                        "automation/approvals/${record.kind}/${record.obj}",
+                        approvalLock(record.kind, record.obj),
                 ),
             ) {}
             val fp =
@@ -366,12 +374,11 @@ class LedgerBundles :
                     existing[Approvals.note],
                     created = false,
                     toolchain = existing[Approvals.toolchain],
+                    slot = existing[Approvals.slot],
+                    checks = existing[Approvals.checks] as JsonArray,
+                    scores = existing[Approvals.scores] as? JsonArray,
                 )
             }
-            Approvals.update({
-                (Approvals.kind eq record.kind) and (Approvals.obj eq record.obj) and
-                    (Approvals.status eq "approved") and (column neq fp)
-            }) { it[status] = "superseded" }
             Approvals.insert {
                 it[id] = UUID.fromString(record.id)
                 it[objectKind] = record.objectKind
@@ -385,6 +392,9 @@ class LedgerBundles :
                 it[note] = record.note
                 it[status] = "approved"
                 it[toolchain] = record.toolchain
+                it[slot] = record.slot
+                it[checks] = record.checks
+                it[scores] = record.scores
             }
             record
         }
@@ -400,3 +410,9 @@ class LedgerBundles :
             else -> Approvals.fp
         }
 }
+
+/** The lock under which the approvals of one object change, so that an approval and a withdrawal at once have an order. */
+internal fun approvalLock(
+    kind: String,
+    obj: String,
+) = "automation/approvals/$kind/$obj"

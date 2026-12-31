@@ -38,23 +38,28 @@ data class ApprovalRecord(
     val created: Boolean = true,
     /** D-185 (V9): the served toolchain the object was approved under; null when none is known. */
     val toolchain: String? = null,
+    /** The slot whose bundle had the piece; null for an approval of the seeding route. */
+    val slot: String? = null,
+    /** The checks that it rests on, each with its `id` and its `slot`. */
+    val checks: JsonArray = JsonArray(emptyList()),
+    /** Of an LLM call how it did on each of its golden sets. */
+    val scores: JsonArray? = null,
 )
 
 /** The ledger's side of [Approver]: one transaction, serialized per (kind, object). */
 fun interface ApprovalBook {
     /**
      * Answers the `approved` row of ([ApprovalRecord.kind], [ApprovalRecord.obj]) under the same fingerprint when one
-     * exists; else inserts [record] and marks every other `approved` row of that kind and object `superseded`.
+     * exists; else inserts [record]. The approvals of other fingerprints of the object stay.
      */
     fun approve(record: ApprovalRecord): ApprovalRecord
 }
 
 /**
- * D-60 / D-13 / D-89 — the writes behind staleness. An approval is of what is served now: the object must be served,
- * and the fingerprint supplied must be its current one (else the kind's `409 *-stale`, nothing written). A `recipe`
- * approval needs at least one golden case (`tests/`, the manifest's `recipe.tests`; D-89, 16 §2.9) — `409
- * golden-required` ( per the Amendment 2026-11-12). The `values` kind does not (12 §E: the lighter approval). Re-approving the same fingerprint is
- * idempotent; approving a new one supersedes the old rows of that kind and object.
+ * The approvals of the seeding route, which asks for no check. An approval is of what is served now: the object must be
+ * served, and the fingerprint supplied must be its current one, else the kind's `409 *-stale`, and nothing is written. A
+ * `recipe` approval needs at least one golden case (the manifest's `recipe.tests`), else `409 golden-required`; its
+ * `values` do not. The same fingerprint again is answered with the approval that is there; that of another one stays.
  */
 class Approver(
     private val served: () -> Bundle?,
@@ -104,19 +109,7 @@ class Approver(
             }
         val (dimension, pair) = judged
         val (supplied, served) = pair
-        if (supplied != served) {
-            val code =
-                if (objectKind == "deployment") ErrorCode.DEPLOYMENT_STALE else ErrorCode.RECIPE_STALE
-            throw AutomationException(
-                code,
-                "the $dimension fingerprint supplied is not the one served; nothing was approved",
-                buildJsonObject {
-                    put("differs", JsonArray(listOf(JsonPrimitive(dimension))))
-                    putJsonObject("supplied") { put(dimension, supplied?.let(::JsonPrimitive) ?: JsonPrimitive("")) }
-                    putJsonObject("current") { put(dimension, served) }
-                },
-            )
-        }
+        if (supplied != served) throw stale(objectKind, dimension, supplied, served)
         return book.approve(
             ApprovalRecord(
                 newId().toString(),
@@ -127,7 +120,7 @@ class Approver(
                 by,
                 now().toString(),
                 note?.ifBlank { null },
-                toolchain = toolchain(bundle, objectKind, obj),
+                toolchain = toolchain(bundle, objectKind, obj, current.fp),
             ),
         )
     }
@@ -181,6 +174,7 @@ class Approver(
         bundle: Bundle,
         objectKind: String,
         obj: String,
+        fingerprint: String?,
     ): String? {
         val piece =
             when (objectKind) {
@@ -190,7 +184,9 @@ class Approver(
                             .flatMap { it.workflowDeployments }
                             .firstOrNull { it.qname.name == obj }
                             ?.let { it.workflow ?: it.recipe }
-                else -> obj
+                "recipe", "workflow" -> obj
+                // It has no bundle of its own, and a recipe can have its name.
+                else -> return Approvables.toolchain(objectKind, obj, fingerprint.orEmpty(), bundle)
             } ?: return null
         return (bundle.recipes[piece]?.manifest?.toolchain ?: bundle.pieces[piece]?.manifest?.toolchain)?.ifBlank {
             null
@@ -200,6 +196,22 @@ class Approver(
     private fun bad(message: String): Nothing = throw AutomationException(ErrorCode.BAD_REQUEST, message)
 
     companion object {
+        /** The refusal of a fingerprint that is not the one served; [dimension] says of what it is one. */
+        internal fun stale(
+            objectKind: String,
+            dimension: String,
+            supplied: String?,
+            current: String?,
+        ) = AutomationException(
+            if (objectKind == Approvables.DEPLOYMENT) ErrorCode.DEPLOYMENT_STALE else ErrorCode.RECIPE_STALE,
+            "the $dimension fingerprint supplied is not the one served; nothing was approved",
+            buildJsonObject {
+                put("differs", JsonArray(listOf(JsonPrimitive(dimension))))
+                putJsonObject("supplied") { put(dimension, supplied.orEmpty()) }
+                putJsonObject("current") { put(dimension, current) }
+            },
+        )
+
         /** The kinds by object; `personal` is not written by the Server. */
         val KINDS =
             mapOf(

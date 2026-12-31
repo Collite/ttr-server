@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Approvables
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.GivenApproval
@@ -361,6 +362,16 @@ class ServedAdmission(
                     put("kind", missing.kind)
                     put("name", missing.name)
                     put("fingerprint", missing.fingerprint)
+                    // An update of the compiler gives a piece that nobody has changed another fingerprint.
+                    val before = given.latest(missing.kind, missing.name)?.toolchain
+                    val now =
+                        missing.takeIf { it.served }?.let {
+                            Approvables.toolchain(it.kind, it.name, it.fingerprint, decides)
+                        }
+                    if (before != null && now != null) {
+                        put("approvedWith", before)
+                        put("compiledWith", now)
+                    }
                 },
             )
         }

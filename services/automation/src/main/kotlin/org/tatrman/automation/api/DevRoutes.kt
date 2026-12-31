@@ -19,7 +19,7 @@ import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.WorldScope
 import org.tatrman.automation.identity.Caller
 
-/** D-184's request: one approval of a served object's current fingerprint(s). */
+/** One approval of the current fingerprints of a served object. */
 @Serializable
 data class DevApprovalRequest(
     val objectKind: String,
@@ -37,9 +37,9 @@ fun Route.devRoutes(
     served: () -> Bundle? = { null },
 ) {
     if (!enabled) return
-    // D-184 (Amendment 2026-11-12): bp-dsk's approvals seeding (`scripts/approve-all.sh`) through the same `approve()`,
-    // so D-89's `409 golden-required` and the served-fp check hold. `role.ops` in every world the object is deployed
-    // in (any world's, for an object no deployment uses yet). Not a v1 public surface.
+    // The approvals of a test cluster, by `scripts/approve-all.sh`: of what `main` serves, and without a check. A recipe has
+    // to have a golden case here too. It needs `role.ops` in every world the object is deployed in, or in any world for an
+    // object that no deployment uses yet.
     if (approver != null) {
         post("/automation/dev/approvals") {
             val caller = gate.asker(call)

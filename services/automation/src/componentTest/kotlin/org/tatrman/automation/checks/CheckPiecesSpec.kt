@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.checks.GoldenCases.REMARKS
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.workflow.Changes
@@ -504,16 +505,6 @@ class CheckPiecesSpec :
             }
         }
     })
-
-/** A golden set, which travels with the recipe that asks the call. */
-private val REMARKS =
-    """
-    piece: { kind: llm_call, name: order_remark_type }
-    cases:
-      - name: asks to wait
-        text: "please wait with this one"
-        result: { rows: [ { remark_type: hold } ] }
-    """.trimIndent()
 
 /** A file of cases for a piece that has none in it: it fails. */
 private fun unreadable(
