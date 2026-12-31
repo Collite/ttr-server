@@ -211,7 +211,7 @@ object ReplicaProcess {
                 .parseFile(File(config))
                 .withFallback(ConfigFactory.parseResources("application.conf"))
                 .resolve(),
-            { _, _ -> workflows },
+            { _, _, _ -> workflows },
             { EveryClient(workflows) },
         )
     }

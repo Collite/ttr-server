@@ -82,6 +82,7 @@ class WorkflowBundleLoadSpec :
             b.pieces.keys shouldBe setOf("format_answer", "route_order", "settle_order")
             b.recipes.keys.shouldBeEmpty()
             b.passedOver shouldBe setOf("decide_return", "monitor_inbound", "release_order", "settle")
+            b.unread.keys shouldBe b.passedOver.map { "recipe:$it" }.toSet()
             b.passedOver.forEach {
                 b.warnings shouldContain "bundle $it: manifest schemaVersion 3, this Server reads 5; it is not loaded"
             }
@@ -101,6 +102,7 @@ class WorkflowBundleLoadSpec :
             BundleFiles.unpacked(files, WorkflowBundles::load).let {
                 it.warnings shouldBe b.warnings
                 it.pieces.keys shouldBe b.pieces.keys
+                it.unread shouldBe b.unread
             }
         }
 
@@ -118,6 +120,8 @@ class WorkflowBundleLoadSpec :
                 b.warnings shouldContainExactly
                     listOf("bundle route_order: manifest schemaVersion $version, this Server reads 5; it is not loaded")
                 b.pieces.keys shouldBe setOf("format_answer", "release_all", "release_order", "settle_order")
+                val sum = Fingerprints.sha256(dir.resolve(manifest("route_order")).readText())
+                b.unread shouldBe mapOf("workflow:route_order" to sum)
             }
         }
 
@@ -440,6 +444,7 @@ class WorkflowBundleLoadSpec :
             dir.replace(manifest("route_order"), "\"kind\": \"workflow\"", "\"kind\": \"wrkflow\"")
             val b = WorkflowBundles.load(dir)
             b.warnings shouldContainExactly listOf("bundle route_order: kind wrkflow is not known; it is not loaded")
+            b.unread.keys shouldBe setOf("wrkflow:route_order")
             b.pieces.keys shouldBe setOf("format_answer", "release_all", "release_order", "settle_order")
         }
 

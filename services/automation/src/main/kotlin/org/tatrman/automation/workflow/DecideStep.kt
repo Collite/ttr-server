@@ -308,7 +308,9 @@ class DecideStep(
     ): Started =
         c
             .query(
-                "SELECT started_at, floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::bigint, dry_run " +
+                // A golden case says the time that its rules read.
+                "SELECT coalesce(as_of, started_at), " +
+                    "floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::bigint, dry_run " +
                     "FROM automation.runs WHERE id = ?",
                 run,
             ) {

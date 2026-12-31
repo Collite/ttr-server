@@ -21,6 +21,13 @@ outside this repo could notice is in.
   look for `model-load warning` in the log and correct what it names: a later version can refuse such a model. With
   `METADATA_STRICT_SWAP=false` there is no report and no such warning. More in the
   [reference](docs/reference/units/metadata.md#model-loading).
+- **`automation`: the golden cases of recipes and workflows can be checked by the service.** `POST /automation/checks` runs the cases of a
+  preview's or of the served bundle's pieces, of those that are named or of all that differ from `main`, in their texts or in their cases, and `GET
+  /automation/checks/{checkId}` says which passed and how the others differ. Every read, write and question to an LLM is answered from
+  the case, so nothing leaves the service. Both are for a role in the new setting `ops.checkRoles` (`AUTOMATION_OPS_CHECK_ROLES`), which
+  is empty: nobody may until you set it. More settings: `checks.parallel`, `checks.caseTimeout`, `checks.maxCaseBytes` and
+  `checks.maxFileBytes`. **Update with all replicas stopped (`Recreate`)**: a replica of an older version would take a check's run for one
+  that nobody ends. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
 - **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
   `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
   entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
@@ -109,6 +116,10 @@ outside this repo could notice is in.
   the service does not start. It is at least 65,536: an installation with a smaller message size has to raise that one first.
 - **`automation`: a run that asked an LLM has a golden case,** with the answers in `responses` and without the prompts. It was
   `409 case_not_available` before.
+- **`automation`: a decision keeps the rows that only an LLM was asked about,** and the golden case of its run has them. A run of 0.14.0 or
+  0.15.0 did not keep them, so a case of it cannot be checked, also when a later version makes the case: make a new run and take its case.
+  The rows are kept with those that the rule set read, in the run's protocol or in the staging store, and count towards
+  `staging.maxOutputBytes` as they do. The prompts were in the protocol already.
 - **`automation`: a workflow may loop over a set, and an expression may read a whole set.** A `for each` carries out its steps once for each
   row, one round after the other. The result has every round in `rounds`, which was always empty until now. A run with some failed
   rounds ends `partial`, and one whose loop failed in every round ends `failed`. A `let`, an `if` and a `switch` read a set as a table.

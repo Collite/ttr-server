@@ -820,7 +820,10 @@ private fun JsonObject.becauses(): List<String> =
 
 private fun JsonObject.items(): List<JsonElement> = getValue("rounds").jsonArray.map { it.jsonObject.getValue("item") }
 
-/** Every run that [block] starts is, as admission leaves it, one of a deployment that runs as its caller. */
+/**
+ * Every run that [block] starts is, as admission leaves it, one of a deployment that runs as its caller; but not that of a
+ * check's case. No run may be under way when it begins or when it ends, for the trigger needs the table for itself.
+ */
 internal fun asCaller(block: () -> Unit) {
     fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
     ledger(
@@ -829,7 +832,7 @@ internal fun asCaller(block: () -> Unit) {
     )
     ledger(
         "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
-            "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
+            "FOR EACH ROW WHEN (NEW.kind <> 'check') EXECUTE FUNCTION automation.as_caller()",
     )
     try {
         block()
