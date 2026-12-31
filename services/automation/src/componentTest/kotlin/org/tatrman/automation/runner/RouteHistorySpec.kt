@@ -35,10 +35,12 @@ import org.tatrman.automation.ledger.OldBatch
 import org.tatrman.automation.ledger.OldRuns
 import org.tatrman.automation.ledger.RunOpen
 import org.tatrman.automation.ledger.RunOutput
+import org.tatrman.automation.ledger.RunProtocol
 import org.tatrman.automation.ledger.RunRouteRows
 import org.tatrman.automation.ledger.Runs
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.protocol.ProtocolRetention
 import org.tatrman.automation.staging.LocalStagingStore
 import org.tatrman.automation.staging.StagingSweeper
 import org.tatrman.automation.writer.ApplyRow
@@ -237,6 +239,22 @@ class RouteHistorySpec :
                     .jsonObject
                     .getValue("hold_sales")
                     .jsonObject["rowCount"] shouldBe JsonPrimitive(1)
+            }
+        }
+
+        "the route rows go together with the protocol, and what is left of the run is still answered" {
+            val routes = mapOf("hold_sales" to listOf(order("219990304", "price difference")))
+            val id = closed(routes)
+            val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
+            retention.begin()
+            clock.now = opened.plus(Duration.ofDays(400))
+            val base = "/automation/runs/$id"
+            readApi(ledger, realm) {
+                retention.pass() shouldBe 1
+                routeRows(id) shouldBe 0L
+                transaction { RunProtocol.selectAll().where { RunProtocol.run eq id }.count() } shouldBe 0L
+                page(base, token)["routeHistory"] shouldBe JsonPrimitive("expired")
+                unavailablePage("$base/routes/hold_sales", token)
             }
         }
 

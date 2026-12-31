@@ -3,6 +3,7 @@ package org.tatrman.automation.query
 
 import com.google.protobuf.ByteString
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -76,6 +77,7 @@ import org.tatrman.automation.ledger.runStatus
 import org.tatrman.automation.ledger.storedRun
 import org.tatrman.automation.obs.AdHocObservations
 import org.tatrman.automation.obs.AdHocTelemetry
+import org.tatrman.automation.protocol.ProtocolRetention
 import org.tatrman.automation.runner.ArrowTables
 import org.tatrman.automation.runner.QueryDoor
 import org.tatrman.automation.runner.QueryRun
@@ -436,6 +438,25 @@ class QueryStepComponentSpec :
                 it.status shouldBe RunStatus.CLOSED
             }
             attempts.outcomes(UUID.fromString(first.response.run.id)) shouldBe listOf("query/query/claimed/succeeded")
+        }
+
+        "a key whose run's protocol was deleted has no answer any more, and the client takes a new one" {
+            val clock = MutableClock(Instant.now())
+            val f = Fixture(ledgerClock = clock)
+            val body = { key: String ->
+                """{"query":"orders_of_customer","parameters":{"customer":"C-1"},""" +
+                    """"variables":{"n":"row_count"},"idempotencyKey":"$key"}"""
+            }
+            val run = UUID.fromString(f.run(body("daily")).response.run.id)
+            val ended = Instant.parse(f.ledger.readRunProgress(run, caller.sub).endedAt)
+            val retention = ProtocolRetention(LedgerTestDb.ready().getDataSource(), clock, 400)
+            retention.begin()
+            clock.now = ended.plus(Duration.ofDays(400))
+            retention.pass() shouldBe 1
+
+            shouldThrow<AutomationException> { f.run(body("daily")) }.code shouldBe ErrorCode.PROTOCOL_EXPIRED
+            withClue("nothing was read for the old key") { f.requests.size shouldBe 1 }
+            f.run(body("daily-2")).response.replayed shouldBe false
         }
 
         "a running query returns its handle and clarification counts only when the query closes" {
