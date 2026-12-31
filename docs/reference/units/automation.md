@@ -1011,9 +1011,9 @@ bundle of an older compiler loads too.
 
 - **The whole table is written anew, in one transaction, and until it ends that table is locked:** for every reader and writer, also
   outside this service. A `decide` of its recipe waits, within its own time, and so does a view or a report over the table. All tables that
-  one refresh makes wider are locked together, and so is the view `approvals` of their schemas. Everything else goes on while the worker
-  has a connection free: each read that waits holds one, and it has 10 for a connection id by default. The new copy needs its space on the
-  disk beside the old one.
+  one refresh makes wider are locked together, and so are a table that only gets a new column in it and the view `approvals`. Everything
+  else goes on while the worker has a connection free: each read that waits holds one, and it has 10 for a connection id by default. The
+  new copy needs its space on the disk beside the old one.
 - **Before the first table is written, the refresh looks at all of them and takes every lock.** So a refusal comes before the
   work, and it names all that is in the way.
 - **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. A client or a gateway with a

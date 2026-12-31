@@ -280,7 +280,8 @@ class Ddl(
                     )
                 }
             }
-            if (table.name == "obligation") {
+            // IF NOT EXISTS alone locks the table before it looks: nobody would write an obligation until the end.
+            if (table.name == "obligation" && !hasIndex(connection, table, "obligation_one_active")) {
                 val active = ObligationStates.active.joinToString { "'$it'" }
                 sql.execute(
                     "CREATE UNIQUE INDEX IF NOT EXISTS obligation_one_active ON ${table.qualified} " +
@@ -289,6 +290,20 @@ class Ddl(
             }
         }
     }
+
+    private fun hasIndex(
+        connection: Connection,
+        table: Table,
+        name: String,
+    ): Boolean =
+        connection
+            .query(
+                "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid " +
+                    "WHERE i.indrelid=?::regclass AND c.relname=?",
+                table.qualified,
+                name,
+            ) {}
+            .isNotEmpty()
 
     /** A change of its type takes a column's statistics with it, and by itself the database may not count them anew. */
     private fun analyze(table: Table) {

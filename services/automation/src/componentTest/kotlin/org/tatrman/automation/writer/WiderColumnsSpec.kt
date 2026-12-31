@@ -363,6 +363,35 @@ class WiderColumnsSpec :
             types() shouldBe listOf("bigint", "bigint")
         }
 
+        "an obligation is written while a table is written anew" {
+            us.refresh(shaped("int", "int"))
+            sql("CREATE SCHEMA reports")
+            sql(
+                "CREATE TABLE reports.kept (run text, number integer, route text, " +
+                    "FOREIGN KEY (run, number, route) REFERENCES us.$VERDICT (run, order_number, route))",
+            )
+            ds.connection.use { reader ->
+                reader.autoCommit = false
+                reader.createStatement().use { it.executeQuery("SELECT * FROM reports.kept").close() }
+                val refresh =
+                    CompletableFuture.runAsync {
+                        Ddl(ds, { listOf("us") }, inUse = Duration.ofSeconds(20)).refresh(shaped("bigint", "bigint"))
+                    }
+                // The change itself asks for the table with the foreign key, after everything else of the refresh.
+                await("the refresh waits in the change") { waits("relation = 'reports.kept'::regclass") }
+                sql(
+                    "SET lock_timeout = '2s'; INSERT INTO us.obligation " +
+                        "(id, recipe, run, entity, key, kind, due, state, created_at) VALUES " +
+                        "('1', 'r', 'run', 'order', '{}', 'inbound', current_date, 'open', now())",
+                )
+                withClue("the refresh still waits") { refresh.isDone shouldBe false }
+                reader.rollback()
+                refresh.get(20, TimeUnit.SECONDS)
+            }
+            types() shouldBe listOf("bigint", "bigint")
+            strings("SELECT id FROM us.obligation") shouldBe listOf("1")
+        }
+
         "a refresh and a report that wait for each other: the refresh is refused for now" {
             us.refresh(two("int"))
             val patient = Ddl(ds, { listOf("us") }, inUse = Duration.ofSeconds(20))
