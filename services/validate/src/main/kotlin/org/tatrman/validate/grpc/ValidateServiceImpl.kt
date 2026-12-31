@@ -46,8 +46,9 @@ import org.tatrman.translator.framework.VerificationResult
  *      only the workspace itself is never wrapped.
  *   3. RULES (Section C). TopN + column allow/deny/mask enforcement (DF-V01) — consumes the
  *      `column_rules` returned by sql-security alongside the row predicates. A `DENY` on a
- *      referenced column short-circuits with a `column_denied` ERROR and no plan; `MASK` rewrites
- *      `ColumnRef` expressions to the rule's mask expression. Then SECURITY's filters are placed.
+ *      referenced column short-circuits with a `column_denied` ERROR and no plan; `MASK` puts a
+ *      projection with the rule's mask expression right above the scan. Then SECURITY's filters are
+ *      placed, between the two.
  *   3b. STRICT_COERCION (Phase 08 C1 / DF-V06). Off by default; when on, comparison expressions
  *       whose operand surface-types disagree (`int vs text`, etc.) surface as
  *       `strict_coercion_rejected` ERRORs and the response carries no plan.
@@ -71,7 +72,7 @@ class ValidateServiceImpl(
     private val relationPlacer: RelationPlacer? = null,
 ) : ValidateServiceGrpcKt.ValidateServiceCoroutineImplBase() {
     override suspend fun validate(request: ValidateRequest): ValidateResponse {
-        val incomingPlan = request.plan
+        val incomingPlan = PlanWalker.withoutForeignStamps(request.plan)
         val incomingContext = request.context
         val options = request.options
 
@@ -242,8 +243,8 @@ class ValidateServiceImpl(
             }
 
         // Section C — RULES (DF-V01 column deny/mask enforcement + TopN), on the plan AS ASKED: the
-        // security filters are not in it yet, so a MASK on a policy's own column cannot rewrite the
-        // policy's filter, and no column is denied because only the filter names it.
+        // security filters are not in it yet, so no column is denied because only a filter names it. They
+        // go right above the scans, under the masks: a policy's filter reads its own column as it is stored.
         val rulesResult = ruleEnforcer.enforce(plan, options, allowed?.columnRules.orEmpty(), effectiveRoles)
         responseMessages.addAll(rulesResult.messages)
         if (rulesResult.rejected) {

@@ -52,6 +52,16 @@ outside this repo could notice is in.
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
   the [reference](docs/reference/units/automation.md#the-callback).
+- **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
+  rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
+  the other columns of a table, and what a rule on a column of an entity does not cover.
+  **Before the update** look at your rules with `mask`, and write each `mask-value` in the type of its column: a text in place of a number
+  is shown, but a sum over it is refused. SQL Server refuses a question that groups or sorts by a masked column. **Ask in SQL where a rule
+  has a `mask`:** a question in TransDSL or DataFrame DSL on such a table is refused now, with `plan_part_unknown`. On an entity whose
+  table has the rule it goes on.
+  **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
+  know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
+- **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and

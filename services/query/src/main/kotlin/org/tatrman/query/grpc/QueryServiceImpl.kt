@@ -141,7 +141,9 @@ class QueryServiceImpl(
     val activeRunCount: Int
         get() = activeRuns.get()
 
-    override fun run(request: RunRequest): Flow<ResultBatch> {
+    override fun run(request: RunRequest): Flow<ResultBatch> = answerTo(request.withoutMarks())
+
+    private fun answerTo(request: RunRequest): Flow<ResultBatch> {
         if (isRowWrites(request)) {
             if (protectedIngress) return single(scopedReadRefusal(ensureCorrelationId(request.context)))
             return runRowWrites(request)
@@ -711,9 +713,10 @@ class QueryServiceImpl(
     }
 
     override suspend fun compile(request: RunRequest): CompileResponse {
-        val context = ensureCorrelationId(request.context)
+        val asked = request.withoutMarks()
+        val context = ensureCorrelationId(asked.context)
         return try {
-            withOneModel(context) { model -> compileOnce(request, context, model) } ?: modelChanged(context)
+            withOneModel(context) { model -> compileOnce(asked, context, model) } ?: modelChanged(context)
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException || !t.isLackOfMemory()) throw t
             log.warn("Query Compile ran out of memory", t)

@@ -14,6 +14,13 @@ application {
     mainClass.set("org.tatrman.validate.ApplicationKt")
 }
 
+kotlin {
+    // One small model with the real translate over it, for the plans of the unit tests and for the rows of the
+    // component tests.
+    sourceSets.named("test") { kotlin.srcDir("src/testSupport/kotlin") }
+    sourceSets.named("componentTest") { kotlin.srcDir("src/testSupport/kotlin") }
+}
+
 tasks.test {
     useJUnitPlatform()
     // How a binding may write what it names: one table of cases for translate, validate and metadata.
@@ -121,4 +128,8 @@ dependencies {
     "componentTestImplementation"(project(":shared:proto"))
     "componentTestImplementation"(libs.kotlinx.coroutines.core)
     "componentTestImplementation"(libs.postgresql)
+    "componentTestImplementation"(libs.tatrman.ttr.translator)
+    "componentTestImplementation"(project(":shared:libs:kotlin:translate-snapshot"))
+    "componentTestImplementation"(libs.typesafe.config)
+    "componentTestImplementation"(files(translateClasses).builtBy(":services:translate:compileKotlin"))
 }
