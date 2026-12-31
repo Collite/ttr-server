@@ -236,7 +236,7 @@ class Bundles(
         return synchronized(earlier) { earlier[id] ?: fromFiles(id)?.also { earlier[id] = it } }
     }
 
-    /** As [bundle], for an answer: stored files that this version does not take are refused as a refresh refuses them. */
+    /** As [bundle], for an answer: stored files that this version does not take are refused as by a refresh. */
     fun readable(id: String): Bundle? =
         try {
             bundle(id)

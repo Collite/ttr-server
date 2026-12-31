@@ -80,7 +80,8 @@ class WhyRoutesSpec :
                     install(Authentication) { AutomationBearerProvider.register(this, verifier) }
                     routing {
                         authenticate(AUTOMATION_AUTH) {
-                            whyRoutes(why, ProtocolRecorder(ledger), DecisionReaders(setOf("ops"), RoleGate({ served }, verifier)))
+                            val readers = DecisionReaders(setOf("ops"), RoleGate({ served }, verifier))
+                            whyRoutes(why, ProtocolRecorder(ledger), readers)
                         }
                     }
                 }
