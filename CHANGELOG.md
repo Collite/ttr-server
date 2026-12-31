@@ -65,6 +65,7 @@ outside this repo could notice is in.
   what leads from one to another, for what is served, for a preview, or for the bundle of a run. `GET /automation/instances` lists the runs with
   the step each is in, and `GET /automation/instances/{runId}` answers one with its steps. They are for a role in `ops.roles`; a person
   also sees the graph of their own preview. A migration builds two indexes on the table of runs.
+  **Update with all replicas stopped (`Recreate`).**
 - **`automation`: a person reviews a share of the decisions.** The `review` of a deployment, until now read and not used, says by route
   which parameter holds the share. When a run has ended, the service draws from its decisions; `GET /automation/reviews` lists them, and
   `POST /automation/reviews/{itemId}` takes one verdict for each, `confirmed` or `wrong`. Both need a role in the new `ops.reviewRoles`
