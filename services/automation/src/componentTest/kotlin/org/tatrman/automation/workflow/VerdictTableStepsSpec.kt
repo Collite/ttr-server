@@ -266,14 +266,17 @@ class VerdictTableStepsSpec :
             }
         }
 
-        "after a lost answer there is one row for each candidate, whether or not the request was committed" {
-            for (lost in listOf(
-                Answer.LOST_AFTER_COMMIT,
-                Answer.QUERY_LOST_AFTER_COMMIT,
-                Answer.LOST_BEFORE,
-                Answer.UNAVAILABLE,
-                Answer.ROW_FAILED,
-            )) {
+        "after a lost answer or a refusal there is one row for each candidate, committed or not" {
+            val outcomes =
+                mapOf(
+                    Answer.LOST_AFTER_COMMIT to "no_answer",
+                    Answer.QUERY_LOST_AFTER_COMMIT to "no_answer",
+                    Answer.LOST_BEFORE to "no_answer",
+                    Answer.UNAVAILABLE to "no_answer",
+                    Answer.NO_ROOM to "refused",
+                    Answer.ROW_FAILED to "row_failed",
+                )
+            for ((lost, outcome) in outcomes) {
                 withClue("$lost") {
                     val blocks = listOf(listOf(1L, 10L, "active", null), listOf(2L, 20L, "active", true))
                     served(PartsDoor(STOCK_BLOCKS to blocks, MISSING to emptyList())) { b, door ->
@@ -287,8 +290,7 @@ class VerdictTableStepsSpec :
                             .table(run)
                             .getValue("lost")
                             .jsonArray
-                            .map { it.jsonObject.text("outcome") } shouldBe
-                            listOf(if (lost == Answer.ROW_FAILED) "row_failed" else "no_answer")
+                            .map { it.jsonObject.text("outcome") } shouldBe listOf(outcome)
                         b.rig.journal(run).first() shouldBe "verdicts finished ok - 1"
                     }
                     WorkflowRig.reset()
