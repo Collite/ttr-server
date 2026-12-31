@@ -71,6 +71,12 @@ outside this repo could notice is in.
   Before, a workflow with either was not admitted. New setting: `engine.maxRounds` (`AUTOMATION_ENGINE_MAX_ROUNDS`, 1,000): a loop
   that would bring its run to more rounds fails before its first one. With a loop inside a loop a run can have more.
   More in the reference: [A loop over a set](docs/reference/units/automation.md#a-loop-over-a-set).
+- **`automation`: a column of whole numbers in a verdict table can become wider.** When the entity has `bigint` where the table has
+  `integer`, the refresh changes the table, and all rows stay. Before, such a commit was `422 bundle-invalid`. The table is
+  written anew and is locked meanwhile, so do not restart the service before the refresh is answered; a view over the column has to be
+  dropped first. A commit that does not fit the tables is refused with all that is in the way, not with the first of it. **Update
+  `automation` to this version before you compile with a compiler that writes such a type.** More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`automation`: the code that opened, evaluated and closed a recipe run is gone.** The calls that reached it have answered `404` since
   0.12.0, so no call changes. Past runs read as before, by their status, batch, route rows and protocol, and the service still ends by
   itself the runs that an older version left. The load of a bundle no longer prepares the plans of such runs, and with that the log

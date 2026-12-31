@@ -1070,9 +1070,39 @@ in the schema that `AUTOMATION_PG_SCHEMAS` names for the world, when the service
 must lead to this database and this schema. For a storage that is routed to another database the service makes no table: whoever runs that
 database creates it there, in the shape of the entity.
 
-The service adds missing columns and removes nothing. It refuses a commit, under either sink, when a table of that name has another
-key, when it has a column that the entity no longer has, and when a column has another type: so also when a rule set loses a named value or
-changes its type. Drop or rename the table then.
+The service adds missing columns, makes a column of whole numbers wider, and removes nothing. It refuses a commit, under either sink, when
+a table of that name has another key, when it has a column that the entity no longer has, and when a column has another type: so also when
+a rule set loses a named value or changes its type. Drop or rename the table then.
+
+**A column of whole numbers becomes wider** when the entity has it so: `smallint` becomes `integer` or `bigint`, and `integer` becomes
+`bigint`. All rows stay, and the log has a line for each such column. A column that is wider than the entity says is left as it is, so a
+bundle of an older compiler loads too.
+
+- **The whole table is written anew, in one transaction, and until it ends that table is locked:** for every reader and writer, also
+  outside this service. A `decide` of its recipe waits, within its own time, and so does a view or a report over the table. All tables that
+  one refresh makes wider are locked together, and so are a table that only gets a new column in it and the view `approvals`. Everything
+  else goes on while the worker has a connection free: each read that waits holds one, and it has 10 for a connection id by default. The
+  new copy needs its space on the disk beside the old one.
+- **How long it takes:** on a laptop with PostgreSQL 18, a table of 1 million rows (0.4 GB with its index) took 3 seconds for one column and
+  7 for the columns of its key; one of 10 million rows (3.7 GB) took 2 minutes 20 seconds and 2 minutes 50. A larger table takes more than
+  its share: try it on a copy first.
+- **Before the first table is written, the refresh looks at all of them and takes every lock.** So a refusal comes before the
+  work, and it names all that is in the way.
+- **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. A client or a gateway with a
+  shorter time-out gets no answer, and the refresh goes on. The service answers its probes all the while and serves the bundle of before.
+  Another refresh is `409 refresh-in-progress` meanwhile. On another replica it waits, for `engine.longestStepSeconds` and 30 seconds
+  (150 seconds by default), and then fails with a `500`; send it again when the first one is done.
+- **Do not restart the service meanwhile.** A replica that starts waits for the change before it serves a bundle, and so does every request
+  to it, although `/ready` says that it is ready. The database does not notice at once that a replica is gone, and goes on with its change.
+- **When a table is in use** for more than five seconds, the refresh is `409 refresh-in-progress` and names the table. The bundle that was
+  served stays served. Send the refresh again. During these seconds whoever asks for the table after the refresh waits too.
+- **A view over the column refuses the refresh** with `422 bundle-invalid`, which names the column and the view: drop the view, refresh, and
+  create it again. A trigger, a policy, a function or a publication that uses the column does the same.
+- **A connection of the worker that has read the column often** can get one error for its next read of it (`cached plan must not change
+  result type`), and then reads on. When the key's column became wider, that read can be the one of a `decide`, which then fails: once for
+  each such connection at the most. To avoid it, start the worker again after the change.
+- **After the change** the service has the database count the statistics of these tables anew (`ANALYZE`). When that fails, the refresh is
+  done all the same, and the log has a line at `WARN`: run it by hand.
 
 | Column | |
 |---|---|
