@@ -540,11 +540,13 @@ class ApplicationReadersSpec :
         "every route that takes a body has a limit for it" {
             api("automation { devRoutes = true, maxRequestBytes = 65536 }") { installed ->
                 val taking = listOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete)
+                // What is no part of a path stands in parentheses.
+                val noPath = Regex("""/\([^)]*\)""")
+                val name = Regex("""\{\w+}""")
                 val routes =
                     installed.routing { }.getAllRoutes().mapNotNull { route ->
                         val method = (route.selector as? HttpMethodRouteSelector)?.method
-                        // What is no part of a path stands in parentheses.
-                        val path = route.toString().replace(Regex("""/\([^)]*\)"""), "").replace(Regex("""\{\w+}"""), "x")
+                        val path = route.toString().replace(noPath, "").replace(name, "x")
                         (method to path).takeIf { method in taking && path.startsWith("/automation") }
                     }
                 val refused =

@@ -133,8 +133,8 @@ class BodyLimitSpec :
         suspend fun HttpResponse.isRefused() {
             status shouldBe HttpStatusCode.PayloadTooLarge
             bodyAsText() shouldBe
-                """{"error":{"code":"request_too_large","message":"the body of the request is larger than 100 bytes",""" +
-                """"detail":{"maxRequestBytes":100}}}"""
+                """{"error":{"code":"request_too_large",""" +
+                """"message":"the body of the request is larger than 100 bytes","detail":{"maxRequestBytes":100}}}"""
         }
 
         "a body of exactly the limit is taken whole, with its length named and without" {

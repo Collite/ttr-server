@@ -6,7 +6,6 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldStartWith
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.journal.query
@@ -74,7 +73,8 @@ class LargeBodySpec :
                         r.get("/ready").statusCode() shouldBe 200
                     }
                 }
-                // It names five bytes, and sends one over the limit in a piece that has its own length.
+                // One that names five bytes and sends more in a piece with a length of its own: the server lets none pass
+                // that says both, so no false length comes to the service.
                 val head =
                     listOf(
                         "POST /automation/requests HTTP/1.1",
@@ -87,7 +87,7 @@ class LargeBodySpec :
                 val over = (LIMIT + 1).toInt()
                 val piece = over.toString(16) + "\r\n" + " ".repeat(over)
                 withClue("one byte over, a false length\n${r.log().takeLast(1000)}") {
-                    r.raw("$head\r\n\r\n$piece\r\n0\r\n\r\n").orEmpty() shouldStartWith "HTTP/1.1 413 "
+                    r.raw("$head\r\n\r\n$piece\r\n0\r\n\r\n").orEmpty() shouldContain " 400 Bad Request"
                 }
                 // At the limit it is read, and is no request.
                 for (body in listOf(named(LIMIT), spaces(LIMIT))) {
@@ -100,6 +100,6 @@ class LargeBodySpec :
                     "SELECT concat_ws(' ', client, workflow, code, coalesce(request_id, '-')) " +
                         "FROM automation.admission_refusals WHERE code = 'request_too_large'",
                 ) { it.getString(1) }
-            } shouldContainExactly List(5) { "demo-client /automation/requests request_too_large -" }
+            } shouldContainExactly List(4) { "demo-client /automation/requests request_too_large -" }
         }
     })
