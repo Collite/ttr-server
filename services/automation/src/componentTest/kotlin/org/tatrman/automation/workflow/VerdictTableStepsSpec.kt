@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.tatrman.automation.LedgerTestDb
 import org.tatrman.automation.api.AutomationException
+import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.config.WorkflowConfig
 import org.tatrman.automation.journal.VerdictTable
@@ -579,14 +580,16 @@ class VerdictTableStepsSpec :
                 "INSERT INTO ${VerdictRuns.SCHEMA}.${name}_verdict (run, step, block_id, ordinal, as_of, " +
                     "parameters_fp, run_as, written_at) VALUES ('before', 'verdict', 7, 0, now(), 'fp', 'caller', now())",
             )
+            val catalog = dir.resolve("automation/$name/$name.bundle/catalog/${name}_verdict.ttrm")
+            val before = catalog.readText()
+            val after = before.replace("block_id { type: int,", "block_id { type: bigint,")
+            catalog.writeText(after)
             dir.resolve(WorkflowBundles.manifest(name)).let {
                 val column = Regex("(\"columns\": \\[[^\\]]*?\"name\": \"block_id\",\\s*\"type\": )\"int\"")
-                val text = it.readText()
+                // The manifest has the sum of the file too.
+                val text = it.readText().replace(Fingerprints.sha256(before), Fingerprints.sha256(after))
                 val from = text.indexOf("\"verdictSchema\"")
                 it.writeText(text.take(from) + text.drop(from).replaceFirst(column, "$1\"bigint\""))
-            }
-            dir.resolve("automation/$name/$name.bundle/catalog/${name}_verdict.ttrm").let {
-                it.writeText(it.readText().replace("block_id { type: int,", "block_id { type: bigint,"))
             }
             val block = 3_000_000_000
             val parts =

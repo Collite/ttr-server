@@ -130,8 +130,7 @@ class WiderColumnsSpec :
             }
         }
 
-        fun waits(on: String) =
-            strings("SELECT 1 FROM pg_locks WHERE NOT granted AND $on").isNotEmpty().takeIf { it }
+        fun waits(on: String) = strings("SELECT 1 FROM pg_locks WHERE NOT granted AND $on").isNotEmpty().takeIf { it }
 
         /** As the service has it: what is not said otherwise runs in REPEATABLE READ. */
         fun servicePool() =

@@ -1083,6 +1083,9 @@ bundle of an older compiler loads too.
   one refresh makes wider are locked together, and so are a table that only gets a new column in it and the view `approvals`. Everything
   else goes on while the worker has a connection free: each read that waits holds one, and it has 10 for a connection id by default. The
   new copy needs its space on the disk beside the old one.
+- **How long it takes:** on a laptop with PostgreSQL 18, a table of 1 million rows (0.4 GB with its index) took 3 seconds for one column and
+  7 for the columns of its key; one of 10 million rows (3.7 GB) took 2 minutes 20 seconds and 2 minutes 50. A larger table takes more than
+  its share: try it on a copy first.
 - **Before the first table is written, the refresh looks at all of them and takes every lock.** So a refusal comes before the
   work, and it names all that is in the way.
 - **The request for the refresh is answered when all of it is done**, and an hour is the most for one table. A client or a gateway with a
