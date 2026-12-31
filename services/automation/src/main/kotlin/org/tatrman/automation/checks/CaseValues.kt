@@ -58,10 +58,10 @@ internal object CaseValues {
             "date" -> read("a day that exists, such as `2026-01-31`") { LocalDate.parse(it.text) }
             // The database has both in UTC, the first without saying so.
             "timestamp", "datetime" ->
-                read("a time, such as `\"2026-01-31T08:00:00Z\"`") { ValueType.utc(time(it.text)) }
+                read("a time, such as `\"2026-01-31T08:00:00Z\"`") { time(it.text)?.let(ValueType::utc) }
             "timestamptz" ->
                 read("a time, such as `\"2026-01-31T08:00:00Z\"`") {
-                    time(it.text).withOffsetSameInstant(ZoneOffset.UTC)
+                    time(it.text)?.withOffsetSameInstant(ZoneOffset.UTC)
                 }
             else -> read("one text, without the character NUL") { text -> text.text.takeIf { NUL !in it } }
         }
@@ -95,25 +95,26 @@ internal object CaseValues {
         column: ManifestColumn,
     ): Any? = row.fields[column.name]?.let { of(it, column.type, "`${column.name}`") }
 
-    private fun number(said: CaseValue.Text): BigDecimal? =
-        said.text.takeIf { !said.quoted && NUMBER.matches(it) }?.let(::BigDecimal)
+    /** Null for what is no number, as each of the readers below. */
+    fun number(said: CaseValue.Text): BigDecimal? =
+        said.text.takeIf { !said.quoted && NUMBER.matches(it) }?.toBigDecimalOrNull()
 
     /** The nearest one; beyond the largest there is none. */
     private fun float(said: CaseValue.Text): Double? =
         if (said.text in NO_NUMBERS) said.text.toDouble() else number(said)?.toDouble()?.takeIf { it.isFinite() }
 
-    private fun flag(said: CaseValue.Text): Boolean? = if (said.quoted) null else said.text.toBooleanStrictOrNull()
+    fun flag(said: CaseValue.Text): Boolean? = if (said.quoted) null else said.text.toBooleanStrictOrNull()
 
     /** Without an offset it is one in UTC, as the database has it. */
-    private fun time(text: String): OffsetDateTime =
-        try {
-            OffsetDateTime.parse(text)
-        } catch (_: DateTimeException) {
-            LocalDateTime.parse(text).atOffset(ZoneOffset.UTC)
-        }
+    fun time(text: String): OffsetDateTime? {
+        // Most texts are none, and a parser that fails is slow.
+        if (text.firstOrNull()?.let { it in '0'..'9' || it == '+' || it == '-' } != true) return null
+        return orNull { OffsetDateTime.parse(text) }
+            ?: orNull { LocalDateTime.parse(text).atOffset(ZoneOffset.UTC) }
+    }
 
     /** Null where [read] fails: the message of a parser has the value. */
-    private fun orNull(read: () -> Any?): Any? =
+    private fun <T> orNull(read: () -> T?): T? =
         try {
             read()
         } catch (_: ArithmeticException) {
