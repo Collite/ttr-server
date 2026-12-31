@@ -1463,7 +1463,9 @@ expected. It travels with the piece, in the `tests/` of its bundle. A check runs
 
 - **`slot`** is `main` or the branch of a preview. The check is of the bundle that the slot has at this moment; a refresh changes nothing for it.
 - **`pieces`** names recipes, workflows and LLM calls with their kind. Without it the service takes every piece that `main` does not
-  have so: with another text or other values, new, or using such a piece, to any depth.
+  have so: with another text or other values, new, or using such a piece, to any depth. It also takes each piece whose own cases or
+  golden set `main` does not have so, also when they are gone. When nothing differs, the check is `done` with empty lists.
+- **While no `main` is served,** no preview is checked: `503 bundle_not_loaded`.
 - **One check at a time for a slot.** The same question while it runs answers the id of the running one. With other pieces, or after
   the slot got another bundle, it is `409 check_running` with that id in `detail.checkId`.
 
@@ -1507,6 +1509,7 @@ The answer has `state`, `running` or `done`, and `bundleId`. When it is done:
 | `403 identity` | the caller has no role in `ops.checkRoles` |
 | `400 bad-request` | the body has another field, no `slot`, an empty `pieces`, or a name without its kind |
 | `404 slot_unknown`, `404 piece_unknown` | there is no such preview, or the slot does not have this piece |
+| `503 bundle_not_loaded` | the replica serves no `main`; with `Retry-After` |
 | `409 check_running` | another check of the slot runs |
 | `404 check_unknown` | there is no such check, or it is not for this caller |
 

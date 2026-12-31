@@ -16,10 +16,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.tatrman.automation.bundle.ApprovalFps
+import org.tatrman.automation.bundle.ApprovalRecord
 import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.WorkflowBundles
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
+import org.tatrman.automation.ledger.LedgerBundles
 import org.tatrman.automation.workflow.Changes
 import org.tatrman.automation.workflow.WorkflowRig
 import org.tatrman.automation.workflow.await
@@ -117,17 +120,35 @@ class GoldenSetChecksSpec :
                 }
                 rig.gateway.asked.shouldBeEmpty()
                 val fingerprint = changed.fingerprint(WISH, "wish_block")
-                rig.checks.last(CALL, WISH, fingerprint).verdict shouldBe CheckVerdict.MISSING
+                rig.checks.last(CALL, WISH, fingerprint, CheckRig.SLOT).verdict shouldBe CheckVerdict.MISSING
                 // Whoever names the call lets its texts go there.
                 rig.gateway.answering = { """{"rows": [{"wish": null, "remark_type": null}]}""" }
                 rig.measured("$CALL:$WISH").single().right() shouldBe 1
             }
         }
 
+        "a call whose set alone has changed is measured unasked when an approved call of main asks its model" {
+            main.withCases(CALL, REMARK_TYPE, wait("one"), of = RECIPE)
+            changed.withCases(CALL, REMARK_TYPE, wait("one"), wait("two"), of = RECIPE)
+            rig { rig ->
+                val fps = ApprovalFps(fp = main.fingerprint(REMARK_TYPE))
+                val now = Instant.now().toString()
+                LedgerBundles().approve(ApprovalRecord("${UUID.randomUUID()}", CALL, REMARK_TYPE, CALL, fps, "po", now))
+                val answer = rig.checked(slot = CheckRig.SLOT)
+                withClue("$answer") {
+                    answer.scores().single().right() shouldBe 2
+                    answer.getValue("cases").jsonArray.shouldBeEmpty()
+                    answer.getValue("withoutCases").jsonArray.shouldBeEmpty()
+                }
+            }
+        }
+
         "a finished measurement is enough for the call, whatever its score, and none is not" {
             changed.withCases(CALL, REMARK_TYPE, thanks("one"), of = RECIPE)
             rig { rig ->
-                fun verdict() = rig.checks.last(CALL, REMARK_TYPE, changed.fingerprint(REMARK_TYPE)).verdict
+                val fingerprint = changed.fingerprint(REMARK_TYPE)
+
+                fun verdict() = rig.checks.last(CALL, REMARK_TYPE, fingerprint, CheckRig.SLOT).verdict
                 verdict() shouldBe CheckVerdict.MISSING
                 rig.gateway.answers(404, "")
                 rig.measured("$CALL:$REMARK_TYPE").single().getValue("score") shouldBe JsonNull
