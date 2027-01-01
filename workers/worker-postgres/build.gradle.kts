@@ -111,6 +111,8 @@ dependencies {
 
     testImplementation(libs.bundles.kotest)
     testImplementation(libs.mockk)
+    // EmptyValueSpec compares the names of the types with the translator's own table.
+    testImplementation(libs.tatrman.ttr.translator)
 
     // Component tier (testing arc Stage 1.2) — real Postgres via Testcontainers. The convention's
     // `componentTest` suite already brings kotest + the base testcontainers + `project()` (postgres
@@ -125,6 +127,7 @@ dependencies {
     "componentTestImplementation"(libs.arrow.memory.netty)
     "componentTestImplementation"(libs.postgresql)
     "componentTestImplementation"(libs.tatrman.ttr.translator)
+    "componentTestImplementation"(testFixtures(libs.tatrman.ttr.translator))
     // The kill specs talk to a worker in a process of its own.
     "componentTestImplementation"(libs.grpc.kotlin.stub)
     "componentTestImplementation"(libs.grpc.netty.shaded)

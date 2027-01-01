@@ -36,6 +36,16 @@ that may write. Only row writes and stored procedures write.
   connection answers every question with `connection_not_for_questions`, and the message names the setting. Its row writes
   go on.
 
+**Empty parameters.** An empty value goes out with the type that its parameter declares, and PostgreSQL decides by it
+whether it can compare the value with a column. The names are `text`, `string`, `varchar`, `char`, `int`, `integer`,
+`bigint`, `long`, `float`, `double`, `real`, `decimal`, `numeric`, `bool`, `boolean`, `date`, `timestamp` and `datetime`, in
+small letters or in capitals. Any other name is taken for text.
+
+- A number or a `boolean` beside a column of texts ends with `worker_execution_failed` ("operator does not exist"),
+  whether it is empty or not. Declare the parameter `text`.
+- A date or a time goes with a column of texts too. The two are then compared as text, and a value is sent with its time of
+  day, so a day such as `2026-09-18` is not found there. Declare the parameter `text` here as well.
+
 **Tenant binding.** On a connection with `requires-tenant-id = true`, the transaction of each `Execute` first issues
 `SET LOCAL app.tenant_id = '<uuid>'`, the tenant parsed from `PipelineContext.tenant_id` to a canonical UUID. A missing or
 invalid tenant fails closed (`tenant_id_required`, nothing runs); a failed `SET LOCAL` rolls back (`rls_set_failed`).
