@@ -404,10 +404,11 @@ class EntityProfilerTest :
                     repo.profileEntities()
                     val before = repo.profileOf(productRef)!!
 
-                    // a new NER model: everything is read again, and the products wait on the gate
-                    identity = "nametag3:next"
+                    // A new NER model: everything is read again, and the products wait on the gate. The model changes last,
+                    // for forceRefresh has a pass of its own in the background, and that one may be the first to see it.
                     ner.gateOn = "Komoda"
                     val asked = ner.calls.get()
+                    identity = "nametag3:next"
                     val pass = launch(Dispatchers.Default) { repo.profileEntities() }
                     // the warehouses read, the products asked for and held at the gate
                     withTimeout(5_000) { while (ner.calls.get() < asked + 2) delay(10) }
