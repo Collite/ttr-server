@@ -318,11 +318,22 @@ it is asked only under the entity that the question names with it (`ValueLabels`
 **What wins over a label.** A name of something else, in either form. One text on two attributes of the entity is a
 tie, and the options say which attribute each is of (`entity_type_ref`).
 
-**Under a negated verb no value label is bound**, by this lookup or by a lookup round, in its written form neither
-(`NegatedVerb`): *nebylo doručeno*, *není otevřených*, *stížností na doručení nemáme*. A label restricts to what is there,
-and such a question asks about what is not. The word stays unbound. Names of entities, attributes and measures are
-bound as ever. The re-gate (`resolve.gate`) does not read this rule: it confirms such a label when a caller proposes it.
-Where the parse is unsure the word is left unbound: *nemá fakturu po splatnosti* leaves *po splatnosti* open too.
+**Where no value label is bound**, by this lookup or by a lookup round, in its written form neither (`LabelRefusal`). A
+label restricts to what it names, and here the question asks for something else:
+
+| | for example |
+|---|---|
+| under a negated verb (`NegatedVerb`) | *nebylo doručeno*, *není otevřených*, *stížností na doručení nemáme* |
+| in an exclusion, with all that hangs below it | *bez kvality*, *kromě portálu*, *s výjimkou hypermarketů*, *ne na kvalitu*, *jiné než na cenu*, *bez aktivních zákazníků* |
+| as what to group by | *podle telefonu* |
+| as an everyday word before a noun | *jiné stížnosti*, label `Jiné` |
+
+The word stays unbound. Names of entities, attributes and measures are bound as ever. The words are lists per language in
+`frame-roles.conf`: `excluding-words`, `than-words`, `other-words` and `grouping-preps`.
+
+- Only the verb that the word belongs to counts: *Nevím, kolik máme stížností na doručení* binds *doručení*.
+- Where the parse is unsure the word is left unbound: *nemá fakturu po splatnosti* leaves *po splatnosti* open too.
+- The re-gate (`resolve.gate`) does not read these rules: it confirms such a label when a caller hands the word back.
 
 **Not found yet:** a label of several words in another case (*čerpacích stanic*), and an adjective whose label is not
 masculine (*otevřených faktur*, label `Otevřená`), because the label's own base form is not compared. Nor a label of
@@ -346,6 +357,7 @@ behaviour:
 | a value with no governor, or a fact governor | rule 3 inert: it asks, by owner |
 | lookup rung off (`RESOLVER_LOOKUP_BUDGET_MS=0`), or no `Lookup` on the matcher | operator words are not asked about; with the rung off, value labels neither |
 | no NER entity on a governed argument | seam inert: no dual reading |
+| no `excluding-words`, `than-words` or `other-words` in an override `frame-roles.conf` | the shipped lists are read |
 | no value labels in the archive, or a `Registry` override | no word is looked up among labels |
 | no entity profile on `GetStatus` (`fuzzy.entity-profile.enabled=false`, nlp off) | no `NAMED_MEMBER` reading |
 | `resolver.named-members.enabled=false` | the same, whatever lex-matcher reports |

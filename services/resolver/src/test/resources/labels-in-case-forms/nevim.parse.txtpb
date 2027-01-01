@@ -1,0 +1,11 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Nev\303\255m" char_end: 5 lemma: "v\304\233d\304\233t" upos: "VERB" xpos: "VB-S---1P-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "1" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "," char_start: 5 char_end: 6 lemma: "," upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+tokens { text: "kolik" char_start: 7 char_end: 12 lemma: "kolik" upos: "DET" xpos: "Ca--4----------" feats { key: "Case" value: "Acc" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 4 dep_relation: "obj" }
+tokens { text: "m\303\241me" char_start: 13 char_end: 17 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---1P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "1" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_head: 1 dep_relation: "ccomp" }
+tokens { text: "st\303\255\305\276nost\303\255" char_start: 18 char_end: 27 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 4 dep_relation: "obl" }
+tokens { text: "na" char_start: 28 char_end: 30 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 7 dep_relation: "case" }
+tokens { text: "doru\304\215en\303\255" char_start: 31 char_end: 39 lemma: "doru\304\215en\303\255" upos: "NOUN" xpos: "NNNS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } dep_head: 5 dep_relation: "nmod" }
+sentences { char_end: 39 }
+detected_language: "cs"

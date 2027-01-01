@@ -331,6 +331,29 @@ class MentionRetryTest :
             }
         }
 
+        "an override from before the excluding words keeps them: a label the question excludes is never bound for it" {
+            val override =
+                kotlin.io.path
+                    .createTempFile("frame-roles", ".conf")
+                    .toFile()
+            try {
+                override.writeText("""frame-roles { grouping-preps { cs = ["podle"] } }""")
+                val preps =
+                    FrameRolePreps.load(
+                        com.typesafe.config.ConfigFactory
+                            .parseMap(mapOf("resolver.frame-roles.config-path" to override.absolutePath)),
+                    )
+                preps.isExcluding("cs", "kromě", "kromě") shouldBe true
+                preps.isExcluding("cs", "výjimkou", "výjimka") shouldBe true
+                preps.isExcluding("cs", "na", "na") shouldBe false
+                preps.isOther("cs", "jiných", "jiný") shouldBe true
+                preps.isOther("cs", "ostatní", "ostatní") shouldBe false
+                preps.isThan("cs", "než", "než") shouldBe true
+            } finally {
+                override.delete()
+            }
+        }
+
         "the shipped table holds the closed list, per language, and nothing else" {
             val shipped = FrameRolePreps.shipped()
 

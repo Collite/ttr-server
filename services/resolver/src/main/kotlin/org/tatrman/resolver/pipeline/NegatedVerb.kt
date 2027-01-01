@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.resolver.pipeline
 
-import org.tatrman.fuzzy.v1.FuzzyMatch
-import org.tatrman.fuzzy.v1.SourceTag
-import org.tatrman.fuzzy.v1.TargetClass
 import org.tatrman.nlp.v1.Token
 
 /**
@@ -13,7 +10,7 @@ import org.tatrman.nlp.v1.Token
  * the rows the question excludes. Left open, the word goes on with the whole sentence, as every open word does. Names of
  * entities, attributes and measures are bound as ever, for a negation does not change what is spoken of.
  *
- * Read by every place that may bind a label to a word of the question: [ValueLabels] and [LookupRounds].
+ * One of the reasons of [LabelRefusal], which every place reads that may bind a label to a word of the question.
  *
  * It errs only towards „open“: a label that stood rightly beside a negated verb („nemá fakturu po splatnosti“) stays
  * open too.
@@ -22,9 +19,6 @@ internal object NegatedVerb {
     private const val PREFIX = "ne"
     private val HELPERS = setOf("aux", "cop")
     private val VERBS = setOf("VERB", "AUX")
-
-    /** A verb whose argument is a clause: its negation is the clause's too („nemohly být doručeny“). */
-    private val CARRIED_ON = setOf("xcomp", "ccomp", "conj")
 
     /**
      * Whether the verb that the word at [head] belongs to is negated: looked for from the word upwards, until the
@@ -40,18 +34,33 @@ internal object NegatedVerb {
         while (at in tokens.indices && seen.add(at)) {
             val token = tokens[at]
             val helpers = tokens.filter { it.depHead == at + 1 && it.depRelation.substringBefore(':') in HELPERS }
-            val particle = tokens.any { it.depHead == at + 1 && it.upos == "PART" && it.featsMap["Polarity"] == "Neg" }
             val verb = token.upos in VERBS
+            // „ne“ before a verb or a predicate; before any other word it is an exclusion ([LabelRefusal])
+            val particle =
+                (verb || helpers.isNotEmpty()) &&
+                    tokens.any { it.depHead == at + 1 && it.upos == "PART" && it.featsMap["Polarity"] == "Neg" }
             if (particle || helpers.any(::negated) || (verb && negated(token))) return true
-            if ((verb || helpers.isNotEmpty()) && token.depRelation.substringBefore(':') !in CARRIED_ON) return false
+            if ((verb || helpers.isNotEmpty()) && !carriedOn(token, helpers.isNotEmpty())) return false
             at = token.depHead - 1
         }
         return false
     }
 
-    /** A row that is a value label, declared or learned; a data member is the matcher's own affair. */
-    fun forbids(match: FuzzyMatch): Boolean =
-        match.source != SourceTag.MEMBER && match.targetClass == TargetClass.TARGET_CLASS_MEMBER
+    /**
+     * Whether the negation of the verb above is this verb's too: of an infinitive („nemohly být doručeny“), and of a
+     * second one beside it („nemohli vyřešit ani přijmout“). A verb that says for itself whether it is negated ends the
+     * look („Nevím, kolik máme …“, „Nechci marketing, chci …“). A participle without an auxiliary never comes here, for
+     * the look goes through it („nebylo zaplaceno ani doručeno“).
+     */
+    private fun carriedOn(
+        token: Token,
+        helped: Boolean,
+    ): Boolean =
+        when (token.depRelation.substringBefore(':')) {
+            "xcomp" -> true
+            "conj" -> !helped && token.featsMap["VerbForm"] == "Inf"
+            else -> false
+        }
 
     private fun negated(token: Token): Boolean =
         when (token.featsMap["Polarity"]) {

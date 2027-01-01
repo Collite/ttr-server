@@ -2,6 +2,10 @@
 package org.tatrman.resolver
 
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotContain
+import org.tatrman.resolver.pipeline.FrameRolePreps
+import org.tatrman.resolver.pipeline.LabelRefusal
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
@@ -220,6 +224,53 @@ class LabelsInCaseFormsTest :
 
         "an open invoice is never an open complaint: „otevřených faktur“" {
             linesOf("otevrenych-faktur").filter { COMPLAINT in it } shouldBe emptyList()
+        }
+
+        "an exclusion binds none: what the question leaves out is not what it asks for" {
+            listOf("bez-kvality", "krome-portalu", "mimo-telefon", "vyjma-ceny", "s-vyjimkou").forEach { key ->
+                withClue(key) { linesOf(key).filter { LABEL in it } shouldBe emptyList() }
+            }
+            // written as the label stands, in a pair, and as the property of what is left out
+            listOf("krome-doruceni", "bez-ceny-a-kvality", "bez-aktivnich").forEach { key ->
+                withClue(key) { linesOf(key).filter { LABEL in it } shouldBe emptyList() }
+            }
+        }
+
+        "„ne na kvalitu, ale na cenu“: the one is left out, the other is not" {
+            linesOf("ne-na-kvalitu").filter { LABEL in it } shouldBe emptyList()
+
+            val parse = LabelEstate.parse("ne-na-kvalitu").tokensList
+            val refused =
+                parse.indices.filter { LabelRefusal.refuses(it, parse, FrameRolePreps.shipped(), "cs") }
+            refused.map { parse[it].text } shouldContain "kvalitu"
+            refused.map { parse[it].text } shouldNotContain "cenu"
+        }
+
+        "„podle“ and „dle“ name what to group by, and bind no value" {
+            listOf("podle-telefonu", "dle-ceny", "podle-doruceni").forEach { key ->
+                withClue(key) { linesOf(key).filter { LABEL in it } shouldBe emptyList() }
+            }
+        }
+
+        "the negation of an outer verb is not the inner question's: „Nevím, kolik máme stížností na doručení“" {
+            listOf("nevim", "nemohl-bys", "nechci").forEach { key ->
+                withClue(key) {
+                    linesOf(key).filter { "$COMPLAINT.complaint_type#delivery" in it } shouldHaveSize 1
+                }
+            }
+            linesOf("nebylo-ani").filter { LABEL in it } shouldBe emptyList()
+            // the second infinitive has no polarity of its own: „nemohli“ is over both
+            linesOf("nemohli").filter { LABEL in it } shouldBe emptyList()
+        }
+
+        "„jiné“ before a noun is the everyday word and no label" {
+            listOf("jine", "jine-nez").forEach { key ->
+                withClue(key) { linesOf(key).filter { LABEL in it } shouldBe emptyList() }
+            }
+            // „než“ alone only compares
+            val compared = LabelEstate.parse("jine-nez").toBuilder()
+            compared.getTokensBuilder(0).setText("Nové").setLemma("nový")
+            LabelRefusal.refuses(4, compared.tokensList, FrameRolePreps.shipped(), "cs") shouldBe false
         }
     }) {
     private companion object {

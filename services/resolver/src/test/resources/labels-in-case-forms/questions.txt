@@ -33,3 +33,22 @@ po-splatnosti|Kolik faktur po splatnosti máme?
 na-ceste|Kolik tras na cestě máme?
 velmi-aktivnich|Kolik velmi aktivních zákazníků máme?
 minimalne|Kolik stížností na špatnou kvalitu máme?
+bez-kvality|Kolik stížností bez kvality máme?
+krome-portalu|Prodejní objednávky kromě portálu
+mimo-telefon|Prodejní objednávky mimo telefon
+vyjma-ceny|Stížnosti vyjma ceny
+s-vyjimkou|Prodejny s výjimkou hypermarketů
+krome-doruceni|Stížnosti kromě doručení
+ne-na-kvalitu|Stížnosti ne na kvalitu, ale na cenu
+bez-ceny-a-kvality|Stížnosti bez ceny a kvality
+bez-aktivnich|Prodejny bez aktivních zákazníků
+podle-telefonu|Prodejní objednávky podle telefonu
+dle-ceny|Stížnosti dle ceny
+podle-doruceni|Stížnosti podle doručení
+nevim|Nevím, kolik máme stížností na doručení
+nemohl-bys|Nemohl bys mi říct, kolik stížností na doručení máme?
+nechci|Nechci marketing, chci stížnosti na doručení
+nebylo-ani|Kolik zásilek nebylo zaplaceno ani doručeno?
+jine|Jaké jiné stížnosti jsme dostali?
+jine-nez|Jiné stížnosti než na cenu
+nemohli|Nemohli jsme vyřešit ani přijmout stížnosti na doručení

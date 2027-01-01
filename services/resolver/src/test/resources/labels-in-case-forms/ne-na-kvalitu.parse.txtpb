@@ -1,0 +1,12 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "St\303\255\305\276nosti" char_end: 9 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFP1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "ne" char_start: 10 char_end: 12 lemma: "ne" upos: "PART" xpos: "TT-------------"  dep_head: 4 dep_relation: "advmod:emph" }
+tokens { text: "na" char_start: 13 char_end: 15 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 4 dep_relation: "case" }
+tokens { text: "kvalitu" char_start: 16 char_end: 23 lemma: "kvalita" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 1 dep_relation: "nmod" }
+tokens { text: "," char_start: 23 char_end: 24 lemma: "," upos: "PUNCT" xpos: "Z:-------------"  dep_head: 8 dep_relation: "punct" }
+tokens { text: "ale" char_start: 25 char_end: 28 lemma: "ale" upos: "CCONJ" xpos: "J^-------------"  dep_head: 8 dep_relation: "cc" }
+tokens { text: "na" char_start: 29 char_end: 31 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 8 dep_relation: "case" }
+tokens { text: "cenu" char_start: 32 char_end: 36 lemma: "cena" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 4 dep_relation: "conj" }
+sentences { char_end: 36 }
+detected_language: "cs"

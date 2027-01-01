@@ -1,0 +1,9 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Jin\303\251" char_end: 4 lemma: "jin\303\275" upos: "ADJ" xpos: "AAFP1----1A----" feats { key: "Case" value: "Nom" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 2 dep_relation: "amod" }
+tokens { text: "st\303\255\305\276nosti" char_start: 5 char_end: 14 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFP1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "ne\305\276" char_start: 15 char_end: 18 lemma: "ne\305\276" upos: "SCONJ" xpos: "J,-------------"  dep_head: 5 dep_relation: "mark" }
+tokens { text: "na" char_start: 19 char_end: 21 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 5 dep_relation: "case" }
+tokens { text: "cenu" char_start: 22 char_end: 26 lemma: "cena" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 2 dep_relation: "dep" }
+sentences { char_end: 26 }
+detected_language: "cs"

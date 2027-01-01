@@ -41,7 +41,8 @@ import org.tatrman.text.Normalization.fold
  *
  * **The base form keeps the negation and the degree** ([baseForm]). An analyser gives `úspěšný` for `neúspěšných` and
  * `vysoký` for `nejvyšší`: the opposite, and another word. Only ONE word has a base form here, as in [LemmaLookup]; a
- * label of several words is met as it is written ([phrasesOf]). Under a negated verb nothing is asked ([NegatedVerb]).
+ * label of several words is met as it is written ([phrasesOf]). Where the question asks for something else than
+ * what the label names, nothing is asked ([LabelRefusal]).
  *
  * A miss leaves the gap it found. Off with the lookup rung, bounded by its budget, and a matcher that fails or is slow
  * leaves the question as it was.
@@ -124,13 +125,15 @@ object ValueLabels {
         parse: AnalyzeResponse,
         text: String,
         labels: Labels,
+        preps: FrameRolePreps,
     ): List<Ask> {
         val tokens = parse.tokensList
+        val lang = MentionLayer.languageOf(parse)
         if (labels.empty || tokens.none { it.depHead > 0 }) return emptyList()
         return spans.mapNotNull { span ->
             if (span.contenders.isNotEmpty() || span.candidate.headToken !in tokens.indices) return@mapNotNull null
             val governor = governorOf(span.candidate, tokens) ?: return@mapNotNull null
-            if (NegatedVerb.over(span.candidate.headToken, tokens)) return@mapNotNull null
+            if (LabelRefusal.refuses(span.candidate.headToken, tokens, preps, lang)) return@mapNotNull null
             val categories =
                 governors
                     .filter {
@@ -255,7 +258,8 @@ object ValueLabels {
         if (lemma.isEmpty() || lemma.any { it.isWhitespace() }) return null
         val text = word.text.lowercase()
 
-        fun gained(prefix: String) = text.startsWith(prefix) && !lemma.lowercase().startsWith(prefix)
+        // „nenemocných“ has gained one over its lemma „nemocný“
+        fun gained(prefix: String) = leading(prefix, text) > leading(prefix, lemma.lowercase())
 
         val degree = word.featsMap["Degree"]
         if (if (degree == null) gained(SUPERLATIVE) else degree != "Pos") return null
@@ -263,6 +267,12 @@ object ValueLabels {
         val form = if (polarity != "Pos" && gained(NEGATION)) NEGATION + lemma else lemma
         return form.takeIf { fold(it) != fold(candidate.text) }
     }
+
+    /** How many times [word] begins with [prefix], one after another. */
+    private fun leading(
+        prefix: String,
+        word: String,
+    ): Int = word.windowedSequence(prefix.length, prefix.length).takeWhile { it == prefix }.count()
 
     /**
      * The phrases around [candidate] that a label of several words may be written as, the longest first: its word with
