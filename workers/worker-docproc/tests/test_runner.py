@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -234,7 +235,8 @@ def test_kind_error_and_transaction_rollback(
     monkeypatch.setattr(runner.bus, "ack", real_ack)
     runner.bus.extend(message, 0)
     result = runner.process(runner.bus.fetch(message.queue, 30)[0])
-    assert result and result.error == "ValueError: kind broke" and result.status == CompletionStatus.FAILED
+    assert result and result.status == CompletionStatus.FAILED
+    assert re.fullmatch(r"ValueError: An unexpected error\. Number for the operator: [0-9a-f]{8}\.", result.error or "")
     assert not result.permanent  # a kind's exception may be a bug a next attempt outlives: the planner retries it
     assert len(completions(runner, item)) == 1
 
