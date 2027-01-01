@@ -94,9 +94,9 @@ class SingleBinderTest :
                             .map { file.name to it.value }
                     }.toList()
 
-            // Three producers gate: the broad pass, the lookup rounds, the re-gate.
+            // Four producers gate: the broad pass, the value labels of a named entity, the lookup rounds, the re-gate.
             calls.map { it.first }.sorted() shouldContainExactlyInAnyOrder
-                listOf("GateSpans.kt", "LookupRounds.kt", "ReGate.kt")
+                listOf("GateSpans.kt", "LookupRounds.kt", "ReGate.kt", "ValueLabels.kt")
             calls.filterNot { it.second.contains("kinds") && it.second.contains("reach") } shouldBe emptyList()
         }
 
@@ -115,8 +115,15 @@ class SingleBinderTest :
             // `ResolverRegistry.kt` is where they are DECLARED; the rest are the readers. The
             // pipeline reads kinds (to stamp slots) but never reach — nothing there decides.
             filesMatching(Regex("""\.kindsByRef\(\)""")) shouldContainExactlyInAnyOrder
-                listOf("GateSpans.kt", "LookupRounds.kt", "ReGate.kt", "ResolverPipeline.kt", "ResolverRegistry.kt")
+                listOf(
+                    "GateSpans.kt",
+                    "LookupRounds.kt",
+                    "ReGate.kt",
+                    "ResolverPipeline.kt",
+                    "ResolverRegistry.kt",
+                    "ValueLabels.kt",
+                )
             filesMatching(Regex("""\.reachByRef\(\)""")) shouldContainExactlyInAnyOrder
-                listOf("GateSpans.kt", "LookupRounds.kt", "ReGate.kt", "ResolverRegistry.kt")
+                listOf("GateSpans.kt", "LookupRounds.kt", "ReGate.kt", "ResolverRegistry.kt", "ValueLabels.kt")
         }
     })

@@ -291,6 +291,44 @@ and a governed dependent keeps its case, so a token-wise lemma is not the citati
 
 The lookup rung (`LookupRounds`) still asks with the written form; it runs only on gaps the broad pass left.
 
+## A word is looked up among the value labels of its entity
+
+A model names the stored values of an attribute with labels (`valueLabels`: the complaint type `Kvalita`), and a
+question names them in the case it needs: *stížností na kvalitu*, *ztracených zákazníků*. A label is an everyday word, so
+it is asked only under the entity that the question names with it (`ValueLabels`).
+
+**Which words.** One that nothing else has read after the gate, and that hangs from a bound word: as its value
+(*stížností na kvalitu*) or as an adjective in front of it (*ztracených zákazníků*).
+
+**Which labels.** Those of what the bound word names:
+
+| the word is bound to | the labels asked |
+|---|---|
+| an entity | those of all its attributes |
+| an attribute | its own |
+| a measure | those of the entity it is counted over |
+| an operator | none |
+
+**What is asked**, the first that is found counts:
+
+1. the whole phrase as written, with and without its preposition: *čerpací stanice*, *po splatnosti*;
+2. the word as written, and its base form. The base form keeps the negation, so *neúspěšných* asks for `neúspěšný` and
+   never for `úspěšný`. A comparative or a superlative has none. The rows of a base form follow the table above.
+
+**What wins over a label.** A name of something else, in either form. One text on two attributes of the entity is a
+tie, and the options say which attribute each is of (`entity_type_ref`).
+
+**Under a negated verb no value label is bound**, by this lookup or by a lookup round, in its written form neither
+(`NegatedVerb`): *nebylo doručeno*, *není otevřených*, *stížností na doručení nemáme*. A label restricts to what is there,
+and such a question asks about what is not. The word stays unbound. Names of entities, attributes and measures are
+bound as ever. The re-gate (`resolve.gate`) does not read this rule: it confirms such a label when a caller proposes it.
+Where the parse is unsure the word is left unbound: *nemá fakturu po splatnosti* leaves *po splatnosti* open too.
+
+**Not found yet:** a label of several words in another case (*čerpacích stanic*), and an adjective whose label is not
+masculine (*otevřených faktur*, label `Otevřená`), because the label's own base form is not compared. Nor a label of
+several words, as written either, when a word in it is a name of its own (*prodejny* in *vlastní prodejny*): that word is
+bound as the name.
+
 ## When an input is absent
 
 Every input these rules read is defaulted and absent-tolerant, so an estate that declared nothing gets the plain
@@ -306,8 +344,9 @@ behaviour:
 | `Registry` override without `reached_from` | reachability rule inert |
 | no `owner_ref` on the member's attribute | rule 3 inert: `E(m)` cannot be resolved, so the tie asks |
 | a value with no governor, or a fact governor | rule 3 inert: it asks, by owner |
-| lookup rung off (`RESOLVER_LOOKUP_BUDGET_MS=0`), or no `Lookup` on the matcher | operator words are not asked about |
+| lookup rung off (`RESOLVER_LOOKUP_BUDGET_MS=0`), or no `Lookup` on the matcher | operator words are not asked about; with the rung off, value labels neither |
 | no NER entity on a governed argument | seam inert: no dual reading |
+| no value labels in the archive, or a `Registry` override | no word is looked up among labels |
 | no entity profile on `GetStatus` (`fuzzy.entity-profile.enabled=false`, nlp off) | no `NAMED_MEMBER` reading |
 | `resolver.named-members.enabled=false` | the same, whatever lex-matcher reports |
 

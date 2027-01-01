@@ -1,0 +1,35 @@
+kvalitu|Kolik stížností na kvalitu máme?
+doruceni|Kolik stížností na doručení máme?
+cenu|Kolik stížností na cenu máme?
+jakou-cenu|Jakou cenu má výrobek v každém regionu?
+zakaznika|Kolik stížností máme na zákazníka?
+otevrenych-faktur|Kolik otevřených faktur máme?
+gastro|Kolik zákazníků z gastra máme?
+diskontu-gen|Kolik návštěv diskontu máme?
+ztracenych|Kolik ztracených zákazníků máme?
+aktivni|Kteří jsou naši aktivní zákazníci?
+neaktivnich|Kolik neaktivních zákazníků máme?
+aktivnich|Kolik aktivních zákazníků máme?
+aktivnejsich|Kolik aktivnějších zákazníků máme?
+neuspesnych|Kolik neúspěšných podnětů máme?
+uspesnych|Kolik úspěšných podnětů máme?
+nejuspesnejsich|Kolik nejúspěšnějších podnětů máme?
+spokojenych|Kolik spokojených zákazníků máme?
+navstevy|Kolik prodejních objednávek z návštěvy máme?
+kvalita-sama|Jaká je kvalita?
+nebylo|Kolik zásilek nebylo doručeno?
+telefonu|Kolik prodejních objednávek z telefonu máme?
+cerpaci|Kolik prodejen čerpací stanice máme?
+neni-otevrenych|Kolik faktur není otevřených?
+nemaji-stav|Které zásilky nemají stav doručená?
+nemaji-doruceno|Které zastávky tras nemají stav doručeno?
+nemame-doruceni|Kolik stížností na doručení nemáme?
+nemame-kvalitu|Kolik stížností na kvalitu nemáme?
+nemaji-aktivni|Kteří aktivní zákazníci nemají fakturu?
+neni-gastro|Kolik zákazníků není z gastra?
+nemohly|Které zásilky nemohly být doručeny?
+neni-kvalita|Proč to není kvalita?
+po-splatnosti|Kolik faktur po splatnosti máme?
+na-ceste|Kolik tras na cestě máme?
+velmi-aktivnich|Kolik velmi aktivních zákazníků máme?
+minimalne|Kolik stížností na špatnou kvalitu máme?

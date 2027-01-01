@@ -61,7 +61,6 @@ import org.tatrman.resolver.v1.ResolveResponse
 import org.tatrman.resolver.v1.TargetClass
 import java.nio.file.Path
 import java.nio.file.Paths
-import org.tatrman.fuzzy.v1.TargetClass as FuzzyTargetClass
 
 /**
  * md/hop HP-H — an unbound mention may be a VALUE LABEL: the estate's own word for one member.
@@ -75,6 +74,9 @@ import org.tatrman.fuzzy.v1.TargetClass as FuzzyTargetClass
  * The rung's class scope keeps data out of a mention's answers ("which object is this word?" must not be answered by
  * a row of data that reads alike). A data row carries no class at all, so MEMBER in the scope admits exactly the
  * rows an author wrote for a member — value labels and value aliases — and still never a data value (the last case).
+ *
+ * Since then a word is asked among the labels of its own entity first (`ValueLabels`, `LabelsInCaseFormsTest`). The
+ * bindings here are the same; the rung still asks for a label that no entity governs („Jaká je kvalita?“).
  *
  * **Provenance (2026-10-24, hartland, resolver 0.11.25, cs world, ttr-demo#116 live).**
  *  - Parses (`value-label-mention/<question>.parse.txtpb`): the nlp `Analyze` answer of each live resolve, verbatim
@@ -110,13 +112,8 @@ class ValueLabelMentionTest :
                 .bindingsList
                 .single()
                 .targetClass shouldBe TargetClass.TARGET_CLASS_MEMBER
-            // the lookup rung found it: the unbound mention, asked across categories, MEMBER among the classes
-            lookups
-                .single { it.term == "tržiště" }
-                .let {
-                    it.categoriesList shouldBe emptyList()
-                    it.targetClassesList shouldContain FuzzyTargetClass.TARGET_CLASS_MEMBER
-                }
+            // found among the labels of the entity the measure is counted over (`ValueLabels`), before any round asks
+            lookups.filter { it.term == "tržiště" } shouldBe emptyList()
         }
 
         "HP-H — the same word under the other measure phrasings binds the same member" {

@@ -1,0 +1,9 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kolik" char_end: 5 lemma: "kolik" upos: "DET" xpos: "Ca--4----------" feats { key: "Case" value: "Acc" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 3 dep_relation: "det:numgov" }
+tokens { text: "ne\303\272sp\304\233\305\241n\303\275ch" char_start: 6 char_end: 17 lemma: "\303\272sp\304\233\305\241n\303\275" upos: "ADJ" xpos: "AAIP2----1N----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Gen" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Neg" } dep_head: 3 dep_relation: "amod" }
+tokens { text: "podn\304\233t\305\257" char_start: 18 char_end: 25 lemma: "podn\304\233t" upos: "NOUN" xpos: "NNIP2-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_head: 4 dep_relation: "obj" }
+tokens { text: "m\303\241me" char_start: 26 char_end: 30 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---1P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "1" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "?" char_start: 30 char_end: 31 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+sentences { char_end: 31 }
+detected_language: "cs"

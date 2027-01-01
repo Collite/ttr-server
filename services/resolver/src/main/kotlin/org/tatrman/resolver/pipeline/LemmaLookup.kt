@@ -171,14 +171,14 @@ object LemmaLookup {
         return lemma.takeIf { fold(it) != fold(candidate.text) }
     }
 
-    private fun admissible(match: FuzzyMatch): Boolean {
+    internal fun admissible(match: FuzzyMatch): Boolean {
         if (match.source == SourceTag.MEMBER || match.source == SourceTag.UNRECOGNIZED) return false
         if (match.hasProvenance() && (match.provenance.hasNorm() || match.provenance.hasAlgorithm())) return false
         val method = if (match.hasMatchMethod()) match.matchMethod.trim() else return false
         return method.equals("EXACT", ignoreCase = true) || TYPOS.matches(method)
     }
 
-    private fun stamp(match: FuzzyMatch): FuzzyMatch =
+    internal fun stamp(match: FuzzyMatch): FuzzyMatch =
         match
             .toBuilder()
             .setScore(match.score - PENALTY)

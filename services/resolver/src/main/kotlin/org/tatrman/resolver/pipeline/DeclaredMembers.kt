@@ -39,6 +39,9 @@ object DeclaredMembers {
         return head.joinToString(".") to code
     }
 
+    /** The entity of [attribute], an er attribute ref as [split] gives it. */
+    fun entityOf(attribute: String): String = attribute.substringBeforeLast('.')
+
     /** A matcher row that is a value label: declared (never a data member), classed MEMBER, an er archive ref. */
     fun of(match: FuzzyMatch): Pair<String, String>? =
         if (match.source != SourceTag.MEMBER && match.targetClassValue == TargetClass.TARGET_CLASS_MEMBER_VALUE) {

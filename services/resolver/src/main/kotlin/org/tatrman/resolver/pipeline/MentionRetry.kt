@@ -282,6 +282,9 @@ object MentionRetry {
         words: List<String>,
         thresholds: ResolverThresholds,
         perSpanLimit: Int,
+        // The label rows that do not make a word known: those of the entity the word stands in front of, which
+        // `ValueLabels` reads. („aktivní zákazníci“: `aktivní` is the customer's label, and restricts it.)
+        ownLabel: (word: String, label: FuzzyMatch) -> Boolean = { _, _ -> false },
     ): Set<String> {
         if (words.isEmpty()) return emptySet()
         val request =
@@ -306,9 +309,10 @@ object MentionRetry {
                 return words.toSet()
             }
         return words
-            .filterIndexed { k, _ ->
+            .filterIndexed { k, word ->
                 val slot = response.resultsList.getOrNull(k) ?: return@filterIndexed true
-                slot.matchesList.any { knows(it, thresholds) }
+                val (labels, names) = slot.matchesList.filter { knows(it, thresholds) }.partition(ValueLabels::isLabel)
+                names.isNotEmpty() || (labels.isNotEmpty() && labels.none { ownLabel(word, it) })
             }.toSet()
     }
 

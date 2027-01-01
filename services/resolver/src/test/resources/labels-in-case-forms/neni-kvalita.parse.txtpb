@@ -1,0 +1,9 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Pro\304\215" char_end: 4 lemma: "pro\304\215" upos: "ADV" xpos: "Db-------------" feats { key: "PronType" value: "Int,Rel" } dep_head: 4 dep_relation: "advmod" }
+tokens { text: "to" char_start: 5 char_end: 7 lemma: "ten" upos: "DET" xpos: "PDNS1----------" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } feats { key: "PronType" value: "Dem" } dep_head: 4 dep_relation: "nsubj" }
+tokens { text: "nen\303\255" char_start: 8 char_end: 12 lemma: "b\303\275t" upos: "AUX" xpos: "VB-S---3P-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_head: 4 dep_relation: "cop" }
+tokens { text: "kvalita" char_start: 13 char_end: 20 lemma: "kvalita" upos: "NOUN" xpos: "NNFS1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_relation: "root" }
+tokens { text: "?" char_start: 20 char_end: 21 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+sentences { char_end: 21 }
+detected_language: "cs"

@@ -1,0 +1,10 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kter\303\251" char_end: 5 lemma: "kter\303\275" upos: "DET" xpos: "P4FP4----------" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } feats { key: "PronType" value: "Int,Rel" } dep_head: 2 dep_relation: "det" }
+tokens { text: "z\303\241silky" char_start: 6 char_end: 13 lemma: "z\303\241silka" upos: "NOUN" xpos: "NNFP4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 3 dep_relation: "nsubj" }
+tokens { text: "nemaj\303\255" char_start: 14 char_end: 20 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---3P-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "stav" char_start: 21 char_end: 25 lemma: "stav" upos: "NOUN" xpos: "NNIS4-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } dep_head: 3 dep_relation: "obj" }
+tokens { text: "doru\304\215en\303\241" char_start: 26 char_end: 34 lemma: "doru\304\215en\303\275" upos: "ADJ" xpos: "AANP4----1A----" feats { key: "Case" value: "Acc" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 4 dep_relation: "amod" }
+tokens { text: "?" char_start: 34 char_end: 35 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 3 dep_relation: "punct" }
+sentences { char_end: 35 }
+detected_language: "cs"

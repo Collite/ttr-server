@@ -1,0 +1,11 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kter\303\251" char_end: 5 lemma: "kter\303\275" upos: "DET" xpos: "P4FP4----------" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } feats { key: "PronType" value: "Int,Rel" } dep_head: 2 dep_relation: "det" }
+tokens { text: "zast\303\241vky" char_start: 6 char_end: 14 lemma: "zast\303\241vka" upos: "NOUN" xpos: "NNFP4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 4 dep_relation: "nsubj" }
+tokens { text: "tras" char_start: 15 char_end: 19 lemma: "trasa" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 2 dep_relation: "nmod" }
+tokens { text: "nemaj\303\255" char_start: 20 char_end: 26 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---3P-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "stav" char_start: 27 char_end: 31 lemma: "stav" upos: "NOUN" xpos: "NNIS4-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } dep_head: 4 dep_relation: "obj" }
+tokens { text: "doru\304\215eno" char_start: 32 char_end: 40 lemma: "doru\304\215it" upos: "ADJ" xpos: "VsNS----X-APP--" feats { key: "Aspect" value: "Perf" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } feats { key: "Polarity" value: "Pos" } feats { key: "Variant" value: "Short" } feats { key: "VerbForm" value: "Part" } feats { key: "Voice" value: "Pass" } dep_head: 5 dep_relation: "xcomp" }
+tokens { text: "?" char_start: 40 char_end: 41 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+sentences { char_end: 41 }
+detected_language: "cs"
