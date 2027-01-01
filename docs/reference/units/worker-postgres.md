@@ -24,12 +24,23 @@ of the execution receipt (dialect, statement, masked parameters, connection, row
 `json`/`jsonb` to VARCHAR with metadata, ranges and arrays to opaque VARBINARY with an `unsupported_type_as_binary`
 warning. A cell over 8 MiB is rejected (`blob_too_large`).
 
-**Tenant binding.** On a connection with `requires-tenant-id = true`, each `Execute` runs in one transaction that
-first issues `SET LOCAL app.tenant_id = '<uuid>'`, the tenant parsed from `PipelineContext.tenant_id` to a canonical
-UUID. A missing or invalid tenant fails closed (`tenant_id_required`, nothing runs); a failed `SET LOCAL` rolls back
-(`rls_set_failed`). `SET LOCAL` is transaction-scoped, so no tenant leaks across pooled connections. Use a role that
-does not own the tables, so the database enforces its policies. Reads on write-capable connections run in explicit
-read-only transactions.
+**One statement, read-only.** A question is one statement in a read-only transaction, on every connection, also on one
+that may write. Only row writes and stored procedures write.
+
+- A text with more statements is answered with `more_than_one_statement`, and none of them runs. A semicolon in a literal,
+  in a name or in a comment is no further statement, nor is one at the end with nothing behind it. A comment behind it counts.
+- PostgreSQL refuses a write to its tables, also in a function that a question calls, itself or through a view, and it refuses
+  `nextval`. The answer is `worker_execution_failed` with the database's message.
+- What a statement sets for its session does not stay: the transaction ends with a rollback.
+- A connection's own `jdbc-url` must not set `readOnlyMode=ignore` or `preferQueryMode=simple`. With one of them the
+  connection answers every question with `connection_not_for_questions`, and the message names the setting. Its row writes
+  go on.
+
+**Tenant binding.** On a connection with `requires-tenant-id = true`, the transaction of each `Execute` first issues
+`SET LOCAL app.tenant_id = '<uuid>'`, the tenant parsed from `PipelineContext.tenant_id` to a canonical UUID. A missing or
+invalid tenant fails closed (`tenant_id_required`, nothing runs); a failed `SET LOCAL` rolls back (`rls_set_failed`).
+`SET LOCAL` is transaction-scoped, so no tenant leaks across pooled connections. Use a role that does not own the tables,
+so the database enforces its policies.
 
 **Row writes.** One request is one transaction, on a connection that is not `read-only`. It answers one batch with one row
 per write: `seq`, `rows_affected` and `prior`. Every row is translated by a call of its own, which carries only the

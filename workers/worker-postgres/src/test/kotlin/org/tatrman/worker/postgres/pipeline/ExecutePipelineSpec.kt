@@ -29,9 +29,9 @@ import org.apache.arrow.vector.ipc.ArrowStreamReader
 import org.tatrman.worker.postgres.client.TranslatorClient
 import org.tatrman.worker.postgres.connection.ConnectionConfig
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.driverConnection
 import java.io.ByteArrayInputStream
 import java.math.BigDecimal
-import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
@@ -296,7 +296,7 @@ class ExecutePipelineSpec :
                 val stmt = mockk<PreparedStatement>(relaxed = true)
                 every { stmt.executeQuery() } returns rs
 
-                val conn = mockk<Connection>(relaxed = true)
+                val conn = driverConnection()
                 every { conn.prepareStatement(any()) } returns stmt
 
                 val pool = mockk<ConnectionPoolManager>()
@@ -384,7 +384,7 @@ class ExecutePipelineSpec :
                     listOf(BigDecimal("0.2441"), BigDecimal("0.5"), BigDecimal("0.33333"))
                 val stmt = mockk<PreparedStatement>(relaxed = true)
                 every { stmt.executeQuery() } returns rs
-                val conn = mockk<Connection>(relaxed = true)
+                val conn = driverConnection()
                 every { conn.prepareStatement(any()) } returns stmt
                 val pool = mockk<ConnectionPoolManager>()
                 every { pool.supportedConnections } returns setOf("pg-midas")
@@ -467,7 +467,7 @@ class ExecutePipelineSpec :
                     every { rs.getObject(2) } returns "Brno DC"
                     val stmt = mockk<PreparedStatement>(relaxed = true)
                     every { stmt.executeQuery() } returns rs
-                    val conn = mockk<Connection>(relaxed = true)
+                    val conn = driverConnection()
                     every { conn.prepareStatement(any()) } returns stmt
                     val pool = mockk<ConnectionPoolManager>()
                     every { pool.supportedConnections } returns setOf("pg-midas")

@@ -353,6 +353,15 @@ outside this repo could notice is in.
   values. Both lines have the correlation id. A failed row write of `worker-postgres` has the same two lines. The caller gets
   the message and the receipt as before. More in the reference:
   [worker-postgres](docs/reference/units/worker-postgres.md), [worker-mssql](docs/reference/units/worker-mssql.md).
+- **`worker-postgres`: one statement per question, always in a read-only transaction.** This holds on every connection; before, a
+  connection with `read-only = true` ran its questions without a transaction. A question with more than one statement is
+  answered with `more_than_one_statement`, and none of them runs. What a question sets for its session does not stay for the
+  next one. A question costs one more round trip to the database, its rollback. Row writes and stored procedures are as before.
+  **Before you update, look at the connections that have a `jdbc-url` of their own,** also at one that comes from a secret. With
+  `readOnlyMode=ignore` or `preferQueryMode=simple` in it the worker answers every question on that connection with
+  `connection_not_for_questions`, and the message names the setting. Take the setting out. Look also for functions that write
+  to a table, and for `nextval`, called by a question itself or through a view: PostgreSQL now refuses them on a connection with
+  `read-only = true` too, where they could succeed before. More in the [reference](docs/reference/units/worker-postgres.md).
 - **`worker-postgres`, `worker-mssql`: for a statement over 65,536 characters, which a receipt leaves out, the log at DEBUG has its length
   and the correlation id.**
 - **`query`: the warning for a receipt that could not be written has the correlation id, the error's class and the SQLSTATE.** The
