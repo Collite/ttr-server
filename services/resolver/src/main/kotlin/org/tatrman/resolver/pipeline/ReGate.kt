@@ -111,6 +111,13 @@ object ReGate {
          * round refused.
          */
         const val NOT_A_MODIFIER = "NOT_A_MODIFIER"
+
+        /**
+         * Only value labels answered, and the question does not ask for what they name: the word stands where
+         * [LabelRefusal] leaves it open and no target was proposed, or the label is its opposite or another degree of it
+         * ([ValueLabels.contradicts]). Not [NO_CANDIDATE]: the vocabulary has the term.
+         */
+        const val NOT_A_LABEL_HERE = "NOT_A_LABEL_HERE"
     }
 
     /**
@@ -281,6 +288,21 @@ object ReGate {
                 outcomes += outcome(hypothesis, Reason.NOT_A_MODIFIER)
                 continue
             }
+            // A value label: whoever proposes a target has read the whole sentence, and the word was left open for that.
+            // A word handed back without one is read by the same rule as in `resolve`. Its own negation and degree
+            // hold in both cases.
+            val words = tokens.indices.filter { tokens[it].charStart >= key.first && tokens[it].charEnd <= key.second }
+            val head = words.firstOrNull { tokens[it].depHead - 1 !in words } ?: -1
+            val leftOpen = hypothesis.ref.isBlank() && LabelRefusal.refuses(head, tokens, preps, lang)
+            val meant =
+                modifiers.filterNot { row ->
+                    LabelRefusal.forbids(row) &&
+                        (leftOpen || words.any { ValueLabels.contradicts(tokens[it], row.candidate) })
+                }
+            if (meant.isEmpty()) {
+                outcomes += outcome(hypothesis, Reason.NOT_A_LABEL_HERE)
+                continue
+            }
 
             // A mention is its own anchor phrase; a value is anchored exactly when the lattice
             // already said so. The hypothesis' own confidence is NOT evidence of anchoring — a
@@ -288,7 +310,7 @@ object ReGate {
             val anchored = mention != null || (value?.anchorMentionId?.isNotBlank() == true)
             val verdict =
                 Binder.gate(
-                    modifiers,
+                    meant,
                     anchorCandidate(hypothesis, anchored),
                     thresholds,
                     owners,

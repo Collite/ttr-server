@@ -297,6 +297,25 @@ class LabelsInCaseFormsTest :
             }
         }
 
+        "the re-gate leaves the same words open, unless the caller proposes the label" {
+            val delivery = "$COMPLAINT.complaint_type.delivery"
+            val open = LabelEstate.handBack("podle-doruceni", "doručení")
+            open.accepted shouldBe false
+            open.reason shouldBe "NOT_A_LABEL_HERE"
+            LabelEstate.handBack("krome-doruceni", "doručení").accepted shouldBe false
+
+            LabelEstate.handBack("krome-doruceni", "doručení", ref = delivery).accepted shouldBe true
+        }
+
+        "the re-gate never takes a label for its opposite, whoever proposes it" {
+            val delivered = "er.entity.shipment.status.delivered"
+            val outcome = LabelEstate.handBack("nedorucenych", "nedoručených", ref = delivered, correction = "Doručená")
+            outcome.accepted shouldBe false
+            outcome.reason shouldBe "NOT_A_LABEL_HERE"
+            LabelEstate.handBack("dorucenych", "doručených", ref = delivered, correction = "Doručená").accepted shouldBe
+                true
+        }
+
         "a whole label wins over a shorter name inside it, under the entity that has the label" {
             mapOf("vlastnich-prodejen" to "prodejen", "velkych-retezcu" to "řetězců").forEach { (key, name) ->
                 withClue("$key: ${linesOf(key)}") {

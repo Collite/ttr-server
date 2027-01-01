@@ -40,6 +40,10 @@ import org.tatrman.resolver.registry.LexiconArchiveRegistrySource
 import org.tatrman.resolver.registry.SnapshotRegistry
 import org.tatrman.resolver.token.ResumeTokenCodec
 import org.tatrman.resolver.v1.FreshQuestion
+import org.tatrman.resolver.v1.GateRequest
+import org.tatrman.resolver.v1.Hypothesis
+import org.tatrman.resolver.v1.HypothesisOutcome
+import org.tatrman.resolver.v1.Span
 import org.tatrman.resolver.v1.ResolutionState
 import org.tatrman.resolver.v1.ResolveRequest
 import org.tatrman.resolver.v1.ResolveResponse
@@ -173,17 +177,8 @@ internal object LabelEstate : AutoCloseable {
         parse.tokensList.forEach { t ->
             check(text.substring(t.charStart, t.charEnd) == t.text) { "offsets of '${t.text}' in '$text'" }
         }
-        val fuzzy = Fuzzy(FuzzyServiceGrpcKt.FuzzyServiceCoroutineStub(channel), asked, learned)
         return runBlocking {
-            ResolverPipeline(
-                Recorded(parse),
-                fuzzy,
-                registry,
-                emptyMap(),
-                ResumeTokenCodec(mapOf("k1" to ByteArray(32) { it.toByte() }), activeKeyId = "k1"),
-                // the rung as configured live, with a budget a cold test JVM cannot run out of
-                lookupRounds = LookupRounds(fuzzy, LookupRoundConfig.DEFAULT.copy(budgetMs = 30_000)),
-            ).resolve(
+            pipeline(parse, asked, learned).resolve(
                 ResolveRequest
                     .newBuilder()
                     .setConversationId("labels-in-case-forms")
@@ -191,6 +186,53 @@ internal object LabelEstate : AutoCloseable {
                     .build(),
             )
         }
+    }
+
+    private fun pipeline(
+        parse: AnalyzeResponse,
+        asked: Asked,
+        learned: Map<String, FuzzyMatch>,
+    ): ResolverPipeline {
+        val fuzzy = Fuzzy(FuzzyServiceGrpcKt.FuzzyServiceCoroutineStub(channel), asked, learned)
+        return ResolverPipeline(
+            Recorded(parse),
+            fuzzy,
+            registry,
+            emptyMap(),
+            ResumeTokenCodec(mapOf("k1" to ByteArray(32) { it.toByte() }), activeKeyId = "k1"),
+            // the rung as configured live, with a budget a cold test JVM cannot run out of
+            lookupRounds = LookupRounds(fuzzy, LookupRoundConfig.DEFAULT.copy(budgetMs = 30_000)),
+        )
+    }
+
+    /** [word] of the question [key] handed back to `resolve.gate`, as a caller does with a word that stayed open. */
+    fun handBack(
+        key: String,
+        word: String,
+        ref: String = "",
+        correction: String = "",
+    ): HypothesisOutcome {
+        val state = resolve(key).resolutionState
+        val at = questions.getValue(key).indexOf(word)
+        val hypothesis =
+            Hypothesis
+                .newBuilder()
+                .setSpan(
+                    Span
+                        .newBuilder()
+                        .setStart(at)
+                        .setEnd(at + word.length)
+                        .setText(word),
+                ).setRef(ref)
+                .setCorrection(correction)
+                .setProposingRung("local")
+        val request =
+            GateRequest
+                .newBuilder()
+                .setLattice(state)
+                .addHypotheses(hypothesis)
+                .build()
+        return runBlocking { pipeline(parse(key), Asked(), emptyMap()).gate(request) }.outcomesList.single()
     }
 
     /** One line per mention (`M`), value (`V`) and gap (`G`): the words, then what they are bound to. */

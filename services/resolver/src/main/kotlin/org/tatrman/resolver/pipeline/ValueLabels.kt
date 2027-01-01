@@ -61,6 +61,10 @@ object ValueLabels {
     private const val NEGATION = "ne"
     private const val SUPERLATIVE = "nej"
 
+    /** What a Czech adjective changes at its end, and the shortest rest that still tells a word. */
+    private const val ENDING = 1
+    private const val SHORTEST_STEM = 4
+
     /** A word as the matcher cuts one: what stands between two spaces. */
     private val WORD = Regex("""\S+""")
 
@@ -389,6 +393,27 @@ object ValueLabels {
             .map { tokens[it].charStart to tokens[last].charEnd }
             .filter { (start, end) -> start != candidate.start || end != candidate.end }
             .map { (start, end) -> candidate.copy(text = text.substring(start, end), start = start, end = end) }
+    }
+
+    /**
+     * Whether [label] has [word] in it with the other negation, or [word] compared and the label plain: `Doručená` for
+     * `nedoručených`, `Nedoručená` for `doručených`, `Aktivní` for `aktivnějších`. Told by the stem, for a label's own form is
+     * not parsed here. Silent on a label that does not hold the word at all.
+     */
+    internal fun contradicts(
+        word: Token,
+        label: String,
+    ): Boolean {
+        val lemma = fold(word.lemma.trim())
+        val text = fold(word.text)
+        val negated = word.featsMap["Polarity"] != "Pos" && leading(NEGATION, text) > leading(NEGATION, lemma)
+        val compared = word.featsMap["Degree"].let { it != null && it != "Pos" }
+        val stem = lemma.dropLast(ENDING)
+        if (stem.length < SHORTEST_STEM) return false
+        val met = fold(label).split(' ').filter { it.startsWith(stem) || it.startsWith(NEGATION + stem) }
+        if (met.isEmpty()) return false
+        val wanted = (if (negated) NEGATION else "") + stem
+        return met.none { it.startsWith(wanted) } || (compared && met.none { it == text })
     }
 
     /** Whether one of two words is the other with the negation in front: a typo rule may not bridge that. */
