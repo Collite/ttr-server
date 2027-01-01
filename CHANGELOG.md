@@ -16,6 +16,11 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`validate`: a collation, a type or a table hint in a question has to be a plain name.** Another one is refused with `name_not_plain`,
+  and the message says which of the three it is. A collation may have letters, digits and `_`. **After the update** these are refused too:
+  in `CONVERT` and `TRY_CONVERT` a type of your own, and a style that is not a written number; in `WITH (…)` a comment, an index name with
+  signs other than A to Z, digits and `_` that is not in brackets, and two hints without a comma between them when one of them has options.
+  More in the [reference](docs/reference/units/validate.md).
 - **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
   name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
   look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With
@@ -140,8 +145,7 @@ outside this repo could notice is in.
     questions in a second (on a laptop, without a network).
   - **A question can be refused with `translator_unavailable` when the model changes while the question is on its way.** Nothing has been
     sent to the database, and it may come again. While `metadata` itself is updated this can last some seconds.
-  - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so. The
-    order of the update does not matter.
+  - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so.
   - **New fields:** `checked_model` in `ValidateResponse`, `DispatchRequest`, `ExecuteRequest` and `UnparseRequest`, and
     `model_identity` in `ParseRequest`. A client that calls `validate` and `translate` itself should hand `checked_model` on.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
@@ -348,6 +352,15 @@ outside this repo could notice is in.
   values. Both lines have the correlation id. A failed row write of `worker-postgres` has the same two lines. The caller gets
   the message and the receipt as before. More in the reference:
   [worker-postgres](docs/reference/units/worker-postgres.md), [worker-mssql](docs/reference/units/worker-mssql.md).
+- **`worker-postgres`: one statement per question, always in a read-only transaction.** This holds on every connection; before, a
+  connection with `read-only = true` ran its questions without a transaction. A question with more than one statement is
+  answered with `more_than_one_statement`, and none of them runs. What a question sets for its session does not stay for the
+  next one. A question costs one more round trip to the database, its rollback. Row writes and stored procedures are as before.
+  **Before you update, look at the connections that have a `jdbc-url` of their own,** also at one that comes from a secret. With
+  `readOnlyMode=ignore` or `preferQueryMode=simple` in it the worker answers every question on that connection with
+  `connection_not_for_questions`, and the message names the setting. Take the setting out. Look also for functions that write
+  to a table, and for `nextval`, called by a question itself or through a view: PostgreSQL now refuses them on a connection with
+  `read-only = true` too, where they could succeed before. More in the [reference](docs/reference/units/worker-postgres.md).
 - **`worker-postgres`, `worker-mssql`: for a statement over 65,536 characters, which a receipt leaves out, the log at DEBUG has its length
   and the correlation id.**
 - **`query`: the warning for a receipt that could not be written has the correlation id, the error's class and the SQLSTATE.** The
