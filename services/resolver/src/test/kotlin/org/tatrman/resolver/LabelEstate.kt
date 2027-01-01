@@ -9,9 +9,12 @@ import org.tatrman.fuzzy.api.GrpcService
 import org.tatrman.fuzzy.config.AppConfig
 import org.tatrman.fuzzy.core.Candidate
 import org.tatrman.fuzzy.core.FuzzyMatcher
+import org.tatrman.fuzzy.core.Lemmatizer
 import org.tatrman.fuzzy.core.MatchVersion
+import org.tatrman.fuzzy.core.NoopLemmatizer
 import org.tatrman.fuzzy.core.RetrievalMode
 import org.tatrman.fuzzy.core.StringRepository
+import org.tatrman.fuzzy.core.WordForm
 import org.tatrman.fuzzy.loader.LexiconArchiveSource
 import org.tatrman.fuzzy.loader.LoaderSource
 import org.tatrman.fuzzy.v1.BatchMatchRequest
@@ -67,8 +70,27 @@ internal object LabelEstate : AutoCloseable {
             object : LoaderSource {
                 override suspend fun loadNextCache(): Map<String, List<Candidate>> = emptyMap()
             },
+            lemmatizer = Words,
             snapshotSource = LexiconArchiveSource(archive),
         ).also { runBlocking { it.forceRefresh() } }
+
+    /**
+     * `words.tsv`, each word of the lexicon's labels read alone by the same MorphoDiTa: the word, its tokens' lemmas,
+     * polarity, degree. The lemma axis of the matcher is left as it is without a lemmatiser.
+     */
+    private object Words : Lemmatizer {
+        private val read: Map<String, WordForm> =
+            resourceText("words.tsv").lines().filter { it.isNotBlank() }.associate { line ->
+                val (word, lemma, polarity, degree) = line.split('\t')
+                word to WordForm(word, lemma, polarity, degree)
+            }
+
+        override suspend fun lemmatize(tokens: Collection<String>): Map<String, String> =
+            NoopLemmatizer.lemmatize(tokens)
+
+        override suspend fun wordForms(words: Collection<String>): Map<String, WordForm> =
+            words.mapNotNull { read[it] }.associateBy { it.word }
+    }
 
     private val name = "label-estate-${System.nanoTime()}"
     private val server =

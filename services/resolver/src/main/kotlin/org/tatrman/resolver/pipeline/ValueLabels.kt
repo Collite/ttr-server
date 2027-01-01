@@ -8,6 +8,7 @@ import org.tatrman.fuzzy.v1.BatchMatchRequest
 import org.tatrman.fuzzy.v1.FuzzyMatch
 import org.tatrman.fuzzy.v1.FuzzyMatchResponse
 import org.tatrman.fuzzy.v1.SpanQuery
+import org.tatrman.fuzzy.v1.WordForm
 import org.tatrman.nlp.v1.AnalyzeResponse
 import org.tatrman.nlp.v1.Token
 import org.tatrman.resolver.client.FuzzyClient
@@ -59,6 +60,9 @@ object ValueLabels {
     private const val NEGATION = "ne"
     private const val SUPERLATIVE = "nej"
 
+    /** A word as the matcher cuts one: what stands between two spaces. */
+    private val WORD = Regex("""\S+""")
+
     /**
      * One span worth asking: the label categories it is asked in, the phrases around it ([phrasesOf], the longest
      * first), and its base form if it has one.
@@ -67,6 +71,8 @@ object ValueLabels {
         val span: GatedSpan,
         val categories: List<String>,
         val phrases: List<DomainSpanCandidate>,
+        /** [wordForms] of each phrase, and of the word last. */
+        val words: List<List<WordForm>>,
         val base: String?,
     ) {
         /** What is asked: each phrase as written, the word as written, its base form. */
@@ -145,7 +151,8 @@ object ValueLabels {
                     .distinct()
             if (categories.isEmpty()) return@mapNotNull null
             val phrases = phrasesOf(span.candidate, tokens, text) { t -> governors.any { it.reads(t) } }
-            Ask(span, categories, phrases, baseForm(span.candidate, tokens))
+            val words = (phrases + span.candidate).map { wordForms(it, tokens, text) }
+            Ask(span, categories, phrases, words, baseForm(span.candidate, tokens))
         }
     }
 
@@ -161,7 +168,10 @@ object ValueLabels {
         // Each form twice: among the entity's labels, and everywhere, where a name of something else may answer.
         val slots =
             asks.flatMap { ask ->
-                ask.forms.flatMap { listOf(query(it, ask.categories, limit), query(it, emptyList(), limit)) }
+                ask.forms.flatMapIndexed { i, form ->
+                    val words = ask.words.getOrNull(i).orEmpty()
+                    listOf(query(form, ask.categories, limit, words), query(form, emptyList(), limit))
+                }
             }
         val response =
             try {
@@ -203,7 +213,7 @@ object ValueLabels {
                         }
                     word to
                         Binder.gate(
-                            written + based,
+                            (written + based).distinctBy { Binder.identityKey(it) },
                             word,
                             registry.thresholds,
                             owners,
@@ -232,11 +242,14 @@ object ValueLabels {
 
         /** The rows that are labels [ask] asked for, whatever else the matcher sent. */
         fun labelsOf(ask: Ask): List<FuzzyMatch> =
-            scoped.matchesList.filter { isLabel(it) && it.targetRef in ask.categories }
+            scoped.matchesList
+                .filter { isLabel(it) && it.targetRef in ask.categories }
+                .map { if (LemmaLookup.isLemmaHit(it)) LemmaLookup.stamp(it) else it }
 
         /** The same for a base form, which has to BE the label: no typo rule is stretched over it. */
         fun baseLabelsOf(ask: Ask): List<FuzzyMatch> =
             labelsOf(ask)
+                .filterNot(LemmaLookup::isLemmaHit)
                 .filter { LemmaLookup.admissible(it) && fold(it.candidate) == fold(form) }
                 .map(LemmaLookup::stamp)
     }
@@ -266,6 +279,39 @@ object ValueLabels {
         val polarity = word.featsMap["Polarity"]
         val form = if (polarity != "Pos" && gained(NEGATION)) NEGATION + lemma else lemma
         return form.takeIf { fold(it) != fold(candidate.text) }
+    }
+
+    /**
+     * [candidate] word by word with what the parse says of each, for the matcher to compare with a label's own base form.
+     * Empty, and nothing is compared, when the parse gives a word no lemma, or an adjective neither negation nor degree.
+     */
+    internal fun wordForms(
+        candidate: DomainSpanCandidate,
+        tokens: List<Token>,
+        text: String,
+    ): List<WordForm> {
+        val forms = mutableListOf<WordForm>()
+        for (run in WORD.findAll(text.substring(candidate.start, candidate.end))) {
+            val start = candidate.start + run.range.first
+            val own = tokens.filter { it.charStart >= start && it.charEnd <= candidate.start + run.range.last + 1 }
+            if (own.isEmpty() || own.any { it.lemma.isBlank() }) return emptyList()
+            if (own.any {
+                    it.upos == "ADJ" && "Polarity" !in it.featsMap && "Degree" !in it.featsMap
+                }
+            ) {
+                return emptyList()
+            }
+            forms +=
+                WordForm
+                    .newBuilder()
+                    .setWord(run.value)
+                    .setLemma(own.joinToString(" ") { it.lemma.trim() })
+                    // The last token that says it speaks for the word („e-shopu“), as the matcher reads a label.
+                    .setPolarity(own.mapNotNull { it.featsMap["Polarity"] }.lastOrNull().orEmpty())
+                    .setDegree(own.mapNotNull { it.featsMap["Degree"] }.lastOrNull().orEmpty())
+                    .build()
+        }
+        return forms
     }
 
     /** How many times [word] begins with [prefix], one after another. */
@@ -347,11 +393,13 @@ object ValueLabels {
         text: String,
         categories: List<String>,
         limit: Int,
+        words: List<WordForm> = emptyList(),
     ): SpanQuery =
         SpanQuery
             .newBuilder()
             .setQuery(text)
             .addAllCategories(categories)
             .setLimit(limit)
+            .addAllWordForms(words)
             .build()
 }

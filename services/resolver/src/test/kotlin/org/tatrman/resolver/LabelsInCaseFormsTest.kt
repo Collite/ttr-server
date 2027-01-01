@@ -4,6 +4,8 @@ package org.tatrman.resolver
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.tatrman.resolver.pipeline.FrameRolePreps
 import org.tatrman.resolver.pipeline.LabelRefusal
 import io.kotest.core.spec.style.StringSpec
@@ -272,8 +274,34 @@ class LabelsInCaseFormsTest :
             compared.getTokensBuilder(0).setText("Nové").setLemma("nový")
             LabelRefusal.refuses(4, compared.tokensList, FrameRolePreps.shipped(), "cs") shouldBe false
         }
+
+        "a label of several words is met in another case, word by word" {
+            // a text that two attributes of the entity have is asked about, as one met as written is
+            mapOf(
+                "cerpacich" to setOf("store.store_class#petrol", "store.street_type#petrol"),
+                "tradicniho-trhu" to setOf("customer.channel#small_retail", "customer.price_list_channel#small_retail"),
+                "nezaplacenych" to setOf("invoice.status#partly_paid"),
+                "z-eshopu" to setOf("sales_order.channel#web", "sales_order.source#web"),
+            ).forEach { (key, labels) ->
+                withClue("$key: ${linesOf(key)}") {
+                    val bound = linesOf(key).filter { LABEL in it }.joinToString()
+                    LABEL_REF.findAll(bound).map { it.value }.toSet() shouldBe labels
+                }
+            }
+        }
+
+        "the label's own negation is compared: „doručených“ and „nedoručených“ are two answers" {
+            val delivered = linesOf("dorucenych").single { LABEL in it }
+            val undelivered = linesOf("nedorucenych").single { LABEL in it }
+            (delivered == undelivered) shouldBe false
+            delivered shouldContain "#delivered"
+            undelivered shouldContain "#failed"
+            undelivered shouldNotContain "#delivered"
+        }
     }) {
     private companion object {
+        /** `store.store_class#petrol`: a value label without its `er.entity.` */
+        val LABEL_REF = Regex("""\w+\.\w+#\w+""")
         const val COMPLAINT = "er.entity.complaint"
         const val CUSTOMER = "er.entity.customer"
 

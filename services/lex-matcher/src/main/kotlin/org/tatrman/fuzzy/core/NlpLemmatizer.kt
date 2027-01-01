@@ -44,4 +44,19 @@ class NlpLemmatizer(
             fallback
         }
     }
+
+    override suspend fun wordForms(words: Collection<String>): Map<String, WordForm> {
+        val unique = words.distinct()
+        if (unique.isEmpty()) return emptyMap()
+        return try {
+            val forms = client.wordForms(unique, language)
+            if (forms == null) {
+                logger.warn("nlp does not tell negation and degree: value labels are met only as they are written")
+            }
+            forms.orEmpty().associateBy { it.word }
+        } catch (e: Exception) {
+            logger.warn("nlp gave no base forms ({}): value labels are met only as they are written", e.message)
+            emptyMap()
+        }
+    }
 }

@@ -118,6 +118,31 @@ def test_alignment_reuses_existing_vertical_batch_split_fallback(monkeypatch):
     ]
 
 
+def test_features_say_what_a_lemma_has_lost(monkeypatch):
+    registry = EngineRegistry(_config())
+    orch = Orchestrator(_config(), registry)
+    vertical = (
+        "Nedoručená\tdoručený\tAAFS1----1N----\n\n"
+        "ttrnlpbatchbreak\tttrnlpbatchbreak\tX@-------------\n\n"
+        "nejvyšší\tvysoký\tAAFS1----3A----\n\n"
+        "ttrnlpbatchbreak\tttrnlpbatchbreak\tX@-------------\n\n"
+        "stanice\tstanice\tNNFS1-----A----"
+    )
+    calls = []
+    monkeypatch.setattr(
+        registry.get_engine("morphodita")._client, "result_text", lambda form: calls.append(1) or vertical,
+    )
+    texts = ["Nedoručená", "nejvyšší", "stanice"]
+
+    plain = orch.batch_lemmatize(texts, "cs")
+    told = orch.batch_lemmatize(texts, "cs", include_features=True)
+
+    assert plain.results == told.results == [["doručený"], ["vysoký"], ["stanice"]]
+    assert told.features == [[("Neg", "Pos")], [("Pos", "Sup")], [("", "")]]
+    assert plain.features == [] and told.word_alignments == []
+    assert len(calls) == 2  # one request a batch, as without them
+
+
 # ── a failed engine is a failed call ─────────────────────────────────────────
 
 

@@ -164,10 +164,20 @@ message BatchLemmatizeRequest {
   repeated string texts = 1;
   string language = 2;       // empty ⇒ langid detect, fallback = deployment default
   bool include_word_alignment = 3; // opt in to the companion without changing raw lemmas
+  bool include_features = 4;       // opt in to LemmaList.features
 }
 
 message LemmaList {
   repeated string lemmas = 1;  // lemmas for one input text, in token order
+  // One per lemma when asked for and the engine tags its words, otherwise empty. A lemma alone may say the
+  // opposite of the word: `doručený` is the lemma of `nedoručených`.
+  repeated LemmaFeatures features = 2;
+}
+
+// What a lemma has lost of its word. Universal Dependencies values; empty where the analyser says nothing.
+message LemmaFeatures {
+  string polarity = 1; // Pos | Neg
+  string degree = 2;   // Pos | Cmp | Sup
 }
 
 message BatchLemmatizeResponse {

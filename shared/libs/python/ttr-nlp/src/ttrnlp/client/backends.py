@@ -389,6 +389,10 @@ class MorphoditaLemmaRow:
     form: str
     legacy_lemma: str
     has_lemma: bool
+    polarity: str = ""
+    """`Pos`, `Neg`, or empty where the tag says neither."""
+    degree: str = ""
+    """`Pos`, `Cmp`, `Sup`, or empty where the tag has none."""
 
 
 _Row = TypeVar("_Row")
@@ -399,7 +403,11 @@ def _legacy_morphodita_lemma(parts: list[str]) -> str:
 
 
 def _morphodita_lemma_row(parts: list[str]) -> MorphoditaLemmaRow:
-    return MorphoditaLemmaRow(parts[0], _legacy_morphodita_lemma(parts), len(parts) > 1)
+    _, feats = pdt_to_ud(parts[2] if len(parts) > 2 else "", parts[1] if len(parts) > 1 else "", parts[0])
+    return MorphoditaLemmaRow(
+        parts[0], _legacy_morphodita_lemma(parts), len(parts) > 1,
+        feats.get("Polarity", ""), feats.get("Degree", ""),
+    )
 
 
 def batch_lemmatize_morphodita(

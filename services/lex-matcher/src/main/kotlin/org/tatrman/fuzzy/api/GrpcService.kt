@@ -15,6 +15,7 @@ import org.tatrman.fuzzy.core.SourceTag as CoreSourceTag
 import org.tatrman.fuzzy.core.TargetClass as CoreTargetClass
 import org.tatrman.fuzzy.core.SpanQuery
 import org.tatrman.fuzzy.core.StringRepository
+import org.tatrman.fuzzy.core.WordForm
 import org.tatrman.fuzzy.core.cascadeFrom
 import org.tatrman.fuzzy.telemetry.FuzzyTelemetry
 import org.tatrman.fuzzy.v1.BatchMatchRequest
@@ -73,7 +74,15 @@ class GrpcService(
 
     override suspend fun batchMatch(request: BatchMatchRequest): BatchMatchResponse =
         try {
-            val spans = request.spansList.map { SpanQuery(it.query, it.categoriesList.toList(), it.limit) }
+            val spans =
+                request.spansList.map { span ->
+                    SpanQuery(
+                        span.query,
+                        span.categoriesList.toList(),
+                        span.limit,
+                        span.wordFormsList.map { WordForm(it.word, it.lemma, it.polarity, it.degree) },
+                    )
+                }
             val batch = fuzzyMatcher.batchMatch(spans)
             val results =
                 batch.results.map { span ->

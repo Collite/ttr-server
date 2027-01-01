@@ -280,9 +280,15 @@ WIRE_SHAPES: dict[str, list[tuple[str, int, str]]] = {
         ("texts", 1, "repeated string"),
         ("language", 2, "string"),
         ("include_word_alignment", 3, "bool"),
+        ("include_features", 4, "bool"),
     ],
     "LemmaList": [
         ("lemmas", 1, "repeated string"),
+        ("features", 2, "repeated LemmaFeatures"),
+    ],
+    "LemmaFeatures": [
+        ("polarity", 1, "string"),
+        ("degree", 2, "string"),
     ],
     "BatchLemmatizeResponse": [
         ("results", 1, "repeated LemmaList"),

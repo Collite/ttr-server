@@ -20,6 +20,8 @@ data class SpanQuery(
     val query: String,
     val categories: List<String>,
     val limit: Int = 10,
+    /** [query] word by word, as the caller's parse reads it; empty ⇒ nothing is met by its base form. */
+    val wordForms: List<WordForm> = emptyList(),
 )
 
 /** One span's result within a BatchMatch. */
@@ -311,11 +313,11 @@ class FuzzyMatcher(
         val perCategory = targets.map { cat -> runSingle(span.query, cat, AlgorithmType.TATRMAN, limit) }
 
         val matchedAlgorithm = if (perCategory.any { it.isNotEmpty() }) AlgorithmType.TATRMAN else null
+        // A row met as it is written keeps that reading, whatever its score: the base form comes second.
         val merged =
-            perCategory
-                .flatten()
-                .sortedByDescending { it.score }
+            (perCategory.flatten().sortedByDescending { it.score } + byBaseForm(span))
                 .distinctBy { it.candidateId to it.category }
+                .sortedByDescending { it.score }
         // Same stage order as [lookup], for the same reasons: re-margin over the union first (a span
         // asked about several categories), then ONE overlay consult over the whole answer — which
         // re-margins again once suppression is known — then the limit, so neither a rival nor a
@@ -323,6 +325,19 @@ class FuzzyMatcher(
         val remargined = methodDispatcher.recomputeMargins(merged)
         val withOverlay = consultOverlay(overlay, span.query, span.categories, remargined)
         return BatchSpanResult(withOverlay.take(limit), matchedAlgorithm)
+    }
+
+    /**
+     * The value labels of the span's categories whose base form is the span's, word by word: `čerpacích stanic` and
+     * `Čerpací stanice`. Only inside named categories: everywhere, a label is an everyday word.
+     */
+    private fun byBaseForm(span: SpanQuery): List<FuzzyMatchResult> {
+        val asked = WordForm.baseForm(span.wordForms) ?: return emptyList()
+        return span.categories.flatMap { category ->
+            repository.getCandidates(category).filter { it.baseForm == asked }.map { row ->
+                row.toResult(1.0, category, method = BASE_FORM, norm = Norm.LEMMA)
+            }
+        }
     }
 
     /**
@@ -451,6 +466,9 @@ class FuzzyMatcher(
     companion object {
         /** `max_candidates <= 0` on a [LookupQuery] / [SpanQuery]. */
         const val DEFAULT_LOOKUP_CANDIDATES: Int = 10
+
+        /** `Provenance.method` of a label met by its base form. */
+        const val BASE_FORM: String = "BASE_FORM"
 
         /**
          * Ceiling on a caller's `max_candidates` (RV-33). The rung asks a bounded, deterministic
@@ -582,6 +600,7 @@ private fun Candidate.toResult(
     method: String,
     tokenHits: List<TokenHit> = emptyList(),
     coverage: Double? = null,
+    norm: Norm? = null,
 ): FuzzyMatchResult =
     FuzzyMatchResult(
         candidateId = id,
@@ -597,6 +616,7 @@ private fun Candidate.toResult(
                 producer = "fuzzy",
                 method = method,
                 rawScore = score,
+                norm = norm?.wire,
                 tokenHits = tokenHits,
                 coverage = coverage,
             ),

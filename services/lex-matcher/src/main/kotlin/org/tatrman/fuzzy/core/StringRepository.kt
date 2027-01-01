@@ -647,6 +647,11 @@ class StringRepository(
         val uniqueRaw = rawByCandidate.values.flatMapTo(HashSet()) { it }
         if (uniqueRaw.isEmpty()) return candidates
         val lemmaMap = lemmatizer.lemmatize(uniqueRaw)
+        val labelWords =
+            candidates.filter { it.takesBaseForm }.flatMapTo(
+                LinkedHashSet(),
+            ) { rawByCandidate[it].orEmpty() }
+        val wordForms = if (labelWords.isEmpty()) emptyMap() else lemmatizer.wordForms(labelWords)
         return candidates.map { c ->
             val lemmaTokens = (rawByCandidate[c] ?: emptyList()).map { lemmaMap[it] ?: TextNormalizer.fold(it) }
             Candidate.withLemmas(
@@ -660,9 +665,16 @@ class StringRepository(
                 targetClass = c.targetClass,
                 matchProfile = c.matchProfile,
                 category = c.category,
+                baseForm = if (c.takesBaseForm) baseFormOf(rawByCandidate[c].orEmpty(), wordForms) else null,
             )
         }
     }
+
+    /** The base form of a label's [words]; null as soon as one of them is not in [forms]. */
+    private fun baseFormOf(
+        words: List<String>,
+        forms: Map<String, WordForm>,
+    ): List<String>? = WordForm.baseForm(words.map { forms[it] ?: return null })
 
     private fun rebuildIndices() {
         logger.info("Rebuilding indices for all categories...")
