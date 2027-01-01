@@ -66,6 +66,23 @@ outside this repo could notice is in.
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
   the [reference](docs/reference/units/automation.md#the-callback).
+- **`translate`: a question in TransDSL or in the DataFrame DSL goes through the same steps as one in SQL.** This holds from the version
+  after 0.12.0.
+  **A TransDSL question over several tables can give fewer rows.** Its tables are joined by the one foreign key between them, as
+  `FROM paper, salary` in SQL is: with these two in `core` and `amount > 100` as the `filter` the answer had every paper beside every such
+  salary, and now it has each paper beside its own. Without a foreign key the rows stay, and the answer has the warning `JOIN_NO_RELATION`,
+  which is new for these questions; with several it is `JOIN_AMBIGUOUS_RELATIONS`. A question on entities was joined by the model already.
+  - Such a question that is stated on tables and reads an entity, by itself or through a stored query, is refused with `schema_mixed`:
+    state the schema `er`. [query-mcp](docs/reference/units/query-mcp.md)'s `compile` takes a question without `source_schema` as one on
+    tables.
+  - Where a rule has a `mask` it is answered, so there is no need any more to ask in SQL. A rule on the rows of an entity holds in an
+    entity that is made from it by a stored query, as for SQL.
+  - A stored query in TransDSL or in the DataFrame DSL that reads another stored query is refused with `schema_mixed` in a question on
+    tables. Write it in SQL.
+  - A plan inside such a question is taken without `expanded_from`, as `query` takes a plan that a caller sends.
+  - An unknown table, column or function is refused with `rel_node_schema_resolution_failed`, before the question reaches a worker.
+  - These are the codes of `translate` and of `compile`. `query` says `translator_rejected` for both, with the same text.
+  - More in the [reference](docs/reference/units/translate.md).
 - **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
   rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
   the other columns of a table, and what a rule on a column of an entity does not cover.

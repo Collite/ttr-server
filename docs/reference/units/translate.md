@@ -29,6 +29,16 @@ through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value
 refused with `join_unconditioned` instead of running as a Cartesian product. A comma list or a `CROSS JOIN` runs, with
 a `JOIN_*` warning naming the sides.
 
+**Questions in TransDSL and in the DataFrame DSL.** `ParseToRelNode` takes a question in TransDSL or in the DataFrame DSL
+through the same steps as one in SQL: each scan in its plan names its columns, a stored query is put in, and tables in
+several `core` entries are joined by the one foreign key between them, as in a comma list. Without such a key every pair
+stays, with a `JOIN_*` warning. Such a question reads either tables or entities: one that is stated on tables, or without
+a schema for a plan on tables, and reads an entity is refused with `schema_mixed` and the entity's name; state the schema
+`er`. A question on a workspace keeps the plan that it is written as. `Translate` and `Explain` take these steps for SQL
+alone. A stored query of the model that is written in one of the two languages keeps its plan as written too: write it in
+SQL if other queries or entities read it. If it reads another stored query, a question on tables that reads it is refused with
+`schema_mixed` and the name of that other one.
+
 **The names in a plan.** `ParseToRelNode` writes the model's own name of a table, an entity or a stored query into the
 plan, whatever letters the source has. [validate](validate.md#the-names-in-a-rule) compares its rules with that name.
 
