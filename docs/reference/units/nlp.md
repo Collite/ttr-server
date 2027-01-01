@@ -64,6 +64,9 @@ call fails with `UNAVAILABLE` and the engine's name and reason, whichever engine
 logged. An empty lemma list always means a text without words, or a language only the floor serves (`used` says
 `floor`).
 
+With `include_features`, `BatchLemmatize` also gives the negation and the degree of each lemma (`LemmaList.features`), for `doručený` is the
+lemma of `nedoručených` too. Only MorphoDiTa fills them; from any other engine the list is empty.
+
 The Stanza backend uses only the models in its image and downloads nothing.
 
 ### LLM-emulated engine

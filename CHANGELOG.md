@@ -24,9 +24,17 @@ outside this repo could notice is in.
   as written neither: in „Kolik stížností na doručení nemáme?“ the word `doručení` stays open, where it was taken for the complaints
   that are about delivery. The same holds for what a question excludes („bez“, „kromě“, „mimo“, „vyjma“, „s výjimkou“, „až na“, „ne“), for what
   it groups by („podle doručení“) and for `jiné` before a noun. The words are in `frame-roles.conf`; a copy of your own without the
-  new lists keeps ours. `resolve.gate` is unchanged and still confirms such a label when a caller hands the word back. Not found yet: a label of several words in another case, one with a word in it that is a name of its own, as
-  `prodejny` in „vlastní prodejny“, and an adjective whose label is not masculine („otevřených faktur“). No setting and no change of the model. More in the
+  new lists keeps ours. `resolve.gate` reads the
+  same rules for a word handed back without a target and answers `NOT_A_LABEL_HERE`; a label that the caller proposes is still bound,
+  unless it is the opposite of the word. No setting and no change of the model. More in the
   [overview](docs/overview/resolver-slots-and-equivalence.md#a-word-is-looked-up-among-the-value-labels-of-its-entity).
+- **`resolver`, `lex-matcher`, `nlp`: a value label is compared in its own base form, word by word.** „Kolik otevřených faktur máme?“ meets
+  `Otevřená`, and „prodejen čerpacích stanic“ meets `Čerpací stanice`. Negation and degree have to be equal, so „nedoručených zásilek“ meets
+  `Nedoručená` and never `Doručená`. A whole label wins over a shorter name inside it: „zákazníků vlastních prodejen“ is the customer's label
+  `Vlastní prodejny`, where `prodejen` was taken for the stores. The contracts grow by opt-in fields: `BatchLemmatizeRequest.include_features`
+  with `LemmaList.features`, and `SpanQuery.word_forms`. **Update all three services**: with an older `nlp` or `lex-matcher`, or without MorphoDiTa,
+  labels are met as in the entry above. Not found yet: a label with an adverb in front of its adjective („částečně zaplacených faktur“), and a
+  label in another case that stands alone („Kolik distribučních center máme?“).
 - **`worker-postgres`: an empty parameter of any type can stand beside a column of its type.** The worker knew `int`, `float`, `bool` and
   `datetime` and sent every other empty value as text. So a filter with an empty `date`, `timestamp`, `decimal`, `numeric`, `integer`, `bigint`,
   `long`, `double`, `real` or `boolean` ended with "operator does not exist", and the names in capitals did too. **After the update** an empty
