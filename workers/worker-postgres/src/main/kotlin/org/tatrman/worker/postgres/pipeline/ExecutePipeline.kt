@@ -89,6 +89,25 @@ internal fun parseTimestampParam(iso: String): Timestamp {
 }
 
 /**
+ * The JDBC type that an empty value of a parameter declared [surface] is sent with. PostgreSQL decides by it whether the
+ * value can be compared with the column beside it.
+ *
+ * The names are the translator's (`SurfaceTypeMapping.TABLE`), in small letters or in capitals. Any other name is text.
+ *
+ * For `TIMESTAMP` the driver names no type, and PostgreSQL takes that of the column beside it. So a date goes with a
+ * `date`, a `timestamp` and a `timestamptz`, and with a column that holds its dates as text.
+ */
+private fun typeOfEmpty(surface: String): Int =
+    when (surface.lowercase()) {
+        "int", "integer", "bigint", "long" -> Types.BIGINT
+        "float", "double", "real" -> Types.DOUBLE
+        "decimal", "numeric" -> Types.NUMERIC
+        "bool", "boolean" -> Types.BOOLEAN
+        "date", "timestamp", "datetime" -> Types.TIMESTAMP
+        else -> Types.VARCHAR
+    }
+
+/**
  * Orchestrates the seven-step Worker pipeline (the Mssql pipeline re-typed for
  * Postgres):
  *
@@ -706,7 +725,7 @@ class ExecutePipeline(
             val pos = idx + 1
             val v = binding.value
             if (!binding.hasValue() || v.isNull) {
-                stmt.setNull(pos, jdbcTypeFor(binding.type))
+                stmt.setNull(pos, typeOfEmpty(binding.type))
                 return@forEachIndexed
             }
             when (v.vCase) {
@@ -715,19 +734,10 @@ class ExecutePipeline(
                 Value.VCase.FLOAT_VALUE -> stmt.setDouble(pos, v.floatValue)
                 Value.VCase.BOOL_VALUE -> stmt.setBoolean(pos, v.boolValue)
                 Value.VCase.DATETIME_VALUE -> stmt.setTimestamp(pos, parseTimestampParam(v.datetimeValue))
-                Value.VCase.V_NOT_SET -> stmt.setNull(pos, jdbcTypeFor(binding.type))
+                Value.VCase.V_NOT_SET -> stmt.setNull(pos, typeOfEmpty(binding.type))
             }
         }
     }
-
-    private fun jdbcTypeFor(surface: String): Int =
-        when (surface) {
-            "int" -> Types.BIGINT
-            "float" -> Types.DOUBLE
-            "bool" -> Types.BOOLEAN
-            "datetime" -> Types.TIMESTAMP
-            else -> Types.VARCHAR
-        }
 
     /**
      * Parse the PipelineContext tenant to a canonical UUID, or null when absent/blank/invalid.
