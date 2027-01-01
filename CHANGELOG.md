@@ -27,6 +27,30 @@ outside this repo could notice is in.
   new lists keeps ours. `resolve.gate` is unchanged and still confirms such a label when a caller hands the word back. Not found yet: a label of several words in another case, one with a word in it that is a name of its own, as
   `prodejny` in „vlastní prodejny“, and an adjective whose label is not masculine („otevřených faktur“). No setting and no change of the model. More in the
   [overview](docs/overview/resolver-slots-and-equivalence.md#a-word-is-looked-up-among-the-value-labels-of-its-entity).
+- **`translate`: some questions gave wrong rows without an error until now.** The SQL is written by `ttr-translator` 0.18.0. **Look at reports that
+  were made with questions like these:**
+  - **An optional filter that was left empty** gave no row: `{p} IS NULL OR quantity = {p}`. It gives every row.
+  - **A whole number beside a number with decimals** lost the decimals: `CASE WHEN quantity > 5 THEN quantity ELSE 4.7 END` gave 4 for 4.7. The
+    same goes for `COALESCE`, `GREATEST`, `LEAST` and `UNION ALL`, and for a limit such as `quantity * 0.1 < 0.47`, which was asked as `< 0.4`.
+  - **A sort by a name that two columns have** was by the other one, and with a `LIMIT` other rows came: `SELECT id, price / quantity AS price FROM
+    sales ORDER BY price / quantity DESC LIMIT 3`.
+  - **A check of a cast for an empty value** was lost: `COALESCE(CAST(x AS FLOAT), 0)` stayed empty, and gives 0.
+
+  A decimal in an answer can have up to 38 digits, where it had 19, and `CAST(amount AS DECIMAL(24, 4))` no longer ends with "numeric field overflow"
+  for a large amount. All of it is in the [translator's changelog](https://github.com/Collite/ttr-core/blob/translator/v0.18.0/CHANGELOG.md).
+  **Still wrong, as in earlier versions:**
+  - **An exact amount beside something else is computed as a `float`** and keeps about 15 digits: `COALESCE(amount, 0)`, `SUM(COALESCE(amount, 0))`,
+    `GREATEST(amount, quantity)`, `CASE … THEN amount ELSE quantity END`, and a `UNION ALL` of the two. `SUM(COALESCE(amount, 0))` can differ from
+    `SUM(amount)` in the last digits, so a check of two sums can fail. **On PostgreSQL write `SUM(CASE WHEN amount IS NULL THEN 0 ELSE amount END)`
+    in place of `SUM(COALESCE(amount, 0))`.** In `CASE … THEN CAST(amount AS DECIMAL(24, 4)) ELSE amount END` an amount with more than 15 digits
+    before the point was an error; now it comes rounded to about 15 digits.
+  - **An average of whole numbers over a window** on PostgreSQL, `AVG(quantity) OVER (…)`, is cut to a whole number. Write
+    `AVG(CAST(quantity AS FLOAT)) OVER (…)`.
+
+  **Update in this order, in one sitting:** `query`, every pod of `translate`, `worker-postgres`, `query-mcp`, `metadata`. Then send `POST /refresh` to
+  each pod of `query` or restart it, for it keeps the old SQL's plans for up to 60 minutes. With the new `worker-postgres` beside the old
+  `translate`, or the other way round, a question with an empty date or decimal can end with an error. **Back:** `query-mcp` first, then
+  `worker-postgres`, then `translate`, and the plans again.
 - **`worker-postgres`: an empty parameter of any type can stand beside a column of its type.** The worker knew `int`, `float`, `bool` and
   `datetime` and sent every other empty value as text. So a filter with an empty `date`, `timestamp`, `decimal`, `numeric`, `integer`, `bigint`,
   `long`, `double`, `real` or `boolean` ended with "operator does not exist", and the names in capitals did too. **After the update** an empty
@@ -270,6 +294,27 @@ outside this repo could notice is in.
   Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
   `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
   and they have no effect. No table changes.
+- **`automation`, `metadata`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.7.** Bundles that 0.23.4 compiled still load,
+  but for what stands below. **Before the update look at the bindings of your model, and at the `review` of its deployments:**
+  - **A target in quotes,** such as `target: { column: "db.dbo.customer.email" }`, **is found now.** A column, a view or a query in quotes
+    was lost without a word. So was a table, unless it stood in a `def er2db_entity` and was written in full, `"db.dbo.customer"`. In
+    canonical YAML a plain text after `column:` is one in quotes, and `ref:` is not. So a query can answer more than before. **A rule that
+    closes a column has to name this one too: look at your rules first.** An operation whose query reads a binding that was lost has
+    another fingerprint, and a new commit with its workflow is `422 bundle-invalid` until the workflow is compiled and approved again. A
+    recipe and a shared query that read one still load, and need a new approval after their next build.
+  - **A target in quotes that is no name,** such as `"db.dbo.customer.e mail"`, is an error. `metadata` does not take such a model, unless
+    `METADATA_STRICT_SWAP` is `false`: a refresh keeps the one before, and after a start the service is not ready. `automation` warns
+    where the binding stands in `model/`. In `automation/` or in a file with a world it refuses the commit with `422 bundle-invalid`,
+    and after a start it serves nothing until a corrected commit is there. A new commit is refused too where the query of a
+    workflow's operation reads the binding. **Correct it while the older version still runs.**
+  - **A target with a package that is not the package of the table, view or query:** a commit with a workflow whose operation reads the
+    entity is `422 bundle-invalid` until the binding is corrected. Before, the package was passed over.
+  - **A parameter that two packages define, where the `review` of a deployment names it,** is an error, also with the same value in both.
+    `automation` refuses the commit with `422 bundle-invalid`, and after a start it serves nothing until a corrected commit is there.
+    `metadata` does not take such a model either. **Give one of the two another name while the older version still runs.**
+
+  Where two packages of a model define a table, an entity or a query of one name, the model has one of the two, as before. `metadata`
+  now warns of it and names both.
 - **`automation`, `metadata`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.4.** Bundles that 0.23.3 compiled still load,
   with one exception. If a binding, a relation or a foreign key of your model names something with a package of several parts, such as
   `shop.model.db.dbo.orders`, an operation whose query reads it has another fingerprint, and a new commit with its workflow is

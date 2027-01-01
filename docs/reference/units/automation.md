@@ -1668,9 +1668,9 @@ changes by it.**
 ```
 
 - **The share** is a decimal from 0 to 1 with four digits at most. A commit with another value, or without the parameter, is refused with
-  `422 bundle-invalid`, and so is one where two parameters of that name have different values. The value is in the fingerprint of the
-  deployment: whoever approves the deployment approves the share. A run is drawn from by the share of its admission, whatever is served
-  when it ends.
+  `422 bundle-invalid`, and so is one where two packages define a parameter of that name, also with the same value. The value is in the
+  fingerprint of the deployment: whoever approves the deployment approves the share. A run is drawn from by the share of its admission,
+  whatever is served when it ends.
 - **From which runs.** All that have ended, also failed, partial and cancelled ones, and those of a single recipe. The decisions in a
   round and in a workflow that the run calls belong to it, and go by the `review` of the run's own deployment. Nothing is drawn from a dry
   run, a trial, or a run that an older version admitted.

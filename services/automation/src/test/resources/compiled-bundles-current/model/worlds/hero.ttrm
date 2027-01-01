@@ -29,6 +29,6 @@ def world hero {
         run_as: identity.automation_decider,
         user: gates_writes,
         deadline: 10 minutes,
-        review: { released: released_sample }
+        review: { release: released_sample }
     }
 }
