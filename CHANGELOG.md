@@ -909,6 +909,10 @@ outside this repo could notice is in.
     while a workflow step is in flight.
   - A staging store set through `extraEnv` or `configFragment` keeps working with one replica.
 
+- **`worker-docproc`: a run that ends with an unexpected error keeps a fixed sentence and a number.** The run keeps the
+  class of the error, the sentence and the number. The worker's log has one line with the same number and the details.
+  The worker's own codes, and an answer that docwh-store gave, are kept as they were. A load that ends with one of the
+  worker's own codes keeps that code now, where only the class stood. Errors that are stored already do not change.
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message
   removed. A step a worker holds runs to its end; nothing starts after it. The job's `detail` gives both counts. An
