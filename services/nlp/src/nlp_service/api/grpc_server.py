@@ -195,6 +195,7 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
             outcome = await asyncio.to_thread(
                 self._orchestrator.batch_lemmatize, list(request.texts), request.language,
                 include_word_alignment=request.include_word_alignment,
+                include_features=request.include_features,
             )
         except EngineFailedError as exc:
             # One line a call, with the size and never the texts.
@@ -203,6 +204,10 @@ class NlpServicer(nlp_pb2_grpc.NlpServiceServicer):
         resp = nlp_pb2.BatchLemmatizeResponse()
         for lemmas in outcome.results:
             resp.results.append(nlp_pb2.LemmaList(lemmas=lemmas))
+        if outcome.features:
+            for result, features in zip(resp.results, outcome.features, strict=True):
+                for polarity, degree in features:
+                    result.features.add(polarity=polarity, degree=degree)
         for ev in outcome.used:
             resp.used.append(_engine_version_proto(ev))
         for alignment in outcome.word_alignments:

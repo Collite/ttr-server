@@ -9,9 +9,12 @@ import org.tatrman.fuzzy.api.GrpcService
 import org.tatrman.fuzzy.config.AppConfig
 import org.tatrman.fuzzy.core.Candidate
 import org.tatrman.fuzzy.core.FuzzyMatcher
+import org.tatrman.fuzzy.core.Lemmatizer
 import org.tatrman.fuzzy.core.MatchVersion
+import org.tatrman.fuzzy.core.NoopLemmatizer
 import org.tatrman.fuzzy.core.RetrievalMode
 import org.tatrman.fuzzy.core.StringRepository
+import org.tatrman.fuzzy.core.WordForm
 import org.tatrman.fuzzy.loader.LexiconArchiveSource
 import org.tatrman.fuzzy.loader.LoaderSource
 import org.tatrman.fuzzy.v1.BatchMatchRequest
@@ -37,6 +40,10 @@ import org.tatrman.resolver.registry.LexiconArchiveRegistrySource
 import org.tatrman.resolver.registry.SnapshotRegistry
 import org.tatrman.resolver.token.ResumeTokenCodec
 import org.tatrman.resolver.v1.FreshQuestion
+import org.tatrman.resolver.v1.GateRequest
+import org.tatrman.resolver.v1.Hypothesis
+import org.tatrman.resolver.v1.HypothesisOutcome
+import org.tatrman.resolver.v1.Span
 import org.tatrman.resolver.v1.ResolutionState
 import org.tatrman.resolver.v1.ResolveRequest
 import org.tatrman.resolver.v1.ResolveResponse
@@ -67,8 +74,27 @@ internal object LabelEstate : AutoCloseable {
             object : LoaderSource {
                 override suspend fun loadNextCache(): Map<String, List<Candidate>> = emptyMap()
             },
+            lemmatizer = Words,
             snapshotSource = LexiconArchiveSource(archive),
         ).also { runBlocking { it.forceRefresh() } }
+
+    /**
+     * `words.tsv`, each word of the lexicon's labels read alone by the same MorphoDiTa: the word, its tokens' lemmas,
+     * polarity, degree. The lemma axis of the matcher is left as it is without a lemmatiser.
+     */
+    private object Words : Lemmatizer {
+        private val read: Map<String, WordForm> =
+            resourceText("words.tsv").lines().filter { it.isNotBlank() }.associate { line ->
+                val (word, lemma, polarity, degree) = line.split('\t')
+                word to WordForm(word, lemma, polarity, degree)
+            }
+
+        override suspend fun lemmatize(tokens: Collection<String>): Map<String, String> =
+            NoopLemmatizer.lemmatize(tokens)
+
+        override suspend fun wordForms(words: Collection<String>): Map<String, WordForm> =
+            words.mapNotNull { read[it] }.associateBy { it.word }
+    }
 
     private val name = "label-estate-${System.nanoTime()}"
     private val server =
@@ -151,17 +177,8 @@ internal object LabelEstate : AutoCloseable {
         parse.tokensList.forEach { t ->
             check(text.substring(t.charStart, t.charEnd) == t.text) { "offsets of '${t.text}' in '$text'" }
         }
-        val fuzzy = Fuzzy(FuzzyServiceGrpcKt.FuzzyServiceCoroutineStub(channel), asked, learned)
         return runBlocking {
-            ResolverPipeline(
-                Recorded(parse),
-                fuzzy,
-                registry,
-                emptyMap(),
-                ResumeTokenCodec(mapOf("k1" to ByteArray(32) { it.toByte() }), activeKeyId = "k1"),
-                // the rung as configured live, with a budget a cold test JVM cannot run out of
-                lookupRounds = LookupRounds(fuzzy, LookupRoundConfig.DEFAULT.copy(budgetMs = 30_000)),
-            ).resolve(
+            pipeline(parse, asked, learned).resolve(
                 ResolveRequest
                     .newBuilder()
                     .setConversationId("labels-in-case-forms")
@@ -169,6 +186,53 @@ internal object LabelEstate : AutoCloseable {
                     .build(),
             )
         }
+    }
+
+    private fun pipeline(
+        parse: AnalyzeResponse,
+        asked: Asked,
+        learned: Map<String, FuzzyMatch>,
+    ): ResolverPipeline {
+        val fuzzy = Fuzzy(FuzzyServiceGrpcKt.FuzzyServiceCoroutineStub(channel), asked, learned)
+        return ResolverPipeline(
+            Recorded(parse),
+            fuzzy,
+            registry,
+            emptyMap(),
+            ResumeTokenCodec(mapOf("k1" to ByteArray(32) { it.toByte() }), activeKeyId = "k1"),
+            // the rung as configured live, with a budget a cold test JVM cannot run out of
+            lookupRounds = LookupRounds(fuzzy, LookupRoundConfig.DEFAULT.copy(budgetMs = 30_000)),
+        )
+    }
+
+    /** [word] of the question [key] handed back to `resolve.gate`, as a caller does with a word that stayed open. */
+    fun handBack(
+        key: String,
+        word: String,
+        ref: String = "",
+        correction: String = "",
+    ): HypothesisOutcome {
+        val state = resolve(key).resolutionState
+        val at = questions.getValue(key).indexOf(word)
+        val hypothesis =
+            Hypothesis
+                .newBuilder()
+                .setSpan(
+                    Span
+                        .newBuilder()
+                        .setStart(at)
+                        .setEnd(at + word.length)
+                        .setText(word),
+                ).setRef(ref)
+                .setCorrection(correction)
+                .setProposingRung("local")
+        val request =
+            GateRequest
+                .newBuilder()
+                .setLattice(state)
+                .addHypotheses(hypothesis)
+                .build()
+        return runBlocking { pipeline(parse(key), Asked(), emptyMap()).gate(request) }.outcomesList.single()
     }
 
     /** One line per mention (`M`), value (`V`) and gap (`G`): the words, then what they are bound to. */

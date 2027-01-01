@@ -99,6 +99,9 @@ class StringRepository(
 
         /** Caps the doubling well below overflow; the refresh interval caps the delay anyway. */
         const val MAX_BACKOFF_SHIFT: Int = 10
+
+        /** How many words ask nlp whether it tells base forms now. */
+        const val FORMS_PROBE: Int = 3
     }
 
     private val cache = ConcurrentHashMap<String, List<Candidate>>()
@@ -141,6 +144,12 @@ class StringRepository(
 
     @Volatile
     private var declaredHash: String = ""
+
+    // Words of the labels in [declaredCache] and [overlayCache] whose base form nlp did not tell when the layer was loaded: it
+    // was away, or an older one. The layer's own hash does not show that, so each refresh asks nlp with these, and the
+    // layer is loaded again once it answers.
+    private var declaredUntold: List<String> = emptyList()
+    private var overlayUntold: List<String> = emptyList()
 
     // RV-P7.3 T3 — the LEARNED layer's candidates, on their own clock (below). Held separately
     // from [declaredCache] because the tuple names the layers separately: folding them would make
@@ -386,10 +395,12 @@ class StringRepository(
     private suspend fun refreshDeclaredIfChanged() {
         val source = snapshotSource ?: return
         val hash = source.hash()
-        if (hash == declaredHash && declaredCache.isNotEmpty()) return
+        if (hash == declaredHash && declaredCache.isNotEmpty() && !tellsFormsNow("lexicon", declaredUntold)) return
         val raw = DeclaredVocabularyLoader.toCategories(source.fetch())
-        declaredCache = raw.mapValues { lemmatiseCandidates(it.value) }
+        val forms = AskedForms()
+        declaredCache = raw.mapValues { lemmatiseCandidates(it.value, forms) }
         declaredHash = hash
+        declaredUntold = forms.untold
         logger.info("Declared vocabulary loaded (hash={}, categories={})", hash, declaredCache.size)
     }
 
@@ -406,15 +417,17 @@ class StringRepository(
      */
     private suspend fun refreshOverlayIfChanged() {
         val hash = overlayStore.hash()
-        if (hash == overlayHash) return
+        if (hash == overlayHash && !tellsFormsNow("overlay", overlayUntold)) return
         // Lower-cased like every other category key: the query side lowercases what it asks for,
         // and a target ref that arrived with any capital would build an index nothing ever hits.
+        val forms = AskedForms()
         overlayCache =
             overlayStore
                 .learned()
                 .entries
-                .associate { (category, rows) -> category.lowercase() to lemmatiseCandidates(rows) }
+                .associate { (category, rows) -> category.lowercase() to lemmatiseCandidates(rows, forms) }
         overlayHash = hash
+        overlayUntold = forms.untold
         logger.info(
             "Overlay layer loaded (hash={}, version={}, targets={})",
             hash,
@@ -641,12 +654,20 @@ class StringRepository(
      * good enough for short entity-name tokens — a known v1 limitation. We feed the lemmatiser the
      * raw (lower-cased, accented) tokens so MorphoDiTa gets proper Czech, then fold its lemmas.
      */
-    private suspend fun lemmatiseCandidates(candidates: List<Candidate>): List<Candidate> {
+    private suspend fun lemmatiseCandidates(
+        candidates: List<Candidate>,
+        forms: AskedForms = AskedForms(),
+    ): List<Candidate> {
         if (lemmatizer is NoopLemmatizer || candidates.isEmpty()) return candidates
         val rawByCandidate = candidates.associateWith { Candidate.tokenizeRaw(it.value) }
         val uniqueRaw = rawByCandidate.values.flatMapTo(HashSet()) { it }
         if (uniqueRaw.isEmpty()) return candidates
         val lemmaMap = lemmatizer.lemmatize(uniqueRaw)
+        val labelWords =
+            candidates.filter { it.takesBaseForm }.flatMapTo(
+                LinkedHashSet(),
+            ) { rawByCandidate[it].orEmpty() }
+        val wordForms = if (labelWords.isEmpty()) emptyMap() else forms.of(labelWords)
         return candidates.map { c ->
             val lemmaTokens = (rawByCandidate[c] ?: emptyList()).map { lemmaMap[it] ?: TextNormalizer.fold(it) }
             Candidate.withLemmas(
@@ -660,9 +681,42 @@ class StringRepository(
                 targetClass = c.targetClass,
                 matchProfile = c.matchProfile,
                 category = c.category,
+                baseForm = if (c.takesBaseForm) baseFormOf(rawByCandidate[c].orEmpty(), wordForms) else null,
             )
         }
     }
+
+    /**
+     * The base forms for one load of one layer. Once nlp has not told them it is not asked again in the same load: that
+     * would be one deadline and one warning for each category.
+     */
+    private inner class AskedForms {
+        /** A few of the words that nlp did not tell, to ask it with later; empty when it has told all. */
+        var untold: List<String> = emptyList()
+            private set
+
+        suspend fun of(words: Collection<String>): Map<String, WordForm> {
+            val forms = if (untold.isEmpty()) lemmatizer.wordForms(words) else null
+            if (forms == null && untold.isEmpty()) untold = words.take(FORMS_PROBE)
+            return forms.orEmpty()
+        }
+    }
+
+    /** Whether nlp tells the base forms of [words] now, which it did not when the [layer] was loaded. */
+    private suspend fun tellsFormsNow(
+        layer: String,
+        words: List<String>,
+    ): Boolean {
+        if (words.isEmpty() || lemmatizer.wordForms(words) == null) return false
+        logger.info("nlp tells negation and degree now: the {} is loaded again for its labels' base forms", layer)
+        return true
+    }
+
+    /** The base form of a label's [words]; null as soon as one of them is not in [forms]. */
+    private fun baseFormOf(
+        words: List<String>,
+        forms: Map<String, WordForm>,
+    ): List<String>? = WordForm.baseForm(words.map { forms[it] ?: return null })
 
     private fun rebuildIndices() {
         logger.info("Rebuilding indices for all categories...")

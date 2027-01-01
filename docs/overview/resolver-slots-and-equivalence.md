@@ -315,7 +315,9 @@ it is asked only under the entity that the question names with it (`ValueLabels`
 2. the word as written, and its base form. The base form keeps the negation, so *neúspěšných* asks for `neúspěšný` and
    never for `úspěšný`. A comparative or a superlative has none. The rows of a base form follow the table above.
 
-**What wins over a label.** A name of something else, in either form. One text on two attributes of the entity is a
+**What wins over a label.** A name of something else, in either form. But a whole label of several words wins over a shorter
+name inside it: *zákazníků vlastních prodejen* is the customer's label `Vlastní prodejny`, and *prodejen* is not bound a second
+time. One text on two attributes of the entity is a
 tie, and the options say which attribute each is of (`entity_type_ref`).
 
 **Where no value label is bound**, by this lookup or by a lookup round, in its written form neither (`LabelRefusal`). A
@@ -333,12 +335,29 @@ The word stays unbound. Names of entities, attributes and measures are bound as 
 
 - Only the verb that the word belongs to counts: *Nevím, kolik máme stížností na doručení* binds *doručení*.
 - Where the parse is unsure the word is left unbound: *nemá fakturu po splatnosti* leaves *po splatnosti* open too.
-- The re-gate (`resolve.gate`) does not read these rules: it confirms such a label when a caller hands the word back.
+- The re-gate (`resolve.gate`) reads the same rules for a word that is handed back without a target, and answers
+  `NOT_A_LABEL_HERE`. A caller that proposes the label itself has read the whole sentence, and it is bound. The opposite of the word,
+  or another degree of it (*aktivnějších* with `Aktivní`), is refused in both cases. In the second case only the word and the label's
+  text are compared, so a degree with another stem (*malých* with `Menší`) is not seen.
 
-**Not found yet:** a label of several words in another case (*čerpacích stanic*), and an adjective whose label is not
-masculine (*otevřených faktur*, label `Otevřená`), because the label's own base form is not compared. Nor a label of
-several words, as written either, when a word in it is a name of its own (*prodejny* in *vlastní prodejny*): that word is
-bound as the name.
+**The label's own base form.** The resolver sends the words of a phrase with what the parse says of each
+(`SpanQuery.word_forms`), and lex-matcher compares them with the label, word by word and in order: *čerpacích stanic* meets
+`Čerpací stanice`, *otevřených faktur* meets `Otevřená`. Two words are equal when lemma, negation and degree are:
+*nedoručených* meets `Nedoručená` and never `Doručená`. Only declared labels with the method `EXACT` or `TYPOS` and without a matching
+profile take part.
+
+Where the comparison is not sure, the label is met only as it is written. A word with a digit (*7,5*) or with a sign that says
+something (*A+*, *<*, *%*) is compared as written. A word of several parts (*zaplaceno/doručeno*) has a base form only when none of
+the parts is negated or compared. Brackets, quotes and the marks of a sentence do not count.
+
+It needs an engine that tags its words, MorphoDiTa for Czech: lex-matcher asks nlp for it when it loads the labels
+(`BatchLemmatize` with `include_features`). Without it, labels are met as they are written and by the word's base form alone.
+When nlp does not tell them at that moment, lex-matcher asks it with a few words at every refresh, and loads the labels again
+once it answers.
+
+**Not found yet:** a label whose adjective has an adverb in front (*částečně zaplacených faktur*), a label of several words with
+more words hanging from it (*zákazníků vlastních prodejen v Praze*), and one that stands alone, without its entity, in another
+case (*Kolik distribučních center máme?*).
 
 ## When an input is absent
 

@@ -48,7 +48,7 @@ token is an identity; the `X-User-Id` header, the `user_id` argument and the `ad
 - **Named members.** A place or person name nothing in the question governs is offered only to the member
   vocabularies whose lex-matcher entity profile holds such names, and binds only to a member whose value is the name.
 - **Value labels.** A word that hangs from a bound entity, attribute or measure is asked among the value labels of that
-  entity, as written and in its base form, and the whole phrase as written. Under a negated verb, in an exclusion
+  entity, as written and in its base form, and so is the whole phrase. Under a negated verb, in an exclusion
   (`bez`, `kromě`) and after `podle` no label is bound.
   More in [how a label is found](../../overview/resolver-slots-and-equivalence.md#a-word-is-looked-up-among-the-value-labels-of-its-entity).
 - **Grounding rung** (off by default). With `RESOLVER_GROUNDING_ENABLED=true` and a package (per request, or

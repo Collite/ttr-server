@@ -46,7 +46,23 @@ data class Candidate(
      * which keep that reading.
      */
     val category: String? = null,
+    /**
+     * A declared value label's base form, word by word ([WordForm.baseForm]), for [SpanQuery.wordForms]. Null for every
+     * other row, and without a lemmatiser that tells negation and degree.
+     */
+    val baseForm: List<String>? = null,
 ) {
+    /**
+     * Whether this row may be met by its base form: a declared value label held to its written form. One whose author
+     * wrote a matching profile has said which forms count, and a TOKENS row is scored on its lemmas already.
+     */
+    val takesBaseForm: Boolean
+        get() =
+            source != SourceTag.MEMBER &&
+                targetClass == TargetClass.MEMBER &&
+                matchProfile == null &&
+                (authoredMethod is MatchMethod.Exact || authoredMethod is MatchMethod.Typos)
+
     /** Surface tokens ∪ lemma tokens — used to seed the candidate set for a query. */
     val allTokenSet: Set<String> get() = tokenSet + lemmaTokenSet
 
@@ -163,6 +179,7 @@ data class Candidate(
             targetClass: TargetClass? = null,
             matchProfile: MatchProfile? = null,
             category: String? = null,
+            baseForm: List<String>? = null,
         ): Candidate =
             Candidate(
                 id = id,
@@ -177,6 +194,7 @@ data class Candidate(
                 targetClass = targetClass,
                 matchProfile = matchProfile,
                 category = category,
+                baseForm = baseForm,
             )
 
         /** Tokens used for matching: lower-cased, NFD-folded, whitespace-split. */

@@ -75,6 +75,8 @@ class BatchLemmatizeResult:
     results: List[List[str]] = field(default_factory=list)
     used: List[EngineVersion] = field(default_factory=list)
     word_alignments: list[WordLemmaAlignment] = field(default_factory=list)
+    features: list[list[tuple[str, str]]] = field(default_factory=list)
+    """`(polarity, degree)` of each lemma; empty when not asked for or when the engine does not tag."""
 
 
 @dataclass
@@ -393,6 +395,7 @@ class Orchestrator:
 
     def batch_lemmatize(
         self, texts: List[str], language: str = "", *, include_word_alignment: bool = False,
+        include_features: bool = False,
     ) -> BatchLemmatizeResult:
         """Batched lemmatization for fuzzy's RG-P2 lemma axis (RS-6 / C4-T2).
 
@@ -412,10 +415,12 @@ class Orchestrator:
         engine = self._registry.get_engine(route.engine)
         batched = getattr(engine, "batch_lemmatize", None) if engine else None
         word_alignments: list[WordLemmaAlignment] = []
+        features: list[list[tuple[str, str]]] = []
 
         if batched is not None and not route.is_floor:
             batched_with_forms = (
-                getattr(engine, "batch_lemmatize_with_forms", None) if include_word_alignment else None
+                getattr(engine, "batch_lemmatize_with_forms", None)
+                if include_word_alignment or include_features else None
             )
             try:
                 if batched_with_forms is not None:
@@ -426,7 +431,9 @@ class Orchestrator:
                 raise EngineFailedError(f"{route.engine} failed: {exc}") from exc
             if batched_with_forms is not None:
                 groups = [[row.legacy_lemma for row in group] for group in rows]
-                if len(rows) == len(texts):
+                if include_features:
+                    features = [[(row.polarity, row.degree) for row in group] for group in rows]
+                if include_word_alignment and len(rows) == len(texts):
                     word_alignments = [
                         align_morphodita_forms(text, group)
                         for text, group in zip(texts, rows, strict=True)
@@ -465,7 +472,7 @@ class Orchestrator:
                 model_version=route.model_version,
             )
         ]
-        return BatchLemmatizeResult(results=groups, used=used, word_alignments=word_alignments)
+        return BatchLemmatizeResult(results=groups, used=used, word_alignments=word_alignments, features=features)
 
     def _detect_language(self, text: str) -> EngineResult:
         langid_engine = self._registry.get_engine("langid")

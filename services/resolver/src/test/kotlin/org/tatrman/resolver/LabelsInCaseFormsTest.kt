@@ -4,8 +4,11 @@ package org.tatrman.resolver
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.tatrman.resolver.pipeline.FrameRolePreps
 import org.tatrman.resolver.pipeline.LabelRefusal
+import org.tatrman.resolver.pipeline.ValueLabels
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
@@ -15,6 +18,7 @@ import org.tatrman.fuzzy.v1.FuzzyMatch
 import org.tatrman.fuzzy.v1.SourceTag
 import org.tatrman.fuzzy.v1.TargetClass
 import org.tatrman.nlp.v1.AnalyzeResponse
+import org.tatrman.nlp.v1.Token
 import org.tatrman.resolver.LabelEstate.lines
 import org.tatrman.resolver.v1.EvidenceClass
 
@@ -280,8 +284,128 @@ class LabelsInCaseFormsTest :
             compared.getTokensBuilder(0).setText("Nové").setLemma("nový")
             LabelRefusal.refuses(4, compared.tokensList, FrameRolePreps.shipped(), "cs") shouldBe false
         }
+
+        "a label of several words is met in another case, word by word" {
+            // a text that two attributes of the entity have is asked about, as one met as written is
+            mapOf(
+                "cerpacich" to setOf("store.store_class#petrol", "store.street_type#petrol"),
+                "tradicniho-trhu" to setOf("customer.channel#small_retail", "customer.price_list_channel#small_retail"),
+                "z-eshopu" to setOf("sales_order.channel#web", "sales_order.source#web"),
+            ).forEach { (key, labels) ->
+                withClue("$key: ${linesOf(key)}") {
+                    val bound = linesOf(key).filter { LABEL in it }.joinToString()
+                    LABEL_REF.findAll(bound).map { it.value }.toSet() shouldBe labels
+                }
+            }
+        }
+
+        "the re-gate leaves the same words open, unless the caller proposes the label" {
+            val delivery = "$COMPLAINT.complaint_type.delivery"
+            val open = LabelEstate.handBack("podle-doruceni", "doručení")
+            open.accepted shouldBe false
+            open.reason shouldBe "NOT_A_LABEL_HERE"
+            LabelEstate.handBack("krome-doruceni", "doručení").accepted shouldBe false
+
+            LabelEstate.handBack("krome-doruceni", "doručení", ref = delivery).accepted shouldBe true
+        }
+
+        "the re-gate never takes a label for its opposite, whoever proposes it" {
+            val delivered = "er.entity.shipment.status.delivered"
+            val outcome = LabelEstate.handBack("nedorucenych", "nedoručených", ref = delivered, correction = "Doručená")
+            outcome.accepted shouldBe false
+            outcome.reason shouldBe "NOT_A_LABEL_HERE"
+            LabelEstate.handBack("dorucenych", "doručených", ref = delivered, correction = "Doručená").accepted shouldBe
+                true
+        }
+
+        "…nor for its opposite or another degree when the word is short" {
+            val small = "er.entity.store.size_class.S"
+            val others = mapOf("nemalych" to "nemalých", "mensich" to "menších", "nejmensich" to "nejmenších")
+            others.forEach { (key, word) ->
+                val outcome = LabelEstate.handBack(key, word, ref = small, correction = "Malá")
+                withClue("$word: ${outcome.reason}") {
+                    outcome.accepted shouldBe false
+                    outcome.reason shouldBe "NOT_A_LABEL_HERE"
+                }
+            }
+            LabelEstate.handBack("malych", "malých", ref = small, correction = "Malá").accepted shouldBe true
+        }
+
+        "a proposed label of the same negation and degree is taken in every case, any other is refused" {
+            // word | lemma | polarity | degree | labels taken | labels refused
+            listOf(
+                "malých|malý|Pos|Pos|Malá|Nemalá",
+                "nemalých|malý|Neg|Pos|Nemalá|Malá",
+                "menších|malý|Pos|Cmp|Menší|Malá,Nejmenší",
+                "nejmenších|malý|Pos|Sup|Nejmenší,Nejmenší prodejna|Malá,Menší",
+                "levnějších|levný|Pos|Cmp|Levnější,Levnější varianta|Levná,Nejlevnější,Nelevnější",
+                "levnější|levný|Pos|Cmp|Levnější|Levná",
+                "nejlevnějších|levný|Pos|Sup|Nejlevnější|Levnější,Levná",
+                "nelevnějších|levný|Neg|Cmp|Nelevnější|Levnější,Levná",
+                "aktivnějších|aktivní|Pos|Cmp|Aktivnější|Aktivní,Nejaktivnější",
+                "lepších|lepší|Pos|Cmp|Lepší|Nejlepší",
+                "vyšších|vysoký|Pos|Cmp|Vyšší|Vysoká,Nejvyšší",
+                "aktivních|aktivní|Pos|Pos|Aktivní|Aktivnější,Nejaktivnější,Neaktivní",
+                "starých|starý|Pos|Pos|Stará|Starší,Nejstarší",
+                "dalších|další|Pos|Pos|Další|",
+                "nových|nový|Pos|Pos|Nová|Nenová",
+                "zaplacených|zaplacený|Pos|Pos|Faktura (zaplacená)|Faktura (nezaplacená),Doručeno/nezaplaceno",
+                "nezaplacených|zaplacený|Neg|Pos|Faktura (nezaplacená)|Faktura (zaplacená)",
+                // another stem: the word alone does not tell
+                "malých|malý|Pos|Pos|Menší|",
+            ).forEach { row ->
+                val (text, lemma, polarity, degree, taken) = row.split('|')
+                val word =
+                    Token
+                        .newBuilder()
+                        .setText(text)
+                        .setLemma(lemma)
+                        .setUpos("ADJ")
+                        .putFeats("Polarity", polarity)
+                        .putFeats("Degree", degree)
+                        .build()
+                val refused = row.substringAfterLast('|')
+                (taken.split(',') + refused.split(',')).filter { it.isNotEmpty() }.forEach { label ->
+                    withClue("$text with $label") {
+                        ValueLabels.contradicts(word, label) shouldBe (label in refused.split(','))
+                    }
+                }
+            }
+        }
+
+        "a whole label wins over a shorter name inside it, under the entity that has the label" {
+            mapOf("vlastnich-prodejen" to "prodejen", "velkych-retezcu" to "řetězců").forEach { (key, name) ->
+                withClue("$key: ${linesOf(key)}") {
+                    val labels = linesOf(key).filter { "er.entity.customer." in it && LABEL in it }
+                    labels shouldHaveSize 1
+                    // its words are the label's now: the name inside is not bound a second time
+                    linesOf(
+                        key,
+                    ).filter { name in it && it !in labels && !it.startsWith("G ${labels.single().words()} ") } shouldBe
+                        emptyList()
+                    linesOf(key).filter { "M zákazníků → er.entity.customer " in it } shouldHaveSize 1
+                }
+            }
+            // what is excluded is no label, and the name inside stays what it was
+            linesOf("bez-vlastnich").filter { LABEL in it } shouldBe emptyList()
+            linesOf("bez-vlastnich").filter { "prodejen → er.entity.store" in it } shouldHaveSize 1
+        }
+
+        "the label's own negation is compared: „doručených“ and „nedoručených“ are two answers" {
+            val delivered = linesOf("dorucenych").single { LABEL in it }
+            val undelivered = linesOf("nedorucenych").single { LABEL in it }
+            (delivered == undelivered) shouldBe false
+            delivered shouldContain "#delivered"
+            undelivered shouldContain "#failed"
+            undelivered shouldNotContain "#delivered"
+        }
     }) {
     private companion object {
+        /** The words of a line: `V čerpacích stanic → …`. */
+        fun String.words(): String = substringAfter(' ').substringBefore(" →")
+
+        /** `store.store_class#petrol`: a value label without its `er.entity.` */
+        val LABEL_REF = Regex("""\w+\.\w+#\w+""")
         const val COMPLAINT = "er.entity.complaint"
         const val CUSTOMER = "er.entity.customer"
 

@@ -5,6 +5,7 @@ import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
 import org.tatrman.nlp.v1.AnalyzeRequest
 import org.tatrman.nlp.v1.BatchLemmatizeRequest
+import org.tatrman.nlp.v1.BatchLemmatizeResponse
 import org.tatrman.nlp.v1.NlpOp
 import org.tatrman.nlp.v1.NlpServiceGrpcKt
 import org.tatrman.nlp.v1.StatusRequest
@@ -23,6 +24,15 @@ interface NlpBatchClient {
         texts: List<String>,
         language: String,
     ): List<List<String>>
+
+    /**
+     * Each of [words] with its lemma, negation and degree, positional. Null from a client that cannot ask, and from an
+     * nlp that does not say what a lemma has lost: the lemma alone may be the opposite of the word.
+     */
+    suspend fun wordForms(
+        words: List<String>,
+        language: String,
+    ): List<WordForm>? = null
 
     /**
      * UD-P3 — the named entities in [text], from nlp `Analyze` with the NER op alone, plus the
@@ -93,6 +103,22 @@ class GrpcNlpBatchClient(
         return response.resultsList.map { it.lemmasList.toList() }
     }
 
+    override suspend fun wordForms(
+        words: List<String>,
+        language: String,
+    ): List<WordForm>? {
+        if (words.isEmpty()) return emptyList()
+        val request =
+            BatchLemmatizeRequest
+                .newBuilder()
+                .addAllTexts(words)
+                .setLanguage(language)
+                .setIncludeFeatures(true)
+                .build()
+        val response = stub.withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS).batchLemmatize(request)
+        return wordForms(words, response)
+    }
+
     override suspend fun entities(
         text: String,
         language: String,
@@ -141,12 +167,30 @@ class GrpcNlpBatchClient(
         channel.shutdown()
     }
 
-    private companion object {
+    internal companion object {
+        /** [response] read for [words]; null when it is not one answer a word, each lemma with its features. */
+        fun wordForms(
+            words: List<String>,
+            response: BatchLemmatizeResponse,
+        ): List<WordForm>? {
+            if (response.resultsCount != words.size) return null
+            if (response.resultsList.any { it.featuresCount != it.lemmasCount }) return null
+            return words.zip(response.resultsList) { word, read ->
+                WordForm(
+                    word = word,
+                    lemma = read.lemmasList.joinToString(" "),
+                    // As the resolver reads a parse.
+                    polarity = WordForm.spokenFor(read.featuresList.map { it.polarity }),
+                    degree = WordForm.spokenFor(read.featuresList.map { it.degree }),
+                )
+            }
+        }
+
         /**
          * The fine code is kept only when it is a code (`cnec:gu`). `normalized_value` is also where
          * a date's ISO value and an amount's number ride, and a profile counted per value would be
          * one row per date in the vocabulary.
          */
-        const val CODE_PREFIX = "cnec:"
+        private const val CODE_PREFIX = "cnec:"
     }
 }

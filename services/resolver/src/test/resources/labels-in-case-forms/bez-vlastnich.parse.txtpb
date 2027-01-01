@@ -1,0 +1,8 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Z\303\241kazn\303\255ci" char_end: 9 lemma: "z\303\241kazn\303\255k" upos: "NOUN" xpos: "NNMP1-----A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "bez" char_start: 10 char_end: 13 lemma: "bez" upos: "ADP" xpos: "RR--2----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Gen" } dep_head: 4 dep_relation: "case" }
+tokens { text: "vlastn\303\255ch" char_start: 14 char_end: 23 lemma: "vlastn\303\255" upos: "ADJ" xpos: "AAFP2----1A----" feats { key: "Case" value: "Gen" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 4 dep_relation: "amod" }
+tokens { text: "prodejen" char_start: 24 char_end: 32 lemma: "prodejna" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 1 dep_relation: "nmod" }
+sentences { char_end: 32 }
+detected_language: "cs"

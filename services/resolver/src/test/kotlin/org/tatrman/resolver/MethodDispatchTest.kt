@@ -70,7 +70,9 @@ class MethodDispatchTest :
             SpanQuery
                 .getDescriptor()
                 .fields
-                .map { it.name } shouldContainExactly listOf("query", "categories", "limit")
+                .map { it.name } shouldContainExactly
+                // the caller's parse of the same term, not a way to match it
+                listOf("query", "categories", "limit", "word_forms")
 
             // The contrast, and the reason the absence above is a design and not an oversight:
             // widening IS expressible, on `Lookup` (contracts §1 addendum), where it belongs to a

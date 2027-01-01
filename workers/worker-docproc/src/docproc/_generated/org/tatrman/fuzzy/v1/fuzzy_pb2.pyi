@@ -44,14 +44,28 @@ class BatchMatchRequest(_message.Message):
     def __init__(self, spans: _Optional[_Iterable[_Union[SpanQuery, _Mapping]]] = ..., locale: _Optional[str] = ...) -> None: ...
 
 class SpanQuery(_message.Message):
-    __slots__ = ("query", "categories", "limit")
+    __slots__ = ("query", "categories", "limit", "word_forms")
     QUERY_FIELD_NUMBER: _ClassVar[int]
     CATEGORIES_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    WORD_FORMS_FIELD_NUMBER: _ClassVar[int]
     query: str
     categories: _containers.RepeatedScalarFieldContainer[str]
     limit: int
-    def __init__(self, query: _Optional[str] = ..., categories: _Optional[_Iterable[str]] = ..., limit: _Optional[int] = ...) -> None: ...
+    word_forms: _containers.RepeatedCompositeFieldContainer[WordForm]
+    def __init__(self, query: _Optional[str] = ..., categories: _Optional[_Iterable[str]] = ..., limit: _Optional[int] = ..., word_forms: _Optional[_Iterable[_Union[WordForm, _Mapping]]] = ...) -> None: ...
+
+class WordForm(_message.Message):
+    __slots__ = ("word", "lemma", "polarity", "degree")
+    WORD_FIELD_NUMBER: _ClassVar[int]
+    LEMMA_FIELD_NUMBER: _ClassVar[int]
+    POLARITY_FIELD_NUMBER: _ClassVar[int]
+    DEGREE_FIELD_NUMBER: _ClassVar[int]
+    word: str
+    lemma: str
+    polarity: str
+    degree: str
+    def __init__(self, word: _Optional[str] = ..., lemma: _Optional[str] = ..., polarity: _Optional[str] = ..., degree: _Optional[str] = ...) -> None: ...
 
 class BatchMatchResponse(_message.Message):
     __slots__ = ("results",)

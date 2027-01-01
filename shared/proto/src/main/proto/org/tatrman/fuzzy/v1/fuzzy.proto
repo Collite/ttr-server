@@ -30,6 +30,18 @@ message SpanQuery {
   string query = 1;
   repeated string categories = 2; // match across these; explicit-unknown ⇒ EMPTY (leak guard, per-slot)
   int32 limit = 3;
+  // `query` word by word as the caller's parse reads it, one per whitespace-separated word. When set, a
+  // declared value label in `categories` whose words have the same base forms, in the same order, is
+  // returned too, with provenance.norm = "lemma" and no algorithm. Ignored without categories.
+  repeated WordForm word_forms = 4;
+}
+
+// One word's base form, with what the lemma has lost of the word. Universal Dependencies values.
+message WordForm {
+  string word = 1;     // as written
+  string lemma = 2;    // of each token of the word, joined by a space (`e - shop`)
+  string polarity = 3; // Pos | Neg, empty where the parse says nothing; of several tokens the one that is not Pos
+  string degree = 4;   // Pos | Cmp | Sup, the same way
 }
 
 message BatchMatchResponse {
