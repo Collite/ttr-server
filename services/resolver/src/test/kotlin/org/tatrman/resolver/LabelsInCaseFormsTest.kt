@@ -238,6 +238,14 @@ class LabelsInCaseFormsTest :
             }
         }
 
+        "„ani … ani“, „až na“, „žádný“ and „namísto“ leave out too" {
+            listOf("ani-ani", "az-na", "zadnou", "namisto").filter { key ->
+                linesOf(key).any { LABEL in it }
+            } shouldBe emptyList()
+            // „až 5“ is a number's word, and the label beside it is asked for
+            linesOf("az-pet").filter { "$COMPLAINT.complaint_type#quality" in it } shouldHaveSize 1
+        }
+
         "„ne na kvalitu, ale na cenu“: the one is left out, the other is not" {
             linesOf("ne-na-kvalitu").filter { LABEL in it } shouldBe emptyList()
 
