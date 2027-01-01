@@ -419,6 +419,14 @@ class AutomationConfigSpec :
             shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
         }
 
+        "who may approve: names separated by commas, nobody unless they are given; it needs an audience" {
+            load(required).ops.approveRoles shouldBe emptySet()
+            val roles = "\nautomation.ops.approveRoles = \"process-owners, on-call\""
+            load("$required\nautomation.auth.audience = automation$roles").ops.approveRoles shouldBe
+                setOf("process-owners", "on-call")
+            shouldThrow<IllegalArgumentException> { load(required + roles) }.message shouldContain "auth.audience"
+        }
+
         "checks: nobody may ask for one unless roles are given, and each bound has a default and is above zero" {
             val c = load(required).checks
             c.roles shouldBe emptySet()

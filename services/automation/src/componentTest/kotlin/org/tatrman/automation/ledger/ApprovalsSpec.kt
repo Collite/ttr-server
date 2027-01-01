@@ -106,7 +106,7 @@ class ApprovalsSpec :
                 .getValue(recipe)
                 .recipe.fingerprints
 
-        "an LLM call is approved on its own fingerprint, and a new one takes the place of the old" {
+        "an LLM call is approved on its own fingerprint, and the one of another stays" {
             fun approve(fp: String) =
                 book.approve(
                     ApprovalRecord(
@@ -123,7 +123,7 @@ class ApprovalsSpec :
             approve("sha256:a").created shouldBe false
             approve("sha256:b").created shouldBe true
             strings("SELECT fp || ' ' || status FROM automation.approvals ORDER BY fp") shouldContainExactly
-                listOf("sha256:a superseded", "sha256:b approved")
+                listOf("sha256:a approved", "sha256:b approved")
         }
 
         fun approveAll(
@@ -233,10 +233,10 @@ class ApprovalsSpec :
             val next = golden.copy(recipes = golden.recipes + (recipe to r.copy(recipe = moved)))
             approver { next }.approve("recipe", recipe, ApprovalFps("sha256:moved", fps().values), "recipe", "po")
             strings(
-                "SELECT fp_text || ':' || status FROM automation.approvals ORDER BY status DESC",
+                "SELECT fp_text || ':' || status FROM automation.approvals ORDER BY fp_text = 'sha256:moved'",
             ) shouldContainExactly
-                listOf("${fps().text}:superseded", "sha256:moved:approved")
-            book.approved("recipe", recipe, fps().text) shouldBe false
+                listOf("${fps().text}:approved", "sha256:moved:approved")
+            book.approved("recipe", recipe, fps().text) shouldBe true
             book.approved("recipe", recipe, "sha256:moved") shouldBe true
         }
 
@@ -344,7 +344,7 @@ class ApprovalsSpec :
             ledger() shouldBe before
         }
 
-        "an approval that the service writes is shown in the view, with the one it replaces" {
+        "an approval that the service writes is shown in the view, with the one of another fingerprint" {
             fun approve(fp: String) =
                 book.approve(
                     ApprovalRecord(
@@ -360,7 +360,7 @@ class ApprovalsSpec :
             approve("sha256:a")
             approve("sha256:b")
             strings("SELECT fp_text || ' ' || status FROM appr_fixture.approvals ORDER BY 1") shouldContainExactly
-                listOf("sha256:a superseded", "sha256:b approved")
+                listOf("sha256:a approved", "sha256:b approved")
         }
     }) {
     private companion object {

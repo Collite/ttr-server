@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -112,10 +113,12 @@ class CheckRig(
     compared: Boolean = true,
     /** False for a replica that has not been able to load `main`. */
     served: Boolean = true,
+    /** What the gateway answers while a spec sets nothing else: a replica that starts asks at once when a set waits. */
+    answering: ((String) -> String)? = null,
     admissionOf: ((ServicePerformers) -> (Bundles) -> Admission)? = null,
 ) : AutoCloseable {
     val outside = Outside()
-    val gateway = StandInGateway()
+    val gateway = StandInGateway().also { it.answering = answering }
     private val typist = Typist(gateway.client, 4, 500, 3)
     private val live =
         ServicePerformers(
@@ -403,5 +406,26 @@ fun Path.changedParameter() {
     check(sum("50.00") in old) { "the sum of the parameters is made in another way" }
     manifest.writeText(old.replace(sum("50.00"), sum("75.00")).replace("\"value\": \"50.00\"", "\"value\": \"75.00\""))
 }
+
+/** How the LLM calls did, in the answer of a check. */
+fun JsonObject.scores(): List<JsonObject> = getValue("scores").jsonArray.map { it.jsonObject }
+
+fun JsonObject.right(): Int = getValue("right").jsonPrimitive.content.toInt()
+
+/** The checksum of the golden set in the bundle of [piece]. */
+fun Path.sum(piece: String): String =
+    Fingerprints.sha256(resolve("automation/$piece/$piece.bundle/tests/cases.yaml").readText())
+
+/** The fingerprint of the LLM call [name], as [piece] uses it. */
+fun Path.fingerprint(
+    name: String,
+    piece: String = "release_comment_block",
+): String =
+    json(resolve(WorkflowBundles.manifest(piece)).readText())
+        .getValue("uses")
+        .jsonArray
+        .map { it.jsonObject }
+        .single { it.text("kind") == "llm_call" && it.text("name") == name }
+        .text("fingerprint")
 
 internal fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject

@@ -35,6 +35,20 @@ outside this repo could notice is in.
   texts go to a model that an approved call asks already, and to another one only when the check names the call. New settings:
   `checks.maxScoreCases`, `checks.scoreTimeout` and `checks.scorePerMinute`. More in the
   [reference](docs/reference/units/automation.md#the-golden-set-of-an-llm-call).
+- **`automation`: a check can measure LLM calls beside what has changed.** `POST /automation/checks` takes `measure` in place of `pieces`:
+  `[{"llmCall": "order_remark_type", "model": "small-7"}]`. The golden sets of these calls are measured too, changed or not, and their
+  texts may go to the model that is named, approved or not. What a finished check has measured of them is not sent again: the score
+  has `checkId`, the check that it is from. So the first change of a new installation can have the score that an approval needs without
+  naming all its pieces. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
+- **`automation`: a change can be approved on its preview, before it is merged.** `POST /automation/approvals` approves a piece as `main` or a preview
+  serves it, when the check of its golden cases has passed; `GET /automation/approvals/needed` says what a slot has without an approval, with the
+  check and the scores of each piece and whether an approval of it was withdrawn; `GET /automation/approvals` who approved what, and `POST
+  /automation/approvals/{id}/withdraw` takes one back. Both writes are for people with a role in the new setting `ops.approveRoles`
+  (`AUTOMATION_OPS_APPROVE_ROLES`), which is empty: nobody may until you set it. The descriptor says in `pieces` whether each piece is approved. **An
+  approval now stays with its fingerprint:** a new one no longer supersedes the earlier ones, by the development route neither, so a text that is put
+  back runs at once, and **what must never run again has to be withdrawn**. What an earlier version superseded stays so. In the view `approvals`
+  several rows of one object can be `approved`, and `status` can be `withdrawn`: look at what reads it. **Update with all replicas stopped
+  (`Recreate`)**: a replica of an older version would still supersede. More in the [reference](docs/reference/units/automation.md#an-approval).
 - **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
   `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
   entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
@@ -79,6 +93,17 @@ outside this repo could notice is in.
   **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
   know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
 - **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
+- **`query`: large requests that come at the same time are taken as far as the heap has room for them.** A `Run` or a `Compile` of 256 KiB or
+  more that finds no room is not read and is answered at once with `query_unavailable`: nothing has run, and it can be sent again.
+  `automation` does so by itself for the writes of a step. New setting: `QUERY_LARGE_REQUESTS_HEAP_PERCENT` (75), what they may need
+  together, in percent of the heap; with the chart's values it is about 12 MiB of messages. More in the
+  [reference](docs/reference/units/query.md#room-for-large-requests).
+- **`automation`: a `decide` that sends its verdicts again waits 7.5 seconds at most.** Each wait was twice as long as the one before,
+  without an end: a write that `query` had no room for could wait 51 seconds while the room was free. Now the waits grow up to 5 seconds,
+  and each is up to half as long again, by chance, so steps that were refused together do not come back together. The same holds for a
+  read of a `decide` that has no token yet. A query step and the call of a procedure get only the part by chance, for there `retry` ends
+  the sending. **A database that is away is asked more often:** every 5 to 7.5 seconds by each step that waits. More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
@@ -223,6 +248,9 @@ outside this repo could notice is in.
     package stands in `automation/` or in a file with a world. Give that part another name.
   - **A parameter of a `def template_list` that is not `int`, `decimal`, `date`, `timestamp` or `bool`.** `metadata` does not take such
     a model either, and `automation` refuses the commit.
+
+  Repair both while the older version of `automation` still runs: at its start the new one reads the served commit again, and with one of the
+  two errors it serves nothing.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
@@ -263,7 +291,7 @@ outside this repo could notice is in.
   Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
   share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
   more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
-  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  only the one call, because the heap and the buffers outside it can together reach the limit.
   A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its

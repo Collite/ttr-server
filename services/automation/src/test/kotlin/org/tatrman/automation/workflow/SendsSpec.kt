@@ -336,6 +336,28 @@ class SendsSpec :
             second.sent shouldContainExactly listOf(1)
         }
 
+        "the pauses double without a longest one, for the number of sends ends them" {
+            val rig = Rig(timeout = 1_000, retry = 10)
+            rig.perform(*Array(10) { LOST })
+            rig.sent.size shouldBe 10
+            // The last one is before the ledger says that no send is left.
+            rig.pauses shouldContainExactly
+                listOf(200L, 400L, 800L, 1_600L, 3_200L, 6_400L, 12_800L, 25_600L, 51_200L, 102_400L)
+        }
+
+        "a pause gets up to half of its length more, and is measured against the time as it was drawn" {
+            val rig = Rig(retry = 5, chance = { 0.5 })
+            rig.perform(*Array(5) { LOST })
+            rig.pauses shouldContainExactly listOf(250L, 500L, 1_000L, 2_000L, 4_000L)
+
+            // In 2 s the third pause fits with 0.8 s and not with 1.16 s.
+            for ((chance, sends) in listOf(0.0 to 4, 0.9 to 3)) {
+                val short = Rig(timeout = 2, retry = 5, chance = { chance })
+                short.perform(*Array(5) { LOST })
+                withClue("chance $chance") { short.sent.size shouldBe sends }
+            }
+        }
+
         "a target that is silent for the whole time gets one send" {
             val rig = Rig(timeout = 10, takes = 10)
             rig.perform(LOST, DONE) shouldBe unanswered()
@@ -388,8 +410,12 @@ private class Rig(
     private val runRest: Duration? = null,
     /** False when the ledger knows that no send of an earlier entry has left. */
     private val lost: Boolean = true,
+    retry: Int = 3,
+    /** What each pause gets more, 1 for half of it. */
+    chance: () -> Double = { 0.0 },
 ) {
     private var clock = 0L
+    val pauses = mutableListOf<Long>()
     val sent = mutableListOf<Int>()
     val rests = mutableListOf<Duration>()
     val told = mutableListOf<SoFar>()
@@ -399,7 +425,10 @@ private class Rig(
     var own: Int? = null
         private set
     private val sends =
-        Sends(3, Duration.ofSeconds(timeout), repeatable, write, now = { clock }, pause = { clock += it.toNanos() })
+        Sends(retry, Duration.ofSeconds(timeout), repeatable, write, now = { clock }, chance = chance) {
+            pauses += it.toMillis()
+            clock += it.toNanos()
+        }
 
     fun perform(vararg script: Sent): StepAnswer {
         val left = script.toMutableList()

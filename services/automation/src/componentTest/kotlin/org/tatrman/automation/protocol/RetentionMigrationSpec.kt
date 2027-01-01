@@ -13,7 +13,6 @@ import org.tatrman.automation.MutableClock
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
-import org.tatrman.automation.migrateLedger
 import org.tatrman.automation.workflow.text
 import java.time.Duration
 import java.time.Instant
@@ -26,13 +25,17 @@ class RetentionMigrationSpec :
         "from V35 every row stays as it was, and a week later the protocols that are over their time go" {
             LedgerTestDb.asSuperuser { it.execute("CREATE DATABASE retention_upgrade") }
             val source = LedgerTestDb.dataSource("retention_upgrade", "automation", "automation")
-            Flyway
-                .configure()
-                .dataSource(source)
-                .schemas("automation")
-                .target("35")
-                .load()
-                .migrate()
+
+            fun migrateTo(version: String): Int =
+                Flyway
+                    .configure()
+                    .dataSource(source)
+                    .schemas("automation")
+                    .target(version)
+                    .load()
+                    .migrate()
+                    .migrationsExecuted
+            migrateTo("35")
 
             fun execute(
                 sql: String,
@@ -128,7 +131,7 @@ class RetentionMigrationSpec :
                     if (table == "runs") rows.map { JsonObject(it + ("protocol_deleted_at" to JsonNull)) } else rows
                 }
 
-            withClue("V36 alone") { migrateLedger(source) shouldBe 1 }
+            withClue("V36 alone") { migrateTo("36") shouldBe 1 }
             val updated = ledger()
             updated.getValue("protocol_retention").shouldBeEmpty()
             updated.compared() shouldBe before.compared()

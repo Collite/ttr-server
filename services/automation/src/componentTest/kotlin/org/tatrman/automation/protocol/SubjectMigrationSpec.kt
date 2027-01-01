@@ -27,7 +27,7 @@ class SubjectMigrationSpec :
                     )
                 }
             }
-            migrateLedger(source) shouldBe 31 // V6…V36
+            migrateLedger(source) shouldBe 32 // V6…V37
             source.connection.use { connection ->
                 connection.createStatement().use { statement ->
                     statement

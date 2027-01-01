@@ -133,6 +133,9 @@ class Decisions(
     private val typist: Typists? = null,
     /** Of the database that a decision is made in. */
     private val settings: List<String> = DuckDb.CLOSED,
+    /** Scatters the waits before a read that never left is tried again, see [Waits]. */
+    private val chance: () -> Double = Waits.AT_RANDOM,
+    private val pause: suspend (Duration) -> Unit = { delay(it.toMillis()) },
 ) {
     /** Whether a recipe with an LLM call can be decided. */
     val asksLlm: Boolean get() = typist != null
@@ -572,7 +575,7 @@ class Decisions(
         /** A read that never left, because there was no token for it, is tried again while there is time; no other is. */
         private suspend fun read(part: ManifestPart): Table {
             val statement = scoped(part)
-            var pause = FIRST_PAUSE
+            val waits = Waits(Waits.LONGEST, chance)
             while (true) {
                 val answer =
                     try {
@@ -583,10 +586,12 @@ class Decisions(
                         )
                     } catch (e: AutomationException) {
                         val code = codeOf(e)
-                        if (code == IDENTITY_UNAVAILABLE && end - now() > pause.toNanos()) {
-                            delay(pause.toMillis())
-                            pause = pause.multipliedBy(2)
-                            continue
+                        if (code == IDENTITY_UNAVAILABLE) {
+                            val wait = waits.next()
+                            if (end - now() > wait.toNanos()) {
+                                pause(wait)
+                                continue
+                            }
                         }
                         cause = e.message
                         // This text names the size, and is the service's own.
@@ -850,7 +855,6 @@ class Decisions(
         private const val NAMES = "ttr_refused_names"
         private const val EXPLAIN = "ttr_explain"
         private val OWN = setOf(ROUTE, BECAUSE, REASON, NAMES, EXPLAIN)
-        private val FIRST_PAUSE: Duration = Duration.ofMillis(200)
 
         /** The door's own code when it gives one. */
         private fun codeOf(e: AutomationException): String =

@@ -52,6 +52,12 @@ data class LastCheck(
     val slot: String? = null,
 )
 
+/** An LLM call that a check is to measure, changed or not, and the model that its golden sets may be sent to. */
+data class MeasuredCall(
+    val llmCall: String,
+    val model: String,
+)
+
 /**
  * The checks of golden cases: a check is of the pieces of one bundle, fixed when it is asked for. Every case is a run of
  * kind `check`, which [CheckRuns] starts and judges; the ledger has all of it, so any replica goes on with any check.
@@ -70,6 +76,9 @@ class Checks(
 ) : AutoCloseable {
     private val runs = CheckRuns(db, bundles, engine, performers, config, golden, version)
 
+    /** What the finished checks have decided, for the approvals. */
+    internal val verdicts = CheckVerdicts(db, performers, config)
+
     /** Begins to run the cases of all checks, of the other replicas' too. */
     fun start() = runs.start()
 
@@ -78,20 +87,23 @@ class Checks(
 
     /**
      * Starts a check of [pieces] in [slot], and without any named, of every piece that `main` does not have so, or whose cases
-     * it does not have so. A slot has one check at a time: the same question again while it runs is answered with it. Whether
-     * [caller] may ask is asked before.
+     * it does not have so. Beside these it has the calls of [measure]; what a finished check has measured of them is
+     * not measured again. A slot has one check at a time: the same question again while it runs is answered with it.
+     * Whether [caller] may ask is asked before.
      */
     fun ask(
         caller: Caller,
         slot: String,
         pieces: List<String>?,
+        measure: List<MeasuredCall> = emptyList(),
     ): UUID {
-        val named = pieces?.map(PieceName::of)?.distinct()?.sorted()
+        require(pieces == null || measure.isEmpty()) { "a check has pieces or measure" }
+        val asks = Asks(pieces?.map(PieceName::of)?.distinct()?.sorted(), measure)
         val at = slotted(slot)
-        val asked = named?.let { names -> JsonArray(names.map { JsonPrimitive("$it") }) }
+        val asked = asks.json()
         while (true) {
             running(slot)?.let { return it.same(at.bundle.id, asked) }
-            insert(caller, slot, at, named, asked)?.let {
+            insert(caller, slot, at, asks, asked)?.let {
                 runs.wake()
                 return it
             }
@@ -112,6 +124,33 @@ class Checks(
     private fun main(): Bundle =
         bundles.served
             ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
+
+    /** What a check is asked for. */
+    private class Asks(
+        /** Null when it is to find the pieces itself. */
+        val named: List<PieceName>?,
+        measure: List<MeasuredCall>,
+    ) {
+        private val measure = measure.distinct().sortedWith(compareBy(MeasuredCall::llmCall, MeasuredCall::model))
+
+        /** The models of [measure] by the name of the call. */
+        val models: Map<String, Set<String>> =
+            measure.groupBy({ it.llmCall }, { it.model }).mapValues { (_, models) -> models.toSet() }
+
+        /** The same for the same question, in whatever order it names things. */
+        fun json(): JsonElement? =
+            when {
+                named != null -> JsonArray(named.map { JsonPrimitive("$it") })
+                measure.isEmpty() -> null
+                else -> buildJsonObject { put("measure", JsonArray(measure.map(::entry))) }
+            }
+
+        private fun entry(call: MeasuredCall) =
+            buildJsonObject {
+                put("llmCall", call.llmCall)
+                put("model", call.model)
+            }
+    }
 
     private class Running(
         val id: UUID,
@@ -146,15 +185,19 @@ class Checks(
         caller: Caller,
         slot: String,
         at: Bundles.Slotted,
-        named: List<PieceName>?,
-        asked: JsonArray?,
+        asks: Asks,
+        asked: JsonElement?,
     ): UUID? {
         val main = main()
         val pieces = CheckedPieces(at.bundle)
-        val files = CheckItems(pieces, config, performers, unmeasured(named))
+        val files = CheckItems(pieces, config, performers, unmeasured(asks))
         // Read before the slot is taken: it can take a while, and a file that cannot be read is an item too.
-        val (chosen, items) = db.readCommitted { c -> chosen(c, pieces, files, named, main) to files.all(c) }
-        val unread = if (named == null) unread(at.bundle, main) else emptyList()
+        val (chosen, items) =
+            db.readCommitted { c ->
+                chosen(c, pieces, files, asks, main) to
+                    files.all(c).map { item -> scored(c, item, asks)?.let(item::measured) ?: item }
+            }
+        val unread = if (asks.named == null) unread(at.bundle, main) else emptyList()
         give(at.bundle)
         val id = UUID.randomUUID()
         val inserted =
@@ -191,31 +234,72 @@ class Checks(
     }
 
     /** Why the golden set of a call is not measured; null when it is. */
-    private fun unmeasured(named: List<PieceName>?): (AskedLlmCall) -> String? {
+    private fun unmeasured(asks: Asks): (AskedLlmCall) -> String? {
         if (golden == null) return { ScoreRuns.NO_GATEWAY }
         val models = bundles.served?.let { ScoredModels.of(it, approvals) }.orEmpty()
-        val calls = named.orEmpty().filter { it.kind == CaseFile.LLM_CALL }.map { it.name }
-        return { call -> ScoredModels.refusal(call, call.name in calls, models) }
+        val calls =
+            asks.named
+                .orEmpty()
+                .filter { it.kind == CaseFile.LLM_CALL }
+                .map { it.name }
+        return { call ->
+            ScoredModels.refusal(call, call.name in calls, models, asks.models[call.name].orEmpty())
+        }
+    }
+
+    /**
+     * The last score that a finished check has measured of the golden set [item] of a call that is to be measured: of
+     * the same text, the same set and the same schema, in whatever slot. It has the id of that check. Which cases were
+     * wrong is there alone, and goes with its protocols. Null without one, or when nobody asks for the call.
+     */
+    private fun scored(
+        c: Connection,
+        item: CheckItem,
+        asks: Asks,
+    ): JsonObject? {
+        val form = item.set?.form ?: return null
+        if (item.piece.name.name !in asks.models) return null
+        return c
+            .query(
+                "SELECT i.check_id::text, i.outcome::text FROM automation.check_pieces p " +
+                    "JOIN automation.checks k ON k.id = p.check_id " +
+                    "JOIN automation.check_items i ON i.check_id = p.check_id AND i.piece_kind = p.kind " +
+                    "AND i.piece = p.name AND i.fingerprint = p.fingerprint " +
+                    "WHERE p.kind = ? AND p.name = ? AND p.fingerprint = ? AND k.state = 'done' " +
+                    "AND i.kind = 'golden_set' AND i.sha256 = ? AND i.form = ? AND i.passed " +
+                    // One that was itself taken over is older than its check. Sets are measured in the order in which
+                    // their checks began, and a check can end late by its other cases.
+                    "AND i.outcome -> '$MEASURED_BY' IS NULL ORDER BY k.started_at DESC, k.id LIMIT 1",
+                CaseFile.LLM_CALL,
+                item.piece.name.name,
+                item.piece.fingerprint,
+                item.sha256,
+                form,
+            ) { row ->
+                JsonObject(json(row.getString(2)) as JsonObject + (MEASURED_BY to JsonPrimitive(row.getString(1))))
+            }.singleOrNull()
     }
 
     private fun chosen(
         c: Connection,
         pieces: CheckedPieces,
         files: CheckItems,
-        named: List<PieceName>?,
+        asks: Asks,
         main: Bundle,
     ): Set<CheckedPiece> {
-        if (named == null) {
-            val before = CheckedPieces(main)
-            return pieces.changedAgainst(before).toSet() +
-                files.changedAgainst(CheckItems(before, config, performers), c)
-        }
-        return named
-            .flatMap { name ->
-                pieces.named(name).ifEmpty {
-                    throw RequestRefused(RequestErrorCode.PIECE_UNKNOWN, "the slot has no ${name.kind} ${name.name}")
-                }
-            }.toSet()
+        fun of(names: Collection<PieceName>): Set<CheckedPiece> =
+            names
+                .flatMap { name ->
+                    pieces.named(name).ifEmpty {
+                        val none = "the slot has no ${name.kind} ${name.name}"
+                        throw RequestRefused(RequestErrorCode.PIECE_UNKNOWN, none)
+                    }
+                }.toSet()
+        asks.named?.let { return of(it) }
+        val measured = of(asks.models.keys.map { PieceName(CaseFile.LLM_CALL, it) })
+        val before = CheckedPieces(main)
+        return pieces.changedAgainst(before).toSet() +
+            files.changedAgainst(CheckItems(before, config, performers), c) + measured
     }
 
     /**
@@ -279,14 +363,19 @@ class Checks(
         item.file,
         item.sha256,
         item.set?.form,
-        if (item.problem == null) "waiting" else "done",
-        // Without a score a call has neither passed nor failed.
-        if (item.problem == null || item.set != null) null else false,
+        if (item.problem == null && item.set?.score == null) "waiting" else "done",
+        when {
+            item.set?.score != null -> true
+            // Without a score a call has neither passed nor failed.
+            item.problem == null || item.set != null -> null
+            else -> false
+        },
         item.problem,
-        item.set
-            ?.cases
-            ?.takeIf { item.problem != null }
-            ?.let { "${ScoreRuns.cases(it)}" },
+        item.set?.score?.toString()
+            ?: item.set
+                ?.cases
+                ?.takeIf { item.problem != null }
+                ?.let { "${ScoreRuns.cases(it)}" },
     )
 
     /** What the check [id] has come to; null when there is none. For whoever may read every check. */
@@ -409,23 +498,8 @@ class Checks(
         slot: String,
     ): LastCheck {
         val piece = CheckedPiece(PieceName(kind, name), fingerprint)
-        val whole = CheckedPieces(bundle).whole(piece) ?: return LastCheck(CheckVerdict.MISSING)
-        return db.readCommitted { c ->
-            c
-                .query(
-                    "SELECT p.passed, k.id, k.slot " +
-                        "FROM automation.check_pieces p JOIN automation.checks k ON k.id = p.check_id " +
-                        "WHERE p.kind = ? AND p.name = ? AND p.whole = ? AND p.passed IS NOT NULL " +
-                        "ORDER BY (k.slot = ?) DESC, k.ended_at DESC, k.id LIMIT 1",
-                    kind,
-                    name,
-                    whole,
-                    slot,
-                ) {
-                    val verdict = if (it.getBoolean(1)) CheckVerdict.PASSED else CheckVerdict.FAILED
-                    LastCheck(verdict, it.getObject(2, UUID::class.java), it.getString(3))
-                }.singleOrNull() ?: LastCheck(CheckVerdict.MISSING)
-        }
+        val whole = CheckedPieces(bundle).whole(piece)
+        return whole?.let { verdicts.last(piece, it, slot) } ?: LastCheck(CheckVerdict.MISSING)
     }
 
     /**
@@ -496,6 +570,9 @@ class Checks(
 
     private companion object {
         const val DONE = "done"
+
+        /** Beside a score that another check has measured: which one. */
+        const val MEASURED_BY = "checkId"
         const val FORGOTTEN_AT_ONCE = 1_000
         val log: Logger = LoggerFactory.getLogger(Checks::class.java)
 

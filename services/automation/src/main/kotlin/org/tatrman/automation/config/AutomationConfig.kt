@@ -417,6 +417,8 @@ data class OpsConfig(
     val reviewRoles: Set<String> = emptySet(),
     /** The estate's word that none of its connections opens in the service's own schemas; for the offered policies. */
     val onlyByName: Boolean = false,
+    /** Who may approve a piece or a deployment and withdraw an approval, and read what every slot serves; nobody when it is empty. */
+    val approveRoles: Set<String> = emptySet(),
 ) {
     init {
         require((roles + readerSubjects + importDeployments.keys).all { it.isNotBlank() && it == it.trim() }) {
@@ -452,6 +454,7 @@ data class OpsConfig(
                 names("pauseRoles"),
                 names("reviewRoles"),
                 ops.hasPath("onlyByName") && ops.getBoolean("onlyByName"),
+                names("approveRoles"),
             )
         }
     }

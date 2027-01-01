@@ -151,14 +151,23 @@ internal object ScoredModels {
         return served.approvedModels(calls, approvals.snapshot(calls.map { it.name }.distinct()))
     }
 
-    /** Why the set of [call] is not sent; null when it is. Whoever has [named] the call has said that it may be. */
+    /**
+     * Why the set of [call] is not sent; null when it is. Whoever has [named] the call has said that it may be, and an
+     * entry for the call has said it of one model: [measured] are these models. No entry takes a model away.
+     */
     fun refusal(
         call: AskedLlmCall,
         named: Boolean,
         models: Set<String>,
+        measured: Set<String> = emptySet(),
     ): String? {
         val model = call.text.model
-        if (named || model in models) return null
+        if (named || model in models || model in measured) return null
+        if (measured.isNotEmpty()) {
+            return "the call asks the model $model, which no approved LLM call of the served bundle asks, and " +
+                "measure has ${measured.sorted().joinToString()} for it; with $model there the texts of its golden " +
+                "set are sent"
+        }
         return "no approved LLM call of the served bundle asks the model $model; name the call in the check, and the " +
             "texts of its golden set are sent there"
     }

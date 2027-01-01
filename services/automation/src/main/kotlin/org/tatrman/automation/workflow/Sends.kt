@@ -188,6 +188,8 @@ class Sends(
     private val repeatable: Boolean,
     private val write: Boolean,
     private val now: () -> Long = System::nanoTime,
+    /** Scatters the waits between two sends, see [Waits]. */
+    private val chance: () -> Double = Waits.AT_RANDOM,
     private val pause: (Duration) -> Unit = { Thread.sleep(it) },
 ) {
     fun perform(
@@ -203,14 +205,16 @@ class Sends(
         var unknown: StepAnswer.Wrote? = null
         // The number of this entry's last send. Any other number is of another entry, before this one or beside it.
         var own = 0
-        var wait = FIRST_PAUSE
+        // No longest one: here [retry] ends the sending, and shorter waits would only use its sends up sooner.
+        val waits = Waits(chance = chance)
+        var wait = waits.next()
         while (true) {
             val rest = Duration.ofNanos(end - now())
             if (last != null && (!rest.isPositive || rest <= wait)) return last.of(own)
             if (last != null) {
                 if (write) counting.met(own, checkNotNull(met))
                 pause(wait)
-                wait = wait.multipliedBy(2)
+                wait = waits.next()
             }
             // A read that comes back after a restart is sent once more, however often it was sent before.
             val so = SoFar(own, last?.met())
@@ -287,9 +291,4 @@ class Sends(
     }
 
     private fun unconfirmed(why: String) = StepAnswer.Wrote(Journal.NOT_CONFIRMED, Journal.why(why))
-
-    private companion object {
-        /** Between two sends; it doubles. */
-        val FIRST_PAUSE: Duration = Duration.ofMillis(200)
-    }
 }
