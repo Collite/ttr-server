@@ -179,17 +179,9 @@ class GrpcNlpBatchClient(
                 WordForm(
                     word = word,
                     lemma = read.lemmasList.joinToString(" "),
-                    // The last token that says it speaks for the word, as the resolver reads a parse.
-                    polarity =
-                        read.featuresList
-                            .lastOrNull { it.polarity.isNotEmpty() }
-                            ?.polarity
-                            .orEmpty(),
-                    degree =
-                        read.featuresList
-                            .lastOrNull { it.degree.isNotEmpty() }
-                            ?.degree
-                            .orEmpty(),
+                    // As the resolver reads a parse.
+                    polarity = WordForm.spokenFor(read.featuresList.map { it.polarity }),
+                    degree = WordForm.spokenFor(read.featuresList.map { it.degree }),
                 )
             }
         }

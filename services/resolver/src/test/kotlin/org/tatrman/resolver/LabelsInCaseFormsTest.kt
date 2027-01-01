@@ -8,6 +8,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.tatrman.resolver.pipeline.FrameRolePreps
 import org.tatrman.resolver.pipeline.LabelRefusal
+import org.tatrman.resolver.pipeline.ValueLabels
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
@@ -17,6 +18,7 @@ import org.tatrman.fuzzy.v1.FuzzyMatch
 import org.tatrman.fuzzy.v1.SourceTag
 import org.tatrman.fuzzy.v1.TargetClass
 import org.tatrman.nlp.v1.AnalyzeResponse
+import org.tatrman.nlp.v1.Token
 import org.tatrman.resolver.LabelEstate.lines
 import org.tatrman.resolver.v1.EvidenceClass
 
@@ -314,6 +316,40 @@ class LabelsInCaseFormsTest :
             outcome.reason shouldBe "NOT_A_LABEL_HERE"
             LabelEstate.handBack("dorucenych", "doručených", ref = delivered, correction = "Doručená").accepted shouldBe
                 true
+        }
+
+        "…nor for its opposite or another degree when the word is short or changes its stem" {
+            val small = "er.entity.store.size_class.S"
+            val others = mapOf("nemalych" to "nemalých", "mensich" to "menších", "nejmensich" to "nejmenších")
+            others.forEach { (key, word) ->
+                val outcome = LabelEstate.handBack(key, word, ref = small, correction = "Malá")
+                withClue("$word: ${outcome.reason}") {
+                    outcome.accepted shouldBe false
+                    outcome.reason shouldBe "NOT_A_LABEL_HERE"
+                }
+            }
+            LabelEstate.handBack("malych", "malých", ref = small, correction = "Malá").accepted shouldBe true
+
+            fun word(
+                text: String,
+                lemma: String,
+                polarity: String,
+                degree: String,
+            ) = Token
+                .newBuilder()
+                .setText(text)
+                .setLemma(lemma)
+                .setUpos("ADJ")
+                .putFeats("Polarity", polarity)
+                .putFeats("Degree", degree)
+                .build()
+            val smallest = word("nejmenších", "malý", "Pos", "Sup")
+            ValueLabels.contradicts(smallest, "Menší") shouldBe true
+            ValueLabels.contradicts(smallest, "Nejmenší") shouldBe false
+            ValueLabels.contradicts(word("menších", "malý", "Pos", "Cmp"), "Nejmenší") shouldBe true
+            ValueLabels.contradicts(word("aktivnějších", "aktivní", "Pos", "Cmp"), "Nejaktivnější") shouldBe true
+            ValueLabels.contradicts(word("malých", "malý", "Pos", "Pos"), "Nemalá") shouldBe true
+            ValueLabels.contradicts(word("nových", "nový", "Pos", "Pos"), "Nová") shouldBe false
         }
 
         "a whole label wins over a shorter name inside it, under the entity that has the label" {

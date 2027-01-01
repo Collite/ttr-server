@@ -64,6 +64,8 @@ object ValueLabels {
     /** What a Czech adjective changes at its end, and the shortest rest that still tells a word. */
     private const val ENDING = 1
     private const val SHORTEST_STEM = 4
+    private const val SHORTEST_ADJECTIVE = 2
+    private const val SHORTEST_COMPARATIVE = 3
 
     /** A word as the matcher cuts one: what stands between two spaces. */
     private val WORD = Regex("""\S+""")
@@ -344,12 +346,20 @@ object ValueLabels {
                     .newBuilder()
                     .setWord(run.value)
                     .setLemma(own.joinToString(" ") { it.lemma.trim() })
-                    // The last token that says it speaks for the word („e-shopu“), as the matcher reads a label.
-                    .setPolarity(own.mapNotNull { it.featsMap["Polarity"] }.lastOrNull().orEmpty())
-                    .setDegree(own.mapNotNull { it.featsMap["Degree"] }.lastOrNull().orEmpty())
+                    .setPolarity(spokenFor(own, "Polarity"))
+                    .setDegree(spokenFor(own, "Degree"))
                     .build()
         }
         return forms
+    }
+
+    /** The one value of a word's [tokens]: the first that is not plain, as the matcher reads a label. */
+    private fun spokenFor(
+        tokens: List<Token>,
+        feature: String,
+    ): String {
+        val said = tokens.mapNotNull { it.featsMap[feature] }.filter { it.isNotEmpty() }
+        return said.firstOrNull { it != "Pos" } ?: said.firstOrNull().orEmpty()
     }
 
     /** How many times [word] begins with [prefix], one after another. */
@@ -397,8 +407,8 @@ object ValueLabels {
 
     /**
      * Whether [label] has [word] in it with the other negation, or [word] compared and the label plain: `Doručená` for
-     * `nedoručených`, `Nedoručená` for `doručených`, `Aktivní` for `aktivnějších`. Told by the stem, for a label's own form is
-     * not parsed here. Silent on a label that does not hold the word at all.
+     * `nedoručených`, `Nedoručená` for `doručených`, `Aktivní` for `aktivnějších`, `Menší` for `nejmenších`. Told by the stem,
+     * for a label's own form is not parsed here. Silent on a label that does not hold the word at all.
      */
     internal fun contradicts(
         word: Token,
@@ -408,12 +418,28 @@ object ValueLabels {
         val text = fold(word.text)
         val negated = word.featsMap["Polarity"] != "Pos" && leading(NEGATION, text) > leading(NEGATION, lemma)
         val compared = word.featsMap["Degree"].let { it != null && it != "Pos" }
+        val words = fold(label).split(' ')
+        // `menší` and `malý` have no stem in common: the superlative is told from the comparative by the word itself.
+        if (compared && words.any { superlativeOnlyInOne(text, it) }) return true
         val stem = lemma.dropLast(ENDING)
-        if (stem.length < SHORTEST_STEM) return false
-        val met = fold(label).split(' ').filter { it.startsWith(stem) || it.startsWith(NEGATION + stem) }
+        // The long stem keeps a noun or a preposition from a chance meeting. An adjective is what this rule is about.
+        val shortest = if (negated || compared || word.upos == "ADJ") SHORTEST_ADJECTIVE else SHORTEST_STEM
+        if (stem.length < shortest) return false
+        val met = words.filter { it.startsWith(stem) || it.startsWith(NEGATION + stem) }
         if (met.isEmpty()) return false
         val wanted = (if (negated) NEGATION else "") + stem
         return met.none { it.startsWith(wanted) } || (compared && met.none { it == text })
+    }
+
+    /** Whether [word] and [other] are one comparative, and only one of them has the superlative's `nej` in front. */
+    private fun superlativeOnlyInOne(
+        word: String,
+        other: String,
+    ): Boolean {
+        val stem = other.removePrefix(SUPERLATIVE).dropLast(ENDING)
+        return stem.length >= SHORTEST_COMPARATIVE &&
+            word.removePrefix(SUPERLATIVE).startsWith(stem) &&
+            word.startsWith(SUPERLATIVE) != other.startsWith(SUPERLATIVE)
     }
 
     /** Whether one of two words is the other with the negation in front: a typo rule may not bridge that. */

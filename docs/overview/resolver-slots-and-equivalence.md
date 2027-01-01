@@ -345,11 +345,16 @@ The word stays unbound. Names of entities, attributes and measures are bound as 
 *nedoručených* meets `Nedoručená` and never `Doručená`. Only declared labels with the method `EXACT` or `TYPOS` and without a matching
 profile take part.
 
+Where the comparison is not sure, the label is met only as it is written. A word with a digit (*7,5*) or with a sign that says
+something (*A+*, *<*, *%*) is compared as written. A word of several parts (*zaplaceno/doručeno*) has a base form only when none of
+the parts is negated or compared. Brackets, quotes and the marks of a sentence do not count.
+
 It needs an engine that tags its words, MorphoDiTa for Czech: lex-matcher asks nlp for it when it loads the labels
 (`BatchLemmatize` with `include_features`). Without it, labels are met as they are written and by the word's base form alone.
 
-**Not found yet:** a label whose adjective has an adverb in front (*částečně zaplacených faktur*), and a label of several
-words that stands alone, without its entity, in another case (*Kolik distribučních center máme?*).
+**Not found yet:** a label whose adjective has an adverb in front (*částečně zaplacených faktur*), a label of several words with
+more words hanging from it (*zákazníků vlastních prodejen v Praze*), and one that stands alone, without its entity, in another
+case (*Kolik distribučních center máme?*).
 
 ## When an input is absent
 

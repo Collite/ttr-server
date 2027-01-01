@@ -117,7 +117,7 @@ class LabelBaseFormTest :
             hit.provenance?.norm shouldBe null
         }
 
-        "nlp's answer is read one word a slot, the last token that says it speaks for the word" {
+        "nlp's answer is read one word a slot, the token that is not plain speaks for the word" {
             fun list(vararg read: Triple<String, String, String>) =
                 LemmaList
                     .newBuilder()
@@ -137,9 +137,14 @@ class LabelBaseFormTest :
                     .newBuilder()
                     .addResults(list(Triple("e", "", ""), Triple("-", "", ""), Triple("shop", "", "")))
                     .addResults(list(Triple("doručený", "Neg", "Pos")))
+                    .addResults(list(Triple("malý", "Neg", "Cmp"), Triple("/", "", ""), Triple("velký", "Pos", "Pos")))
                     .build()
-            GrpcNlpBatchClient.wordForms(listOf("e-shop", "nedoručená"), response) shouldBe
-                listOf(WordForm("e-shop", "e - shop"), WordForm("nedoručená", "doručený", "Neg", "Pos"))
+            GrpcNlpBatchClient.wordForms(listOf("e-shop", "nedoručená", "nemenší/velká"), response) shouldBe
+                listOf(
+                    WordForm("e-shop", "e - shop"),
+                    WordForm("nedoručená", "doručený", "Neg", "Pos"),
+                    WordForm("nemenší/velká", "malý / velký", "Neg", "Cmp"),
+                )
         }
 
         "an nlp that does not know the features gives no base forms, rather than the opposite" {

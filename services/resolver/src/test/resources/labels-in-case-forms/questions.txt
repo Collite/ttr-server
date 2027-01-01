@@ -66,3 +66,7 @@ az-pet|Ukaž mi až 5 stížností na kvalitu
 vlastnich-prodejen|Kolik zákazníků vlastních prodejen máme?
 velkych-retezcu|Kolik zákazníků velkých řetězců máme?
 bez-vlastnich|Zákazníci bez vlastních prodejen
+malych|Kolik malých prodejen máme?
+nemalych|Kolik nemalých prodejen máme?
+mensich|Kolik menších prodejen máme?
+nejmensich|Kolik nejmenších prodejen máme?

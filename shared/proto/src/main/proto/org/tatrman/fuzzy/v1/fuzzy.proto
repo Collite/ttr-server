@@ -40,8 +40,8 @@ message SpanQuery {
 message WordForm {
   string word = 1;     // as written
   string lemma = 2;    // of each token of the word, joined by a space (`e - shop`)
-  string polarity = 3; // Pos | Neg, empty where the parse says nothing
-  string degree = 4;   // Pos | Cmp | Sup, empty where the parse says nothing
+  string polarity = 3; // Pos | Neg, empty where the parse says nothing; of several tokens the one that is not Pos
+  string degree = 4;   // Pos | Cmp | Sup, the same way
 }
 
 message BatchMatchResponse {
