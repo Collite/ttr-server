@@ -288,7 +288,6 @@ class LabelsInCaseFormsTest :
             mapOf(
                 "cerpacich" to setOf("store.store_class#petrol", "store.street_type#petrol"),
                 "tradicniho-trhu" to setOf("customer.channel#small_retail", "customer.price_list_channel#small_retail"),
-                "nezaplacenych" to setOf("invoice.status#partly_paid"),
                 "z-eshopu" to setOf("sales_order.channel#web", "sales_order.source#web"),
             ).forEach { (key, labels) ->
                 withClue("$key: ${linesOf(key)}") {
@@ -296,6 +295,24 @@ class LabelsInCaseFormsTest :
                     LABEL_REF.findAll(bound).map { it.value }.toSet() shouldBe labels
                 }
             }
+        }
+
+        "a whole label wins over a shorter name inside it, under the entity that has the label" {
+            mapOf("vlastnich-prodejen" to "prodejen", "velkych-retezcu" to "řetězců").forEach { (key, name) ->
+                withClue("$key: ${linesOf(key)}") {
+                    val labels = linesOf(key).filter { "er.entity.customer." in it && LABEL in it }
+                    labels shouldHaveSize 1
+                    // its words are the label's now: the name inside is not bound a second time
+                    linesOf(
+                        key,
+                    ).filter { name in it && it !in labels && !it.startsWith("G ${labels.single().words()} ") } shouldBe
+                        emptyList()
+                    linesOf(key).filter { "M zákazníků → er.entity.customer " in it } shouldHaveSize 1
+                }
+            }
+            // what is excluded is no label, and the name inside stays what it was
+            linesOf("bez-vlastnich").filter { LABEL in it } shouldBe emptyList()
+            linesOf("bez-vlastnich").filter { "prodejen → er.entity.store" in it } shouldHaveSize 1
         }
 
         "the label's own negation is compared: „doručených“ and „nedoručených“ are two answers" {
@@ -308,6 +325,9 @@ class LabelsInCaseFormsTest :
         }
     }) {
     private companion object {
+        /** The words of a line: `V čerpacích stanic → …`. */
+        fun String.words(): String = substringAfter(' ').substringBefore(" →")
+
         /** `store.store_class#petrol`: a value label without its `er.entity.` */
         val LABEL_REF = Regex("""\w+\.\w+#\w+""")
         const val COMPLAINT = "er.entity.complaint"

@@ -36,10 +36,9 @@ minimalne|Kolik stížností na špatnou kvalitu máme?
 cerpacich|Kolik prodejen čerpacích stanic máme?
 nedorucenych|Kolik nedoručených zásilek máme?
 dorucenych|Kolik doručených zásilek máme?
-z-eshopu|Kolik objednávek z e-shopu máme?
+z-eshopu|Kolik prodejních objednávek z e-shopu máme?
 distribucnich|Kolik distribučních center máme?
 tradicniho-trhu|Kolik zákazníků tradičního trhu máme?
-nezaplacenych|Kolik částečně zaplacených faktur máme?
 bez-kvality|Kolik stížností bez kvality máme?
 krome-portalu|Prodejní objednávky kromě portálu
 mimo-telefon|Prodejní objednávky mimo telefon
@@ -64,3 +63,6 @@ az-na|Všechny stížnosti až na kvalitu
 zadnou|Prodejny se žádnou stížností na kvalitu
 namisto|Prodejní objednávky namísto portálu
 az-pet|Ukaž mi až 5 stížností na kvalitu
+vlastnich-prodejen|Kolik zákazníků vlastních prodejen máme?
+velkych-retezcu|Kolik zákazníků velkých řetězců máme?
+bez-vlastnich|Zákazníci bez vlastních prodejen

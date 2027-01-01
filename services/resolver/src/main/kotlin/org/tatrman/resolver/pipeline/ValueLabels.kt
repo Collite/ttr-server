@@ -38,7 +38,8 @@ import org.tatrman.text.Normalization.fold
  * **Who goes first.** Only a span that nothing else has read is asked, after the gate. A name of something else wins too:
  * a word the lexicon knows as anything but a label, in either form, is left as it is. The written form is an exact
  * hit, the base form at most an alias ([LemmaLookup.stamp]), so the written form wins. One text on two attributes of
- * the entity is a tie like any other, and is asked about.
+ * the entity is a tie like any other, and is asked about. A whole label of several words wins over a SHORTER name
+ * inside it, „zákazníků vlastních prodejen“ ([Ask.around]); its words belong to the label then.
  *
  * **The base form keeps the negation and the degree** ([baseForm]). An analyser gives `úspěšný` for `neúspěšných` and
  * `vysoký` for `nejvyšší`: the opposite, and another word. Only ONE word has a base form here, as in [LemmaLookup]; a
@@ -74,9 +75,18 @@ object ValueLabels {
         /** [wordForms] of each phrase, and of the word last. */
         val words: List<List<WordForm>>,
         val base: String?,
+        /**
+         * The phrases that hold a name of something else, longer than that name („vlastní prodejny“ around `prodejny`),
+         * and their [wordForms]. Each is a label as a whole or not at all.
+         */
+        val around: List<Pair<DomainSpanCandidate, List<WordForm>>> = emptyList(),
     ) {
-        /** What is asked: each phrase as written, the word as written, its base form. */
-        val forms: List<String> get() = phrases.map { it.text } + listOfNotNull(span.candidate.text, base)
+        /** Whether the span is open, and not a name that only a longer label may take over. */
+        val open: Boolean get() = span.contenders.isEmpty()
+
+        /** What is asked beside [around]: each phrase as written, the word as written, its base form. */
+        val forms: List<String>
+            get() = if (open) phrases.map { it.text } + listOfNotNull(span.candidate.text, base) else emptyList()
     }
 
     /** The spans read as labels, by the span each was. */
@@ -137,7 +147,7 @@ object ValueLabels {
         val lang = MentionLayer.languageOf(parse)
         if (labels.empty || tokens.none { it.depHead > 0 }) return emptyList()
         return spans.mapNotNull { span ->
-            if (span.contenders.isNotEmpty() || span.candidate.headToken !in tokens.indices) return@mapNotNull null
+            if (span.candidate.headToken !in tokens.indices) return@mapNotNull null
             val governor = governorOf(span.candidate, tokens) ?: return@mapNotNull null
             if (LabelRefusal.refuses(span.candidate.headToken, tokens, preps, lang)) return@mapNotNull null
             val categories =
@@ -152,7 +162,12 @@ object ValueLabels {
             if (categories.isEmpty()) return@mapNotNull null
             val phrases = phrasesOf(span.candidate, tokens, text) { t -> governors.any { it.reads(t) } }
             val words = (phrases + span.candidate).map { wordForms(it, tokens, text) }
-            Ask(span, categories, phrases, words, baseForm(span.candidate, tokens))
+            val around =
+                phrasesOf(span.candidate, tokens, text) { false }
+                    .filter { span.contenders.isNotEmpty() || it !in phrases }
+                    .map { it to wordForms(it, tokens, text) }
+            if (span.contenders.isNotEmpty() && around.isEmpty()) return@mapNotNull null
+            Ask(span, categories, phrases, words, baseForm(span.candidate, tokens), around)
         }
     }
 
@@ -168,8 +183,10 @@ object ValueLabels {
         // Each form twice: among the entity's labels, and everywhere, where a name of something else may answer.
         val slots =
             asks.flatMap { ask ->
-                ask.forms.flatMapIndexed { i, form ->
-                    val words = ask.words.getOrNull(i).orEmpty()
+                (
+                    ask.around.map { (phrase, words) -> phrase.text to words } +
+                        ask.forms.mapIndexed { i, form -> form to ask.words.getOrNull(i).orEmpty() }
+                ).flatMap { (form, words) ->
                     listOf(query(form, ask.categories, limit, words), query(form, emptyList(), limit))
                 }
             }
@@ -195,8 +212,31 @@ object ValueLabels {
         val concepts = registry.entityTypes.conceptFacts()
         val found = LinkedHashMap<GatedSpan, GatedSpan>()
         var at = 0
+
+        fun gate(
+            rows: List<FuzzyMatch>,
+            word: DomainSpanCandidate,
+        ) = Binder.gate(rows, word, registry.thresholds, owners, kinds, reach, memberOwners, concepts)
+
+        fun read(
+            word: DomainSpanCandidate,
+            verdict: Binder.Verdict,
+        ) = GatedSpan(word.copy(residue = false), verdict.admitted, ambiguous = verdict is Binder.Ambiguous)
+
         for (ask in asks) {
+            val around = ask.around.map { Answer(it.first.text, response.getResults(at++), response.getResults(at++)) }
             val answers = ask.forms.map { Answer(it, response.getResults(at++), response.getResults(at++)) }
+            // A whole label wins over a shorter name inside it. Over one of the same words the name wins.
+            val whole =
+                (ask.around.map { it.first }.zip(around) + ask.phrases.zip(answers))
+                    .filterNot { (_, answer) -> answer.namesSomethingElse(registry.thresholds) }
+                    .map { (phrase, answer) -> phrase to gate(answer.wholeLabelsOf(ask), phrase) }
+                    .firstOrNull { (_, verdict) -> verdict.admitted.isNotEmpty() }
+            if (whole != null) {
+                found[ask.span] = read(whole.first, whole.second)
+                continue
+            }
+            if (!ask.open) continue
             if (answers.any { it.namesSomethingElse(registry.thresholds) }) continue
             val verdicts =
                 answers.asSequence().take(ask.phrases.size + 1).mapIndexed { i, answer ->
@@ -212,21 +252,11 @@ object ValueLabels {
                             emptyList()
                         }
                     word to
-                        Binder.gate(
-                            (written + based).distinctBy { Binder.identityKey(it) },
-                            word,
-                            registry.thresholds,
-                            owners,
-                            kinds,
-                            reach,
-                            memberOwners,
-                            concepts,
-                        )
+                        gate((written + based).distinctBy { Binder.identityKey(it) }, word)
                 }
             val (word, verdict) = verdicts.firstOrNull { (_, v) -> v.admitted.isNotEmpty() } ?: continue
             // A word left out of its noun's phrase is understood now: it is no residue, and restricts as a label does.
-            found[ask.span] =
-                GatedSpan(word.copy(residue = false), verdict.admitted, ambiguous = verdict is Binder.Ambiguous)
+            found[ask.span] = read(word, verdict)
         }
         return Found(found)
     }
@@ -245,6 +275,10 @@ object ValueLabels {
             scoped.matchesList
                 .filter { isLabel(it) && it.targetRef in ask.categories }
                 .map { if (LemmaLookup.isLemmaHit(it)) LemmaLookup.stamp(it) else it }
+
+        /** The labels that [form] is, word for word, as written or in their base forms. */
+        fun wholeLabelsOf(ask: Ask): List<FuzzyMatch> =
+            labelsOf(ask).filter { LemmaLookup.isLemmaHit(it) || fold(it.candidate) == fold(form) }
 
         /** The same for a base form, which has to BE the label: no typo rule is stretched over it. */
         fun baseLabelsOf(ask: Ask): List<FuzzyMatch> =
