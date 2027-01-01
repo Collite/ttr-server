@@ -52,6 +52,7 @@ internal fun parseSqlDialect(raw: String?): SqlDialect? =
  *   * JsonPrimitive(boolean) → "bool"
  *   * JsonPrimitive(number, integral) → "int"
  *   * JsonPrimitive(number, fractional) → "float"
+ *   * JsonNull → no type
  *   * JsonPrimitive(string) → "datetime" if ISO-8601, else "text"
  *   * Anything else → "text" via toString()
  */
@@ -131,7 +132,8 @@ private fun typedParameterTypeAndValue(obj: JsonObject): Pair<String, Value> {
 
 private fun inferParameterTypeAndValue(el: JsonElement): Pair<String, Value> {
     if (el is JsonNull) {
-        return "text" to Value.newBuilder().setIsNull(true).build()
+        // No type: `query` takes that of the column beside it. A guess here would go before it.
+        return "" to Value.newBuilder().setIsNull(true).build()
     }
     if (el is JsonPrimitive) {
         if (!el.isString) {

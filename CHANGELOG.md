@@ -51,13 +51,26 @@ outside this repo could notice is in.
   each pod of `query` or restart it, for it keeps the old SQL's plans for up to 60 minutes. With the new `worker-postgres` beside the old
   `translate`, or the other way round, a question with an empty date or decimal can end with an error. **Back:** `query-mcp` first, then
   `worker-postgres`, then `translate`, and the plans again.
+- **`query`, `query-mcp`: an empty value without a type gets that of the column beside it.** A bare `null` in the `parameters` of the tools `query` and
+  `compile` was sent as a text, so PostgreSQL refused it beside a number, a date or a `boolean`. Now `query` reads the type from the plan. It takes
+  `decimal` for every number that is not whole, for an empty `float` beside an exact number makes PostgreSQL round that number to about 15 digits.
+  - **Declare the type of a date in an optional filter,** `{p} IS NULL OR sold_on = {p}`: it ends with an error otherwise, as until now.
+  - **Declare it in `COALESCE({p}, amount)`,** where nothing names one: the amounts come back as texts otherwise. Until now they were empty. A sum
+    of them, `SUM(COALESCE({p}, amount))`, ends with an error for an amount with more than 19 digits before the point.
+  - **Declare it for a parameter beside a whole number and a decimal,** `quantity = {p} OR amount = {p}`; `decimal` stands beside both.
+  - **On SQL Server** an empty whole number is sent as a `bigint`, so a column such as `CASE WHEN {p} IS NOT NULL THEN {p} ELSE quantity END` is a
+    `bigint` where it was an `int`. The values are the same.
+  - In the answer of `compile` the `type` of a bare `null` is empty, where it was `text`.
+
+  It needs the new `translate` and `worker-postgres`. More in the [reference](docs/reference/units/query.md#behaviour).
 - **`worker-postgres`: an empty parameter of any type can stand beside a column of its type.** The worker knew `int`, `float`, `bool` and
   `datetime` and sent every other empty value as text. So a filter with an empty `date`, `timestamp`, `decimal`, `numeric`, `integer`, `bigint`,
   `long`, `double`, `real` or `boolean` ended with "operator does not exist", and the names in capitals did too. **After the update** an empty
   number or `boolean` of these names beside a column of **texts** ends with that error, as one with a value does already; it found no rows
   until now. Declare such a parameter `text`. An empty number or `boolean` where a date is expected, `CAST({day} AS date)` or
   `COALESCE(sold_on, {day})`, ends with "cannot cast type bigint to date" or a like error: declare it `date`. And `SELECT {share} AS share`
-  with an empty number or `boolean` gives a column of its type, as with a value; it was a column of texts. More in the [reference](docs/reference/units/worker-postgres.md#interfaces).
+  with an empty number or `boolean` gives a column of numbers or of yes/no values; it was a column of texts. An empty `float`, `double` or `real`
+  goes as a `numeric`: in `COALESCE({p}, amount)` an empty `float` cut an exact amount to about 15 digits. More in the [reference](docs/reference/units/worker-postgres.md#interfaces).
 - **`validate`: a collation, a type or a table hint in a question has to be a plain name.** Another one is refused with `name_not_plain`,
   and the message says which of the three it is. A collation may have letters, digits and `_`. **After the update** these are refused too:
   in `CONVERT` and `TRY_CONVERT` a type of your own, and a style that is not a written number; in `WITH (…)` a comment, an index name with

@@ -167,6 +167,12 @@ class ConversionsSpec :
             b.value.stringValue.contains("extra") shouldBe true
         }
 
+        "bare null → an empty value without a type" {
+            val b = parametersToBindings(buildJsonObject { put("p", kotlinx.serialization.json.JsonNull) }).single()
+            b.type shouldBe ""
+            b.value.isNull shouldBe true
+        }
+
         "typed form with null value → is_null binding" {
             val args =
                 buildJsonObject {
