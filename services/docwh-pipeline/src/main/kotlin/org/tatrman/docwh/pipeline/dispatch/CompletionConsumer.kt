@@ -10,6 +10,8 @@ import kotlinx.serialization.SerializationException
 import org.slf4j.LoggerFactory
 import org.tatrman.docwh.pipeline.catalog.LineageRecorder
 import org.tatrman.docwh.pipeline.clients.StoreClient
+import org.tatrman.docwh.pipeline.errorNumber
+import org.tatrman.docwh.pipeline.keptWords
 import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.plan.Planner
 import org.tatrman.docwh.pipeline.queue.PipelineMetrics
@@ -55,7 +57,7 @@ import org.tatrman.pgmq.Queues
  *   ([Planner.onStepFinished]'s `defer`) instead of decided here — a successor whose `when:` read keeps failing
  *   fails itself there, never its source;
  * - a FAILED one: the run FAILED, and its step — when this run is still the step's current attempt — FAILED
- *   `completion/unapplicable: <class>: <first line>`.
+ *   `completion/unapplicable: <class>: <[keptWords]>`.
  * Then the plan's status is refreshed, best-effort. A poison transaction that keeps failing too is given up past
  * 2 × [maxDeliveries] reads: the message archived alone, an ERROR naming the run and the step.
  *
@@ -152,7 +154,7 @@ class CompletionConsumer(
         c: Completion,
         e: Exception,
     ) {
-        val why = "completion/unapplicable: ${e.javaClass.simpleName}: ${e.message?.lineSequence()?.first()}"
+        val why = "completion/unapplicable: ${e.javaClass.simpleName}: ${keptWords(e, errorNumber())}"
         val answered = c.status in ANSWERED
         log.error(
             "completion of {} ({}) read {} times and never applied: {}{}",

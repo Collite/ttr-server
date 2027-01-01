@@ -4,9 +4,11 @@ package org.tatrman.docwh.pipeline.grpc
 import io.grpc.Status
 import io.grpc.stub.StreamObserver
 import org.slf4j.LoggerFactory
+import org.tatrman.docwh.pipeline.errorNumber
 import org.tatrman.docwh.pipeline.operator.Caller
 import org.tatrman.docwh.pipeline.operator.OperationException
 import org.tatrman.docwh.pipeline.operator.Operations
+import org.tatrman.docwh.pipeline.unexpectedError
 import org.tatrman.docwh.pipeline.v1.AffectedSet
 import org.tatrman.docwh.pipeline.v1.Asset
 import org.tatrman.docwh.pipeline.v1.EvaluateJobRequest
@@ -161,8 +163,9 @@ class PipelineServiceImpl(
                 observer.onError(Status.fromCode(e.code).withDescription(e.message).asException())
                 return
             } catch (e: Exception) {
-                log.error("PipelineService call failed", e)
-                observer.onError(Status.INTERNAL.withDescription(e.message).asException())
+                val number = errorNumber()
+                log.error("PipelineService call failed (number {})", number, e)
+                observer.onError(Status.INTERNAL.withDescription(unexpectedError(number)).asException())
                 return
             }
         observer.onNext(value)
