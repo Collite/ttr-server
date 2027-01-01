@@ -403,7 +403,9 @@ def _legacy_morphodita_lemma(parts: list[str]) -> str:
 
 
 def _morphodita_lemma_row(parts: list[str]) -> MorphoditaLemmaRow:
-    _, feats = pdt_to_ud(parts[2] if len(parts) > 2 else "", parts[1] if len(parts) > 1 else "", parts[0])
+    tag = parts[2] if len(parts) > 2 else ""
+    lemma = parts[1] if len(parts) > 1 else ""
+    _, feats = pdt_to_ud(tag, lemma, parts[0])
     return MorphoditaLemmaRow(
         parts[0], _legacy_morphodita_lemma(parts), len(parts) > 1,
         feats.get("Polarity", ""), feats.get("Degree", ""),

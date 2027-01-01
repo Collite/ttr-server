@@ -183,20 +183,32 @@ class EngineVersion(_message.Message):
     def __init__(self, op: _Optional[str] = ..., engine: _Optional[str] = ..., model: _Optional[str] = ..., model_version: _Optional[str] = ...) -> None: ...
 
 class BatchLemmatizeRequest(_message.Message):
-    __slots__ = ("texts", "language", "include_word_alignment")
+    __slots__ = ("texts", "language", "include_word_alignment", "include_features")
     TEXTS_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_WORD_ALIGNMENT_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_FEATURES_FIELD_NUMBER: _ClassVar[int]
     texts: _containers.RepeatedScalarFieldContainer[str]
     language: str
     include_word_alignment: bool
-    def __init__(self, texts: _Optional[_Iterable[str]] = ..., language: _Optional[str] = ..., include_word_alignment: _Optional[bool] = ...) -> None: ...
+    include_features: bool
+    def __init__(self, texts: _Optional[_Iterable[str]] = ..., language: _Optional[str] = ..., include_word_alignment: _Optional[bool] = ..., include_features: _Optional[bool] = ...) -> None: ...
 
 class LemmaList(_message.Message):
-    __slots__ = ("lemmas",)
+    __slots__ = ("lemmas", "features")
     LEMMAS_FIELD_NUMBER: _ClassVar[int]
+    FEATURES_FIELD_NUMBER: _ClassVar[int]
     lemmas: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, lemmas: _Optional[_Iterable[str]] = ...) -> None: ...
+    features: _containers.RepeatedCompositeFieldContainer[LemmaFeatures]
+    def __init__(self, lemmas: _Optional[_Iterable[str]] = ..., features: _Optional[_Iterable[_Union[LemmaFeatures, _Mapping]]] = ...) -> None: ...
+
+class LemmaFeatures(_message.Message):
+    __slots__ = ("polarity", "degree")
+    POLARITY_FIELD_NUMBER: _ClassVar[int]
+    DEGREE_FIELD_NUMBER: _ClassVar[int]
+    polarity: str
+    degree: str
+    def __init__(self, polarity: _Optional[str] = ..., degree: _Optional[str] = ...) -> None: ...
 
 class BatchLemmatizeResponse(_message.Message):
     __slots__ = ("results", "used", "word_alignments")
