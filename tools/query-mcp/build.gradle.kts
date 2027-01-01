@@ -152,6 +152,14 @@ dependencies {
     testImplementation(project(":services:dispatch"))
     testImplementation(project(":workers:worker-postgres"))
     testImplementation(project(":shared:libs:kotlin:component-testkit"))
+    // CheckedModelWholeChainSpec and DslQuestionWholeWaySpec: the real validate and the real translate behind this module
+    // and query. Their classes only: their resources (application.conf) would merge into this module's.
+    for (service in listOf("validate", "translate")) {
+        val classes = rootProject.file("services/$service/build/classes/kotlin/main")
+        testImplementation(files(classes).builtBy(":services:$service:compileKotlin"))
+    }
+    testImplementation(project(":shared:libs:kotlin:translate-snapshot"))
+    testImplementation(libs.tatrman.ttr.translator)
 
     // Integration tier (testing arc Stage 2.2) — drives the `query` tool over real
     // HTTP/MCP (StreamableHTTP) against the live `query-runquery` context. The

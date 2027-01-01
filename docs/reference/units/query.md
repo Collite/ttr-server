@@ -45,7 +45,11 @@ from. When the names within one question differ, query asks the question again f
 changes again, it refuses with `translator_unavailable` and "The model changed while the question was translated; ask
 again." This holds for `Run`, `Compile` and row writes, and always before anything is dispatched. The counter
 `query_model_changed_total` has the attribute `outcome`: `asked_again` or `refused`. A translate that names no model is
-not compared.
+not compared. Each call after the first one tells translate the model's name, so metadata is asked once for them all.
+
+The plan goes to dispatch with the name of the model that validate checked it with. When the model changes after that and
+translate no longer has the named one, the worker answers `translator_unavailable`. Nothing has been sent to the database, and query
+does not ask again by itself: the caller may ([a new model](translate.md#a-new-model)).
 
 **A message that is too large.** When translate or validate refuses a message for its size, or their answer is over query's own limit,
 the message of `detector_unavailable`, `translator_unavailable` or `validator_unavailable` is the gRPC library's own, as
@@ -70,8 +74,10 @@ for this one now; nothing has run". Send it again a little later.
 
 <a id="large-calls-at-the-same-time"></a>
 **Large calls at the same time.** Send at most four large reads at once, and send a large write again when it is
-[refused for want of room](#room-for-large-requests). Four large reads at once were all answered in the runs of the table below. A single
-one can still fail: in a later run one did, because `dispatch` had no room left for its buffers. Send such a read again. Of eight at once
+[refused for want of room](#room-for-large-requests). **More than four large reads at once can use up the memory of a pod** of
+`worker-postgres`, `query` or `dispatch` and end it, and every call that is under way there fails with it. A later release changes the
+memory shares. Four large reads at once were all answered in the runs of the table below. A single one can still fail: in a later run one
+did, because `dispatch` had no room left for its buffers. Send such a read again. Of eight at once
 most fail, and mostly together: in eight tries seven of the eight were answered twice, six once, and one or none five times. After such
 a failure send fewer at a time. Of writes of 14 MB one is taken at a time, and the others are refused until it is done. Measured in two
 runs on a laptop, with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each, and 33 percent

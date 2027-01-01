@@ -23,7 +23,32 @@ data class ModelName(
 ) {
     override fun toString(): String = "$version;$tables;$settings"
 
+    /** [checked] of the same model. */
+    val checked: String get() = checked(version, tables)
+
     companion object {
+        /**
+         * The form of [checked]. **Raise it with every change of what [tablesOf] sums or of how a sum is made:** the
+         * two services build the name each with its own copy of this file, and without another form they would never
+         * agree and every question would be refused, for as long as they are of two releases.
+         */
+        const val CHECKED_FORM = "1"
+
+        /**
+         * The name by which the validate service says which model it checked a plan with, and by which the translate
+         * service knows that model again: `<form>;<version>;<tables>`, compared as a whole.
+         */
+        fun checked(
+            version: String,
+            tables: String,
+        ): String = "$CHECKED_FORM;$version;$tables"
+
+        /** [checked] of the model of [snapshot]. */
+        fun checked(snapshot: ModelSnapshot): String = checked(snapshot.model.version, tablesOf(snapshot))
+
+        /** The form that [name] was made in, or null when it is this one. */
+        fun otherForm(name: String): String? = name.substringBefore(';').takeIf { it != CHECKED_FORM }
+
         /** Every table and view of [snapshot], and the database and the schema that the model binds it to. */
         fun tablesOf(snapshot: ModelSnapshot): String =
             sum(

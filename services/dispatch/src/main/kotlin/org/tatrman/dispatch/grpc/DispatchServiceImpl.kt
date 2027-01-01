@@ -110,6 +110,7 @@ class DispatchServiceImpl(
                 .setContext(request.context)
                 .setConnectionId(routing.connectionId)
                 .setOptions(request.options)
+                .setCheckedModel(request.checkedModel)
                 .build()
 
         return flow {

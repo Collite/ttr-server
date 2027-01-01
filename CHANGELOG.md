@@ -71,6 +71,23 @@ outside this repo could notice is in.
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
   the [reference](docs/reference/units/automation.md#the-callback).
+- **`translate`: a question in TransDSL or in the DataFrame DSL goes through the same steps as one in SQL.** This holds from the version
+  after 0.12.0.
+  **A TransDSL question over several tables can give fewer rows.** Its tables are joined by the one foreign key between them, as
+  `FROM paper, salary` in SQL is: with these two in `core` and `amount > 100` as the `filter` the answer had every paper beside every such
+  salary, and now it has each paper beside its own. Without a foreign key the rows stay, and the answer has the warning `JOIN_NO_RELATION`,
+  which is new for these questions; with several it is `JOIN_AMBIGUOUS_RELATIONS`. A question on entities was joined by the model already.
+  - Such a question that is stated on tables and reads an entity, by itself or through a stored query, is refused with `schema_mixed`:
+    state the schema `er`. [query-mcp](docs/reference/units/query-mcp.md)'s `compile` takes a question without `source_schema` as one on
+    tables.
+  - Where a rule has a `mask` it is answered, so there is no need any more to ask in SQL. A rule on the rows of an entity holds in an
+    entity that is made from it by a stored query, as for SQL.
+  - A stored query in TransDSL or in the DataFrame DSL that reads another stored query is refused with `schema_mixed` in a question on
+    tables. Write it in SQL.
+  - A plan inside such a question is taken without `expanded_from`, as `query` takes a plan that a caller sends.
+  - An unknown table, column or function is refused with `rel_node_schema_resolution_failed`, before the question reaches a worker.
+  - These are the codes of `translate` and of `compile`. `query` says `translator_rejected` for both, with the same text.
+  - More in the [reference](docs/reference/units/translate.md).
 - **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
   rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
   the other columns of a table, and what a rule on a column of an entity does not cover.
@@ -120,6 +137,18 @@ outside this repo could notice is in.
     with many callers give it another one.
   - **Update `worker-postgres` and `worker-mssql` before `translate`.** For an older worker `translate` asks `metadata` for each row of a
     write: the statements of 9,999 rows then take 2 seconds and not 1.
+- **`translate` writes the SQL of a question from the model that the question was compiled with, and asks `metadata` less often.** More in
+  the [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
+  - **`metadata` is asked once for the translation of a question,** or twice where no rule on tables is loaded. While
+    every call asked, as the entry above on the new model says, it was two to four times.
+    The translation of a question is 0.1 to 0.7 ms shorter than then, and with ten callers at once one replica translates 5 to 12 % more
+    questions in a second (on a laptop, without a network).
+  - **A question can be refused with `translator_unavailable` when the model changes while the question is on its way.** Nothing has been
+    sent to the database, and it may come again. While `metadata` itself is updated this can last some seconds.
+  - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so. The
+    order of the update does not matter.
+  - **New fields:** `checked_model` in `ValidateResponse`, `DispatchRequest`, `ExecuteRequest` and `UnparseRequest`, and
+    `model_identity` in `ParseRequest`. A client that calls `validate` and `translate` itself should hand `checked_model` on.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
@@ -278,8 +307,9 @@ outside this repo could notice is in.
   (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
   Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
   share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
-  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
-  only the one call, because the heap and the buffers outside it can together reach the limit.
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query`, `dispatch` or
+  `worker-postgres`, and not only the one call, because the heap and the buffers outside it can together reach the limit. **Keep to four
+  large reads at once;** a later release changes the shares.
   A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
