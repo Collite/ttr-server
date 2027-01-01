@@ -22,8 +22,11 @@ import org.tatrman.automation.api.bodiesUpTo
 import org.tatrman.automation.api.PieceReaders
 import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.graphRoutes
+import org.tatrman.automation.api.approvalRoutes
+import org.tatrman.automation.api.ruleTableRoutes
 import org.tatrman.automation.api.instanceRoutes
 import org.tatrman.automation.api.caseRoutes
+import org.tatrman.automation.api.checkRoutes
 import org.tatrman.automation.api.descriptorRoutes
 import org.tatrman.automation.api.directCallsClosed
 import org.tatrman.automation.api.directRoutes
@@ -41,6 +44,11 @@ import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.MetadataHandshake
 import org.tatrman.automation.bundle.StudioChangePreviewAuthority
 import org.tatrman.automation.bundle.previewCaContext
+import org.tatrman.automation.approvals.ApprovalRows
+import org.tatrman.automation.approvals.PieceApprovals
+import org.tatrman.automation.checks.CasePerformers
+import org.tatrman.automation.checks.Checks
+import org.tatrman.automation.checks.GoldenScore
 import org.tatrman.automation.config.AutomationConfig
 import org.tatrman.automation.config.VerdictSink
 import org.tatrman.automation.delivery.Callbacks
@@ -91,6 +99,7 @@ import org.tatrman.automation.api.queryRoutes
 import org.tatrman.automation.bundle.Approver
 import org.tatrman.automation.ledger.StagingRetention
 import org.tatrman.automation.protocol.ProtocolRecorder
+import org.tatrman.automation.protocol.ProtocolRetention
 import org.tatrman.automation.query.IrisGolem
 import org.tatrman.automation.query.NoGolem
 import org.tatrman.automation.query.QueryLimits
@@ -148,7 +157,7 @@ fun main() = serve(ConfigFactory.load())
 
 fun serve(
     config: Config,
-    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles, Performers, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
 ) {
     // Ktor's own hook closes the port first. Here it stays open until the steps in flight have ended: a client that still
@@ -209,7 +218,7 @@ val Draining = EventDefinition<Application>()
  */
 fun Application.module(
     config: Config,
-    workflowsOf: (Bundles, Performers) -> Workflows = ::ServedWorkflows,
+    workflowsOf: (Bundles, Performers, Performers) -> Workflows = ::ServedWorkflows,
     admissionOf: (Admission) -> Admission = { it },
     loaderOf: (AutomationConfig, Clock, List<HeldFiles>) -> BundleLoader = ::bundleLoader,
 ) {
@@ -308,14 +317,10 @@ fun Application.module(
     val tokens = ServiceTokens.keycloak(automation.connections, automation.auth.tokenUrl)
     val opened = OpenedDoor(automation, tokens)
     val door = opened.door
+    val llm = automation.llm?.let { it to LlmGateway(it) }
     val typist =
-        automation.llm?.let {
-            Typist(
-                LlmGateway(it),
-                it.callsAtOnce,
-                it.maxCallsPerStep,
-                automation.calls.defaultRetry,
-            )
+        llm?.let { (asks, gateway) ->
+            Typist(gateway, asks.callsAtOnce, asks.maxCallsPerStep, automation.calls.defaultRetry)
         }
     val decisions =
         Decisions(
@@ -355,7 +360,15 @@ fun Application.module(
             automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
             typist,
         )
-    val workflows = workflowsOf(bundles, performers)
+    val checking =
+        CasePerformers(
+            staging,
+            CallDefaults(automation.calls.defaultRetry, automation.workflow.longestStep),
+            automation.checks,
+            automation.workflow.maxRounds,
+            automation.workflow.maxHeldBytes(Runtime.getRuntime().maxMemory()),
+        )
+    val workflows = workflowsOf(bundles, performers, checking)
     // It stops the start when the database does not suit it.
     workflowEngine = WorkflowEngine(automation.db, db.getDataSource(), workflows, automation.workflow, pause)
     val callbacks =
@@ -366,6 +379,19 @@ fun Application.module(
             automation.callbacks,
         )
     val callbacksRead = telemetry.callbacks(callbacks::open)
+    val checks =
+        Checks(
+            db.getDataSource(),
+            bundles,
+            workflowEngine,
+            checking,
+            automation.checks,
+            ledgerBundles,
+            llm?.let { (asks, gateway) ->
+                GoldenScore(gateway, asks.callsAtOnce, automation.calls.defaultRetry, automation.checks)
+            },
+            automation.version,
+        )
     // Durable readers and descriptors still need dependencies during HTTP drain; close them only afterwards.
     monitor.subscribe(ApplicationStopped) {
         // Before the database goes: a request that still comes is refused, not answered with its failure.
@@ -389,13 +415,17 @@ fun Application.module(
     monitor.subscribe(Draining) {
         draining.set(true)
         callbacks.stopTaking()
+        // First: a case that it started now would wait for another replica.
+        checks.close()
         workflowEngine.drain()
     }
     workflowEngine.start()
+    checks.start()
     callbacks.start(this)
     // Before the database closes; the calls under way end first.
     monitor.subscribe(ApplicationStopping) {
         callbacksRead.close()
+        checks.close()
         runBlocking(Dispatchers.Default) { callbacks.stop() }
     }
     val served = { bundles.served }
@@ -419,7 +449,6 @@ fun Application.module(
             automation.version,
         )
     val refusals = AdmissionRefusals(db.getDataSource())
-    val protocolHistory = Duration.ofDays(automation.retention.protocolDays)
     val queryStep =
         QueryStep(
             served,
@@ -439,6 +468,9 @@ fun Application.module(
             attempts = AdHocTelemetry(telemetry.tracer),
         )
     val sweeper = StagingSweeper(StagingRetention(automation.retention, clock), staging)
+    val protocols = ProtocolRetention(db.getDataSource(), clock, automation.retention.protocolDays)
+    protocols.begin()
+    val protocolsRead = telemetry.protocolsDue(protocols::due)
     val upkeep =
         Upkeep(
             UPKEEP_EVERY,
@@ -447,13 +479,18 @@ fun Application.module(
                 "waiting runs" to { ledger.failWaitingRuns() },
                 "staged outputs" to { sweeper.sweep() },
                 "refusal locations" to { ledger.purgeExpiredRefusalLocations() },
-                "route history" to { ledger.purgeExpiredRouteHistory() },
-                "refused requests" to { refusals.purge(clock.instant().minus(protocolHistory)) },
+                "refused requests" to { protocols.whenItStands(refusals::purge) },
+                "runs of checks" to { checks.forget(protocols::whenItStands) },
                 "bundle files" to { ledgerBundles.deleteUnusedFiles(clock.instant().minus(BUNDLE_FILES_KEPT)) },
+                // The last one: it may take seconds.
+                "protocols" to { protocols.pass() },
             ),
         ).start(this)
     // Before the database closes; a pass in hand ends first.
-    monitor.subscribe(ApplicationStopping) { runBlocking(Dispatchers.Default) { upkeep.cancelAndJoin() } }
+    monitor.subscribe(ApplicationStopping) {
+        protocolsRead.close()
+        runBlocking(Dispatchers.Default) { upkeep.cancelAndJoin() }
+    }
 
     // One for both routes: what either loads is in the same memory.
     val keptRows = KeptRows(workflowEngine::tryLargePlace)
@@ -498,8 +535,32 @@ fun Application.module(
                 ProtocolRecorder(ledger),
                 decisionReaders,
             )
-            graphRoutes(PieceReaders(bundles, db.getDataSource(), automation.ops.roles, gate, decisionReaders))
+            // Whoever approves has to see what of; of a run only what its own readers may.
+            val pieceReaders =
+                PieceReaders(
+                    bundles,
+                    db.getDataSource(),
+                    automation.ops.roles + automation.ops.approveRoles,
+                    gate,
+                    decisionReaders,
+                )
+            graphRoutes(pieceReaders)
+            ruleTableRoutes(pieceReaders)
             instanceRoutes(Instances(db.getDataSource()), automation.ops.roles, gate)
+            checkRoutes(
+                checks,
+                automation.checks.roles,
+                automation.checks.roles + automation.ops.approveRoles,
+                gate,
+            )
+            val approvalRows = ApprovalRows(db.getDataSource())
+            approvalRoutes(
+                PieceApprovals(bundles, ledgerBundles, ledgerBundles, approvalRows, checks, clock::instant),
+                approvalRows,
+                pieceReaders,
+                automation.ops.approveRoles,
+                gate,
+            )
             directRoutes(directCalls, automation.auth.audience, automation.rawEnabled, pause::holds)
             reviewRoutes(Reviews(db.getDataSource()), automation.ops.reviewRoles, gate)
             pauseRoutes(pause, automation.ops.pauseRoles, gate)

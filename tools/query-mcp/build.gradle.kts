@@ -152,14 +152,10 @@ dependencies {
     testImplementation(project(":services:dispatch"))
     testImplementation(project(":workers:worker-postgres"))
     testImplementation(project(":shared:libs:kotlin:component-testkit"))
-    // CheckedModelWholeChainSpec: the real validate and the real translate between them. Their classes only: their
-    // resources (application.conf) would merge into this module's.
+    // CheckedModelWholeChainSpec and DslQuestionWholeWaySpec: the real validate and the real translate behind this module
+    // and query. Their classes only: their resources (application.conf) would merge into this module's.
     for (service in listOf("validate", "translate")) {
-        val classes =
-            rootProject
-                .project(":services:$service")
-                .layout.buildDirectory
-                .dir("classes/kotlin/main")
+        val classes = rootProject.file("services/$service/build/classes/kotlin/main")
         testImplementation(files(classes).builtBy(":services:$service:compileKotlin"))
     }
     testImplementation(project(":shared:libs:kotlin:translate-snapshot"))

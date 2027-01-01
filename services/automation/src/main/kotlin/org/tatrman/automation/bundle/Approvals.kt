@@ -22,6 +22,19 @@ fun interface ApprovalReader {
         fp: String,
     ): GivenApproval? = null
 
+    /** The most recent approval of this object under any fingerprint; null when there is none, or it is not kept. */
+    fun latest(
+        kind: String,
+        obj: String,
+    ): GivenApproval? = null
+
+    /** How the last approval of this fingerprint was taken back; null when none was, or it is not kept. */
+    fun withdrawn(
+        kind: String,
+        obj: String,
+        fp: String,
+    ): Withdrawal? = null
+
     /**
      * The approvals of [objects] read once, to answer many questions from (a descriptor asks four per
      * deployment). The default asks each question of this reader.
@@ -32,6 +45,14 @@ fun interface ApprovalReader {
 data class GivenApproval(
     val by: String,
     val at: Instant,
+    /** The compiler that had made the piece; null when it is not known. */
+    val toolchain: String? = null,
+)
+
+data class Withdrawal(
+    val by: String,
+    val at: Instant,
+    val note: String?,
 )
 
 /** Which of a deployment's fingerprints lack an approval — empty = not stale. */

@@ -687,7 +687,7 @@ class TypingSpec :
                     decisions(gateway, door(listOf(1L, "p\u0159ije\u010f \"brzy\"\u0000")), keep = keep)
                         .decide(ask(compiled, 1, Duration.ofSeconds(120)))
                 val whole = decided(1_000_000).record
-                for ((part, values) in listOf("llmCalls" to "", "inputs" to ", \"values\": 5")) {
+                for ((part, values) in listOf("llmCalls" to "", "inputs" to ", \"values\": 7")) {
                     val bytes =
                         whole
                             .getValue(part)

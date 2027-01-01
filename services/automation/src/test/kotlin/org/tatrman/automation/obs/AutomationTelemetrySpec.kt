@@ -137,6 +137,22 @@ class AutomationTelemetrySpec :
             open.close()
         }
 
+        "the protocols over their time are a gauge, 0 when none is, silent while the ledger cannot be read" {
+            val reader = InMemoryMetricReader.create()
+            var read = { 7L }
+            val due = AutomationTelemetry(sdk(reader)).protocolsDue { read() }
+
+            fun values() =
+                reader.collectAllMetrics().associate { it.name to it.longGaugeData.points.map { p -> p.value } }
+
+            values() shouldBe mapOf(AutomationTelemetry.PROTOCOLS_DUE to listOf(7L))
+            read = { 0 }
+            values() shouldBe mapOf(AutomationTelemetry.PROTOCOLS_DUE to listOf(0L))
+            read = { error("the database is away") }
+            values() shouldBe emptyMap()
+            due.close()
+        }
+
         "D-142: the task and queue gauges are gone" {
             val reader = InMemoryMetricReader.create()
             AutomationTelemetry(sdk(reader)).refreshed("ok")

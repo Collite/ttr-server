@@ -50,6 +50,11 @@ checked with (`checked_model` in the request). All statements of one write come 
 ([translate](translate.md#a-new-model)); if the model changes while they are made, or translate is updated from a version that does
 not name its model, the write is refused in the same way.
 
+**Large calls at the same time.** With the charts' values four reads of 33 MB at once were answered, and of eight at once most failed.
+Eight can also reach the memory limit of the pod and end it, and every call that is under way there fails with it. Large writes reach
+the worker only as far as `query` has [room for them](query.md#room-for-large-requests), and each replica of `query` has a room of its
+own. The figures are on the page of [query](query.md#large-calls-at-the-same-time).
+
 **Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
 names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one
 row: the column `code` (int32), read from the output parameter that `code_out` names, then one column per declared

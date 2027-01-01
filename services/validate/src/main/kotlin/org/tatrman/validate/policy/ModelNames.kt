@@ -21,6 +21,7 @@ import org.tatrman.plan.v1.TableScanNode
 import org.tatrman.translate.snapshot.BindingNames
 import org.tatrman.translate.snapshot.ModelName
 import org.tatrman.validate.stages.PlanWalker
+import org.tatrman.validate.stages.RuleEnforcer
 import org.tatrman.validate.stages.dotted
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
@@ -234,13 +235,15 @@ class RelationPlacer(
     private var last: Answered? = null
 
     /**
-     * [plan] for [caller]. Fails with gRPC `UNAVAILABLE` when metadata does not give the model: nothing goes on
-     * unchecked.
+     * [plan] for [caller]. One with a part that this build cannot read is refused where a rule applies to the caller:
+     * which tables are read there, nobody can say. Fails with gRPC `UNAVAILABLE` when metadata does not give the model:
+     * nothing goes on unchecked.
      */
     suspend fun place(
         plan: PlanNode,
         caller: Caller,
     ): Result {
+        if (rules.hasTableRulesFor(caller) && holdsUnknown(plan)) return Refused(listOf(UNKNOWN_PART))
         val names = names()
         val missing = LinkedHashSet<QualifiedName>()
         val placed =
@@ -393,6 +396,24 @@ class RelationPlacer(
                 .setCode(code)
                 .setHumanMessage(human)
                 .build()
+
+        private val UNKNOWN_PART =
+            error(
+                RuleEnforcer.PLAN_PART_UNKNOWN,
+                "The plan has a part that this validate does not know, and a rule applies to the caller. " +
+                    "Roll validate to the release of translate.",
+            )
+
+        /** Whether a field stands in [message], at any depth, that this build has no name for: a newer sender's. */
+        private fun holdsUnknown(message: Message): Boolean =
+            message.unknownFields.serializedSize > 0 ||
+                message.allFields.any { (field, value) ->
+                    when {
+                        field.javaType != FieldDescriptor.JavaType.MESSAGE -> false
+                        field.isRepeated -> (value as List<*>).any { holdsUnknown(it as Message) }
+                        else -> holdsUnknown(value as Message)
+                    }
+                }
 
         /** Every field of every message is read, not a list of node kinds: a new kind needs nothing here. */
         private fun renamed(

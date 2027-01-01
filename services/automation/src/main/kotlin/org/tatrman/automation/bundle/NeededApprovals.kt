@@ -57,7 +57,7 @@ internal object NeededApprovals {
             val fingerprints = at.manifest.fingerprints
             asked(NeededApproval(at.manifest.kind, at.name, fingerprints.text))
             asked(NeededApproval("values", at.name, fingerprints.values))
-            for (use in at.manifest.uses + at.steps.flatMap(::named) + calls(at)) {
+            for (use in usesOf(at)) {
                 when (use.kind) {
                     PieceManifest.WORKFLOW, PieceManifest.RECIPE -> {
                         val served =
@@ -88,7 +88,10 @@ internal object NeededApprovals {
     fun itself(
         deployment: WorkflowDeployment,
         bundle: Bundle,
-    ): NeededApproval = deployment.qname.name.let { NeededApproval(DEPLOYMENT, it, bundle.deploymentFps.getValue(it)) }
+    ): NeededApproval =
+        deployment.qname.name.let {
+            NeededApproval(Approvables.DEPLOYMENT, it, bundle.deploymentFps.getValue(it))
+        }
 
     /** Everything that some workflow or recipe of [bundle] needs, as it is there. */
     fun ofAll(bundle: Bundle): Set<NeededApproval> =
@@ -110,8 +113,10 @@ internal object NeededApprovals {
         return bundle.approvalsOf[name] ?: of(piece, bundle.pieces)
     }
 
-    private const val DEPLOYMENT = "deployment"
     const val LLM_CALL = "llm_call"
+
+    /** What [piece] uses itself, and not through another one. */
+    fun usesOf(piece: LoadedPiece): List<PieceUse> = piece.manifest.uses + piece.steps.flatMap(::named) + calls(piece)
 
     /** The LLM calls that a recipe makes, as its own list has them. */
     private fun calls(piece: LoadedPiece): List<PieceUse> =

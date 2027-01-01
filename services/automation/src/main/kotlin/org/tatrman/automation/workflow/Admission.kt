@@ -7,9 +7,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.tatrman.automation.api.RequestErrorCode
 import org.tatrman.automation.api.RequestRefused
 import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Approvables
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.GivenApproval
@@ -324,9 +326,7 @@ class ServedAdmission(
             val same = if (decides === bundle) asked.toSet() else NeededApprovals.ofAll(bundle) + asked.last()
             val calls = if (decides === bundle) emptyList() else same.filter { it.kind == NeededApprovals.LLM_CALL }
             val given = approvals.snapshot((asked + calls).map { it.name }.distinct())
-            val models by lazy {
-                calls.filter { given.approved(it.kind, it.name, it.fingerprint) }.mapNotNull(bundle::modelOf)
-            }
+            val models by lazy { bundle.approvedModels(calls, given) }
 
             fun needed(piece: NeededApproval) =
                 piece in same || (piece.kind == NeededApprovals.LLM_CALL && decides.modelOf(piece) !in models)
@@ -363,6 +363,21 @@ class ServedAdmission(
                     put("kind", missing.kind)
                     put("name", missing.name)
                     put("fingerprint", missing.fingerprint)
+                    // By whom and why is for those who approve, and this answer is for every client.
+                    given.withdrawn(missing.kind, missing.name, missing.fingerprint)?.let { gone ->
+                        putJsonObject("withdrawn") { put("at", "${gone.at}") }
+                        return@buildJsonObject
+                    }
+                    // An update of the compiler gives a piece that nobody has changed another fingerprint.
+                    val before = given.latest(missing.kind, missing.name)?.toolchain
+                    val now =
+                        missing.takeIf { it.served }?.let {
+                            Approvables.toolchain(it.kind, it.name, it.fingerprint, decides)
+                        }
+                    if (before != null && now != null) {
+                        put("approvedWith", before)
+                        put("compiledWith", now)
+                    }
                 },
             )
         }
@@ -505,6 +520,16 @@ internal object WorkflowPieces {
         return null
     }
 }
+
+/** The models that those of the LLM [calls] of this bundle ask which are [approved]: they get live texts already. */
+internal fun Bundle.approvedModels(
+    calls: Collection<NeededApproval>,
+    approved: ApprovalReader,
+): Set<String> =
+    calls
+        .filter { approved.approved(it.kind, it.name, it.fingerprint) }
+        .mapNotNull { modelOf(it) }
+        .toSet()
 
 /** The model that [call] asks; null when nothing here says it. Its fingerprint covers it, so there is one at most. */
 private fun Bundle.modelOf(call: NeededApproval): String? =

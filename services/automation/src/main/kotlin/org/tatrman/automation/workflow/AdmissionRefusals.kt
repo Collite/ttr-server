@@ -9,6 +9,7 @@ import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.NUL
 import org.tatrman.automation.journal.exec
 import org.tatrman.automation.journal.readCommitted
+import java.sql.Connection
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.sql.DataSource
@@ -48,10 +49,10 @@ class AdmissionRefusals(
     }
 
     /** Deletes what is older than [until]. */
-    fun purge(until: Instant): Int =
-        db.readCommitted {
-            it.exec("DELETE FROM automation.admission_refusals WHERE at <= ?", until.atOffset(ZoneOffset.UTC))
-        }
+    fun purge(
+        c: Connection,
+        until: Instant,
+    ): Int = c.exec("DELETE FROM automation.admission_refusals WHERE at <= ?", until.atOffset(ZoneOffset.UTC))
 
     /** What could be read of a request, whether it was a good one or not. */
     data class Asked(

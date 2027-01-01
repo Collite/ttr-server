@@ -82,21 +82,67 @@ class PlanWalkerSpec :
             ColumnUsage.columnNames(plan) shouldBe setOf("country", "active")
         }
 
-        "ExpressionRewriter masks column refs inside a subquery" {
+        "maskScans gives the value out right above the scan, in a subquery too, and rebuilds nothing else" {
             val regions = qname("db", "dbo", "regions")
-            val sub = filter(eq(columnRef("active"), intLiteral(1)), scan(regions))
+            val listed =
+                PlanNode
+                    .newBuilder()
+                    .setTableScan(
+                        TableScanNode
+                            .newBuilder()
+                            .setTable(regions)
+                            .addOutputColumns(ColumnRef.newBuilder().setName("region_code").setAlias("code"))
+                            .addOutputColumns(ColumnRef.newBuilder().setName("active").setAlias("live")),
+                    ).build()
+            val sub = filter(eq(columnRef("live"), intLiteral(1)), listed)
             val plan = filter(inSubquery(columnRef("country"), sub), scan(customers))
+            val stars = stringLiteral("***")
 
             val masked =
-                ExpressionRewriter.rewriteColumnRefs(plan) { ref ->
-                    if (ref.name == "active") stringLiteral("***") else null
+                PlanWalker.maskScans(plan) { table ->
+                    if (table == regions) listOf(PlanWalker.Mask("Active", stars)) else emptyList()
                 }
 
-            val rewrittenSubCondition =
-                masked.filter.condition.subquery.subquery.filter.condition
-            rewrittenSubCondition.function
-                .operandsList[0]
-                .hasLiteral() shouldBe true
+            masked.filter.input shouldBe plan.filter.input
+            val inner = masked.filter.condition.subquery.subquery.filter
+            inner.condition shouldBe sub.filter.condition
+            // The projection takes the renaming over, and the scan names its columns as the table does.
+            val project = inner.input.project
+            project.expressionsList.map { it.alias } shouldBe listOf("code", "live")
+            project.expressionsList.map { it.expression } shouldBe listOf(columnRef("region_code"), stars)
+            val under = project.input.tableScan
+            under.outputColumnsList.map { it.name to it.alias } shouldBe listOf("region_code" to "", "active" to "")
+            (PlanWalker.maskScans(plan) { emptyList() } === plan) shouldBe true
+        }
+
+        "a stamp stays in a plan on entities and goes from one that scans a table" {
+            fun stamped(input: PlanNode) =
+                PlanNode
+                    .newBuilder()
+                    .setProject(
+                        ProjectNode
+                            .newBuilder()
+                            .setInput(input)
+                            .addExpressions(NamedExpression.newBuilder().setExpression(columnRef("id")).setAlias("id"))
+                            .setExpandedFrom(qname("er", "entity", "note")),
+                    ).build()
+
+            val entity = qname("er", "entity", "customer")
+            val onEntities = PlanNode.newBuilder().apply { scanBuilder.setObject(entity) }.build()
+            (stamped(onEntities).let { PlanWalker.withoutForeignStamps(it) === it }) shouldBe true
+            // A body without any scan: what it stands for is still a read of the entity.
+            val noScan = PlanNode.newBuilder().apply { valuesBuilder }.build()
+            (stamped(noScan).let { PlanWalker.withoutForeignStamps(it) === it }) shouldBe true
+
+            // Translate reads this as a scan of the table, too.
+            val byName = stamped(PlanNode.newBuilder().apply { scanBuilder.setObject(customers) }.build())
+            PlanWalker.withoutForeignStamps(byName).project.hasExpandedFrom() shouldBe false
+
+            val onTables = stamped(filter(inSubquery(columnRef("id"), stamped(scan(orders))), stamped(scan(customers))))
+            val without = PlanWalker.withoutForeignStamps(onTables)
+            PlanWalker.nodes(without).none { it.hasProject() && it.project.hasExpandedFrom() } shouldBe true
+            PlanWalker.nodes(without).size shouldBe PlanWalker.nodes(onTables).size
+            PlanWalker.scannedTables(without) shouldBe setOf(customers, orders)
         }
 
         "AndPredicates.merge collapses one predicate to itself" {

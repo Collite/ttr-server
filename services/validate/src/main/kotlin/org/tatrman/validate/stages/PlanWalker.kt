@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.tatrman.validate.stages
 
-import org.tatrman.plan.v1.CastExpression
 import org.tatrman.plan.v1.ColumnRef
 import org.tatrman.plan.v1.Expression
 import org.tatrman.plan.v1.FilterNode
@@ -10,6 +9,7 @@ import org.tatrman.plan.v1.NamedExpression
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.plan.v1.ProjectNode
 import org.tatrman.plan.v1.QualifiedName
+import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.plan.v1.schemaCodeToToken
 
 /**
@@ -17,7 +17,7 @@ import org.tatrman.plan.v1.schemaCodeToToken
  *
  * Two kinds of operations live here:
  *   - structural inspection (the tables a plan reads or writes, the columns it touches)
- *   - structural rewriting (wrap a scan with a security Filter, mask columns).
+ *   - structural rewriting (put a security Filter or the masks of columns right above a scan).
  *
  * Both are pure: they return a new `PlanNode` and never mutate inputs. Calcite
  * RelNodes are immutable too; this matches that contract.
@@ -84,6 +84,30 @@ internal object PlanWalker {
         }
 
     /**
+     * [plan] without the stamps that translate did not set. It ends each of its own where it leads the entities to
+     * their tables, and it never puts in a body that reads a table: so one in a plan that scans a table came with the
+     * caller's plan, and it is no boundary.
+     */
+    fun withoutForeignStamps(plan: PlanNode): PlanNode {
+        if (nodes(plan).none { it.scansTable() }) return plan
+        return walk(
+            plan,
+            onBoundary = { it.toBuilder().apply { projectBuilder.clearExpandedFrom() }.build() },
+        ) { it }
+    }
+
+    /**
+     * Translate reads either kind of scan as one of a table where the name is a table's. A name without a schema code
+     * can be one: it is placed later.
+     */
+    private fun PlanNode.scansTable(): Boolean =
+        hasTableScan() ||
+            (hasScan() && scan.getObject().schemaCode in setOf(SchemaCode.DB, SchemaCode.SCHEMA_CODE_UNSPECIFIED))
+
+    private fun PlanNode.scannedColumns(): List<ColumnRef> =
+        if (hasTableScan()) tableScan.outputColumnsList else scan.outputColumnsList
+
+    /**
      * The table or entity [node] reads, or null when it reads none itself: a scan, or — LQ (contract L-13) — the
      * boundary Project of an entity stacked on a logical query, stamped `expanded_from` when the translator expanded
      * the query's body in place of the entity's scan. The boundary reads the stacked entity; the scans inside the
@@ -133,10 +157,88 @@ internal object PlanWalker {
     ): PlanNode = wrapScans(plan) { table -> predicate.takeIf { isMatch(table) } }
 
     /**
+     * [plan] with a projection right above every scan of a table or entity that has a mask in [masksOf]: each column
+     * that the scan names goes on under its own name, a masked one as the mask's value. So whatever stands above, a
+     * join, a sort, a group or nothing at all, never had the column. The row filters that [wrapScans] places afterwards
+     * come under the projection, onto the raw rows.
+     *
+     * LQ — a stacked entity's stamped boundary stands for its scan here ([nodesOutsideBoundaries]): it is masked by
+     * the attributes that it exposes, and the scans under it are left alone.
+     */
+    fun maskScans(
+        plan: PlanNode,
+        masksOf: (QualifiedName) -> List<Mask>,
+    ): PlanNode {
+        fun masked(node: PlanNode): PlanNode =
+            scannedTable(node)?.let(masksOf)?.takeIf { it.isNotEmpty() }?.let { projectMasks(node, it) } ?: node
+        return walk(plan, onBoundary = ::masked, intoBoundaries = false, onLeaf = ::masked)
+    }
+
+    /** [column] of a scan is given out as [value]. */
+    class Mask(
+        val column: String,
+        val value: Expression,
+    )
+
+    /**
+     * A scan that renames its columns leaves the renaming to the projection and names them as the table does: a row
+     * filter names them so too, and needs no renaming of its own then ([wrapInFilter]).
+     */
+    private fun projectMasks(
+        node: PlanNode,
+        masks: List<Mask>,
+    ): PlanNode {
+        fun column(
+            name: String,
+            type: String,
+            alias: String,
+        ): NamedExpression {
+            val mask = masks.firstOrNull { it.column.equals(name, ignoreCase = true) }
+            return NamedExpression
+                .newBuilder()
+                .setExpression(mask?.value?.nullOf(type) ?: columnOf(name, type))
+                .setAlias(alias)
+                .build()
+        }
+
+        val project = ProjectNode.newBuilder()
+        if (node.hasProject()) {
+            for (exposed in node.project.expressionsList) {
+                val type = exposed.expression.resultType.ifEmpty { exposed.expression.columnRef.type }
+                project.addExpressions(column(exposed.alias, type, exposed.alias))
+            }
+            return PlanNode.newBuilder().setProject(project.setInput(node)).build()
+        }
+        node.scannedColumns().forEach {
+            project.addExpressions(column(it.name, it.type, it.alias.ifEmpty { it.name }))
+        }
+        val bare = node.toBuilder()
+        val own =
+            if (node.hasTableScan()) {
+                bare.tableScanBuilder.outputColumnsBuilderList
+            } else {
+                bare.scanBuilder.outputColumnsBuilderList
+            }
+        own.forEach { it.clearAlias() }
+        return PlanNode.newBuilder().setProject(project.setInput(bare)).build()
+    }
+
+    /**
+     * A NULL takes the [type] of the column that it stands for, so that a question can go on computing with it. Over a
+     * stored query the plan has no type for a column, and the NULL has none then.
+     */
+    private fun Expression.nullOf(type: String): Expression =
+        if (!hasLiteral() || !literal.isNull) {
+            this
+        } else {
+            toBuilder().setLiteral(literal.toBuilder().setType(type)).setResultType(type).build()
+        }
+
+    /**
      * The one walk. [onNode] sees every node, pre-order; [onLeaf] sees every leaf — a scan, a
      * workspace ref, VALUES — and its result replaces the leaf; [onBoundary] sees a stamped boundary
-     * Project (LQ) after its own parts were walked, and its result replaces it. A node none of whose
-     * parts changed is returned as it is, so a read-only walk builds nothing.
+     * Project (LQ) after its own parts were walked, or as it is without [intoBoundaries], and its result replaces it. A
+     * node none of whose parts changed is returned as it is, so a read-only walk builds nothing.
      */
     private fun walk(
         plan: PlanNode,
@@ -146,7 +248,9 @@ internal object PlanWalker {
         onLeaf: (PlanNode) -> PlanNode,
     ): PlanNode {
         onNode(plan)
-        if (!intoBoundaries && plan.nodeCase == PlanNode.NodeCase.PROJECT && plan.project.hasExpandedFrom()) return plan
+        if (!intoBoundaries && plan.nodeCase == PlanNode.NodeCase.PROJECT && plan.project.hasExpandedFrom()) {
+            return onBoundary(plan)
+        }
 
         fun node(n: PlanNode): PlanNode = walk(n, onNode, onBoundary, intoBoundaries, onLeaf)
 
@@ -369,33 +473,42 @@ internal object PlanWalker {
         plan: PlanNode,
         predicate: Expression,
     ): PlanNode {
-        val renamed =
-            plan.nodeCase == PlanNode.NodeCase.TABLE_SCAN &&
-                plan.tableScan.outputColumnsList.any { it.alias.isNotEmpty() && it.alias != it.name }
-        if (!renamed) return filterOver(plan, predicate)
-        val scan = plan.tableScan
-        val bare = PlanNode.newBuilder().setTableScan(scan.toBuilder().clearOutputColumns()).build()
+        val columns = plan.scannedColumns()
+        if (columns.none { it.alias.isNotEmpty() && it.alias != it.name }) return filterOver(plan, predicate)
+        val bare =
+            plan
+                .toBuilder()
+                .apply {
+                    if (plan.hasTableScan()) {
+                        tableScanBuilder.clearOutputColumns()
+                    } else {
+                        scanBuilder.clearOutputColumns()
+                    }
+                }.build()
         val renaming =
             ProjectNode
                 .newBuilder()
                 .setInput(filterOver(bare, predicate))
                 .addAllExpressions(
-                    scan.outputColumnsList.map { column ->
+                    columns.map { column ->
                         NamedExpression
                             .newBuilder()
-                            .setExpression(
-                                Expression.newBuilder().setColumnRef(
-                                    ColumnRef
-                                        .newBuilder()
-                                        .setName(column.name)
-                                        .setType(column.type),
-                                ),
-                            ).setAlias(column.alias.ifEmpty { column.name })
+                            .setExpression(columnOf(column.name, column.type))
+                            .setAlias(column.alias.ifEmpty { column.name })
                             .build()
                     },
                 )
         return PlanNode.newBuilder().setProject(renaming).build()
     }
+
+    private fun columnOf(
+        name: String,
+        type: String,
+    ): Expression =
+        Expression
+            .newBuilder()
+            .setColumnRef(ColumnRef.newBuilder().setName(name).setType(type))
+            .build()
 
     private fun filterOver(
         plan: PlanNode,
@@ -462,17 +575,10 @@ internal object MixedLayerDetector {
 }
 
 /**
- * DF-V01 — utilities for column-rule enforcement. Two operations:
- *
- *   - [tableQnames] / [columnNames]: enumerate the (table, column) surface a plan touches so the
- *     enforcer can decide whether a `DENY` rule fires. Conservative: a denied `(T, c)` fires if T
- *     is in `tableQnames(plan)` and `c` is in `columnNames(plan)`. Without RESOLVE-stage column
- *     qualification (Phase 08) we can't always disambiguate which TableScan a bare `ColumnRef`
- *     belongs to; this errs toward denying (safer posture for v1).
- *   - [rewriteColumnRefs]: substitute a `ColumnRef` expression with a `mask_expression` everywhere
- *     it appears wrapped in an [Expression] (project expressions, filter/join conditions, cast
- *     sub-expressions). Bare `ColumnRef` slots (group-by keys, sort keys, aggregate args) can't be
- *     substituted with an arbitrary expression — they're documented as out-of-scope for v1 masking.
+ * DF-V01 — the (table, column) surface a plan touches, by which the enforcer decides whether a `DENY` rule fires.
+ * Conservative: a denied `(T, c)` fires if T is in `tableQnames(plan)` and `c` is in `columnNames(plan)`. Without
+ * RESOLVE-stage column qualification (Phase 08) we can't always disambiguate which TableScan a bare `ColumnRef`
+ * belongs to; this errs toward denying (safer posture for v1).
  */
 internal object ColumnUsage {
     /**
@@ -487,6 +593,15 @@ internal object ColumnUsage {
     fun tableQnames(plan: PlanNode): Set<QualifiedName> =
         PlanWalker.nodesOutsideBoundaries(plan).mapNotNullTo(LinkedHashSet(), PlanWalker::scannedTable) +
             PlanWalker.writeTargets(plan)
+
+    /** The tables and entities that a scan reads without naming a column: it gives them all, and does not say which. */
+    fun scannedWithoutColumns(plan: PlanNode): Set<QualifiedName> =
+        PlanWalker
+            .nodesOutsideBoundaries(plan)
+            .filter {
+                (it.hasTableScan() && it.tableScan.outputColumnsCount == 0) ||
+                    (it.hasScan() && it.scan.outputColumnsCount == 0)
+            }.mapNotNullTo(LinkedHashSet(), PlanWalker::scannedTable)
 
     /** Every column name the plan's nodes touch, on the same ground as [tableQnames]. */
     fun columnNames(plan: PlanNode): Set<String> =
@@ -560,211 +675,6 @@ internal object ColumnUsage {
             -> Unit
         }
     }
-}
-
-/**
- * Rewrites `ColumnRef` leaves inside any `Expression` of the plan via [transform] (returns the
- * replacement Expression or `null` to keep the original). Bare `ColumnRef` slots that aren't
- * wrapped in an `Expression` — group-by keys, sort-key columns, aggregate-call args — are not
- * touched. Returns a new PlanNode (proto messages are immutable).
- */
-internal object ExpressionRewriter {
-    fun rewriteColumnRefs(
-        plan: PlanNode,
-        transform: (ColumnRef) -> Expression?,
-    ): PlanNode =
-        when (plan.nodeCase) {
-            PlanNode.NodeCase.TABLE_SCAN, PlanNode.NodeCase.SCAN, PlanNode.NodeCase.WORKSPACE_REF,
-            PlanNode.NodeCase.VALUES, PlanNode.NodeCase.NODE_NOT_SET, PlanNode.NodeCase.ROW_WRITES,
-            PlanNode.NodeCase.PROCEDURE_CALL,
-            -> plan
-            PlanNode.NodeCase.PROJECT ->
-                // LQ — a stacked entity's stamped boundary is a leaf here, as the scan it replaced was: a mask rewrites the
-                // consumers above it, never the boundary (its `x AS x` is what a row policy placed above it reads) nor
-                // the logical query's body under it.
-                if (plan.project.hasExpandedFrom()) {
-                    plan
-                } else {
-                    PlanNode
-                        .newBuilder()
-                        .setProject(
-                            plan.project
-                                .toBuilder()
-                                .clearExpressions()
-                                .addAllExpressions(
-                                    plan.project.expressionsList.map { ne ->
-                                        val rewritten = rewriteExpression(ne.expression, transform)
-                                        if (rewritten === ne.expression) {
-                                            ne
-                                        } else {
-                                            NamedExpression
-                                                .newBuilder()
-                                                .setExpression(rewritten)
-                                                .setAlias(ne.alias)
-                                                .build()
-                                        }
-                                    },
-                                ).setInput(rewriteColumnRefs(plan.project.input, transform)),
-                        ).build()
-                }
-            PlanNode.NodeCase.FILTER ->
-                PlanNode
-                    .newBuilder()
-                    .setFilter(
-                        plan.filter
-                            .toBuilder()
-                            .setCondition(rewriteExpression(plan.filter.condition, transform))
-                            .setInput(rewriteColumnRefs(plan.filter.input, transform)),
-                    ).build()
-            PlanNode.NodeCase.JOIN ->
-                PlanNode
-                    .newBuilder()
-                    .setJoin(
-                        plan.join
-                            .toBuilder()
-                            .apply {
-                                // ttr-server#232 — a join with no condition (a Cartesian product, or a bare JOIN still
-                                // marked `condition_required`) keeps none: an empty one reads as a condition, which the
-                                // translator cannot decode on the re-entry.
-                                if (plan.join.hasCondition()) {
-                                    setCondition(rewriteExpression(plan.join.condition, transform))
-                                }
-                            }.setLeft(rewriteColumnRefs(plan.join.left, transform))
-                            .setRight(rewriteColumnRefs(plan.join.right, transform)),
-                    ).build()
-            PlanNode.NodeCase.UNION ->
-                PlanNode
-                    .newBuilder()
-                    .setUnion(
-                        plan.union
-                            .toBuilder()
-                            .clearInputs()
-                            .addAllInputs(plan.union.inputsList.map { rewriteColumnRefs(it, transform) }),
-                    ).build()
-            PlanNode.NodeCase.AGGREGATE ->
-                PlanNode
-                    .newBuilder()
-                    .setAggregate(
-                        plan.aggregate
-                            .toBuilder()
-                            .setInput(rewriteColumnRefs(plan.aggregate.input, transform)),
-                    ).build()
-            PlanNode.NodeCase.SORT ->
-                PlanNode
-                    .newBuilder()
-                    .setSort(
-                        plan.sort
-                            .toBuilder()
-                            .setInput(rewriteColumnRefs(plan.sort.input, transform)),
-                    ).build()
-            PlanNode.NodeCase.LIMIT_OFFSET ->
-                PlanNode
-                    .newBuilder()
-                    .setLimitOffset(
-                        plan.limitOffset
-                            .toBuilder()
-                            .setInput(rewriteColumnRefs(plan.limitOffset.input, transform)),
-                    ).build()
-            PlanNode.NodeCase.SUBQUERY ->
-                PlanNode
-                    .newBuilder()
-                    .setSubquery(
-                        plan.subquery
-                            .toBuilder()
-                            .setSubquery(rewriteColumnRefs(plan.subquery.subquery, transform)),
-                    ).build()
-            // Store (write-plan root): mask column refs inside the read subtree that
-            // computes the rows being written.
-            PlanNode.NodeCase.STORE ->
-                PlanNode
-                    .newBuilder()
-                    .setStore(
-                        plan.store
-                            .toBuilder()
-                            .setInput(rewriteColumnRefs(plan.store.input, transform)),
-                    ).build()
-        }
-
-    private fun rewriteExpression(
-        e: Expression,
-        transform: (ColumnRef) -> Expression?,
-    ): Expression =
-        when (e.exprCase) {
-            Expression.ExprCase.COLUMN_REF -> transform(e.columnRef) ?: e
-            Expression.ExprCase.FUNCTION -> {
-                val rewritten = e.function.operandsList.map { rewriteExpression(it, transform) }
-                if (rewritten.zip(e.function.operandsList).all { (a, b) -> a === b }) {
-                    e
-                } else {
-                    e
-                        .toBuilder()
-                        .setFunction(
-                            FunctionCall
-                                .newBuilder()
-                                .setOperation(e.function.operation)
-                                .addAllOperands(rewritten),
-                        ).build()
-                }
-            }
-            Expression.ExprCase.OVER ->
-                e
-                    .toBuilder()
-                    .setOver(
-                        e.over
-                            .toBuilder()
-                            .clearOperands()
-                            .addAllOperands(e.over.operandsList.map { rewriteExpression(it, transform) })
-                            .clearPartitionKeys()
-                            .addAllPartitionKeys(e.over.partitionKeysList.map { rewriteExpression(it, transform) })
-                            .clearOrderKeys()
-                            .addAllOrderKeys(
-                                e.over.orderKeysList.map {
-                                    it.toBuilder().setExpr(rewriteExpression(it.expr, transform)).build()
-                                },
-                            ),
-                    ).build()
-            Expression.ExprCase.CAST -> {
-                val inner = rewriteExpression(e.cast.value, transform)
-                if (inner === e.cast.value) {
-                    e
-                } else {
-                    e
-                        .toBuilder()
-                        .setCast(
-                            CastExpression
-                                .newBuilder()
-                                .setValue(inner)
-                                .setTargetType(e.cast.targetType),
-                        ).build()
-                }
-            }
-            // Rewrite column refs inside the subquery too: its nested plan and its LHS operands can
-            // reference columns subject to masking. Delegates the plan to rewriteColumnRefs (which
-            // already handles plan-level subqueries) and the operands back through rewriteExpression.
-            Expression.ExprCase.SUBQUERY -> {
-                val rewrittenPlan = rewriteColumnRefs(e.subquery.subquery, transform)
-                val rewrittenOperands = e.subquery.operandsList.map { rewriteExpression(it, transform) }
-                val planUnchanged = rewrittenPlan === e.subquery.subquery
-                val operandsUnchanged = rewrittenOperands.zip(e.subquery.operandsList).all { (a, b) -> a === b }
-                if (planUnchanged && operandsUnchanged) {
-                    e
-                } else {
-                    e
-                        .toBuilder()
-                        .setSubquery(
-                            e.subquery
-                                .toBuilder()
-                                .setSubquery(rewrittenPlan)
-                                .clearOperands()
-                                .addAllOperands(rewrittenOperands),
-                        ).build()
-                }
-            }
-            Expression.ExprCase.LITERAL,
-            Expression.ExprCase.PARAMETER,
-            Expression.ExprCase.EXPR_NOT_SET,
-            -> e
-        }
 }
 
 /**

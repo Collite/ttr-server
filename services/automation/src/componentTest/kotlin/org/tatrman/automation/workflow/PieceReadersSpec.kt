@@ -29,6 +29,7 @@ import org.tatrman.automation.api.RoleGate
 import org.tatrman.automation.api.graphRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
+import org.tatrman.automation.api.ruleTableRoutes
 import org.tatrman.automation.bundle.ApprovalReader
 import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.PreviewPerson
@@ -45,7 +46,10 @@ import java.util.UUID
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-/** Whose bundle a graph is drawn from: what is served, a preview, or what a run was pinned to; and who sees which. */
+/**
+ * Whose bundle a graph is drawn from and a rule set's table is of: what is served, a preview, or what a run was pinned to;
+ * and who sees which.
+ */
 class PieceReadersSpec :
     StringSpec({
         val realm = TestRealm()
@@ -82,12 +86,16 @@ class PieceReadersSpec :
             }
         }
 
-        /** The id of the bundle that the graph is from, or the status and the code of the refusal. */
-        fun BundleReplica.graph(
-            query: String,
-            token: String = olga,
-            user: String? = null,
-            name: String = "release_order",
+        /**
+         * The id of the bundle that the answer to [path] is from, or the status and the code of the refusal. In [field] the
+         * answer says [name].
+         */
+        fun BundleReplica.asked(
+            path: String,
+            token: String,
+            user: String?,
+            field: String,
+            name: String,
         ): String {
             lateinit var answer: String
             testApplication {
@@ -102,22 +110,38 @@ class PieceReadersSpec :
                     val roles = setOf(OPS)
                     routing {
                         authenticate(AUTOMATION_AUTH) {
-                            graphRoutes(PieceReaders(bundles, rig.db, roles, gate, DecisionReaders(roles, gate)))
+                            val pieces = PieceReaders(bundles, rig.db, roles, gate, DecisionReaders(roles, gate))
+                            graphRoutes(pieces)
+                            ruleTableRoutes(pieces)
                         }
                     }
                 }
                 val got =
-                    client.get("/automation/workflows/$name/graph$query") {
+                    client.get("/automation/$path") {
                         bearerAuth(token)
                         user?.let { header(ON_BEHALF_OF, it) }
                     }
                 val body = Json.parseToJsonElement(got.bodyAsText()).jsonObject
                 answer =
                     (body["error"] as? JsonObject)?.let { "${got.status.value} ${it.text("code")}" }
-                        ?: body.text("bundleId").also { body.text("workflow") shouldBe name }
+                        ?: body.text("bundleId").also { body.text(field) shouldBe name }
             }
             return answer
         }
+
+        fun BundleReplica.graph(
+            query: String,
+            token: String = olga,
+            user: String? = null,
+            name: String = "release_order",
+        ) = asked("workflows/$name/graph$query", token, user, "workflow", name)
+
+        fun BundleReplica.table(
+            query: String,
+            token: String = olga,
+            user: String? = null,
+            name: String = "block_state",
+        ) = asked("rule-sets/$name/table$query", token, user, "ruleSet", name)
 
         fun BundleReplica.ask(
             id: String,
@@ -157,6 +181,33 @@ class PieceReadersSpec :
                         }
                     }
                 }
+            }
+        }
+
+        "a rule set's table is of the same bundle and for the same people, and nobody else learns whether it is there" {
+            replica("r0").use { r ->
+                val first = r.refresh().id
+                r.rig.engine.start()
+                val preview = runBlocking { r.bundles.refresh(SLOT, checkNotNull(Caller.of(maya))) }.bundle.id
+                val run = r.ask("one")
+                r.commit = "1".repeat(40)
+                val second = r.refresh().id
+                second shouldNotBe first
+                r.table("") shouldBe second
+                r.table("?slot=$SLOT") shouldBe preview
+                r.table("?slot=$SLOT", chat, maya) shouldBe preview
+                r.table("?runId=$run") shouldBe first
+                r.table("?slot=main&runId=$run") shouldBe "400 bad-request"
+                for (name in listOf("block_state", "nothing_of_the_kind")) {
+                    withClue(name) {
+                        r.table("", maya, name = name) shouldBe "403 identity"
+                        r.table("", chat, maya, name) shouldBe "403 identity"
+                        r.table("?slot=$SLOT", chat, karel, name) shouldBe "404 slot_unknown"
+                        r.table("?runId=$run", chat, maya, name) shouldBe "404 request_unknown"
+                    }
+                }
+                r.table("", name = "nothing_of_the_kind") shouldBe "404 rule_set_unknown"
+                r.table("?slot=$SLOT", chat, maya, "nothing_of_the_kind") shouldBe "404 rule_set_unknown"
             }
         }
 

@@ -114,6 +114,9 @@ object Runs : Table("automation.runs") {
     val refusedIsland = text("refused_island").nullable()
     val routeHistory = text("route_history").nullable()
 
+    /** When the run's protocol and its route rows were deleted; null while they are there. */
+    val protocolDeletedAt = timestampWithTimeZone("protocol_deleted_at").nullable()
+
     /** D-150/D-159 (V11, S3.2): what an engine-run open carries; null on every other run. */
     val engineInstanceId = text("engine_instance_id").nullable()
     val businessKey = text("business_key").nullable()
@@ -182,6 +185,16 @@ object Approvals : Table("automation.approvals") {
 
     /** V9 (D-185): the toolchain the approval was given under; NULL on rows written before it. */
     val toolchain = text("toolchain").nullable()
+
+    /** V37: what it was given on. */
+    val slot = text("slot").nullable()
+    val slotIssuer = text("slot_issuer").nullable()
+    val slotSubject = text("slot_subject").nullable()
+    val checks = json("checks")
+    val scores = json("scores").nullable()
+    val withdrawnBy = text("withdrawn_by").nullable()
+    val withdrawnAt = timestampWithTimeZone("withdrawn_at").nullable()
+    val withdrawnNote = text("withdrawn_note").nullable()
 
     override val primaryKey = PrimaryKey(id)
 }

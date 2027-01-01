@@ -3,10 +3,16 @@ package org.tatrman.automation
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import org.tatrman.automation.journal.exec
+import org.tatrman.automation.journal.query
+import org.tatrman.automation.journal.readCommitted
 import org.tatrman.testkit.containers.withMemoryLimit
 import shared.libs.db.common.DatabaseConnection
 import java.time.Clock
@@ -100,6 +106,34 @@ object LedgerTestDb {
         return db
     }
 
+    /** Every row of every table of [ledger], as PostgreSQL writes it. A table that comes later is in it by itself. */
+    fun everything(ledger: DataSource = ready().getDataSource()): Map<String, List<JsonObject>> =
+        ledger.readCommitted { c ->
+            c
+                .query(
+                    "SELECT table_name FROM information_schema.tables " +
+                        "WHERE table_schema = 'automation' AND table_type = 'BASE TABLE' ORDER BY 1",
+                ) { it.getString(1) }
+                .associateWith { table ->
+                    c.query("SELECT to_jsonb(t)::text FROM automation.\"$table\" t") {
+                        Json.parseToJsonElement(it.getString(1)).jsonObject
+                    }
+                }
+        }
+
+    /**
+     * A replica with the number of days of [ledger] ran all the time until [now]: without it a jump of a case's clock
+     * is a time in which the service was off, and the number's seven days begin later by it.
+     */
+    fun ranUntil(
+        now: Instant,
+        ledger: DataSource = ready().getDataSource(),
+    ) {
+        ledger.readCommitted { c ->
+            c.exec("UPDATE automation.protocol_retention SET seen = ?", now.atOffset(ZoneOffset.UTC))
+        }
+    }
+
     /** Empties the ledger. The retention opt-in lets the TRUNCATE past run_protocol's guard. */
     fun reset() {
         ready()
@@ -108,7 +142,8 @@ object LedgerTestDb {
             exec(
                 "TRUNCATE automation.bundles, automation.runs, automation.run_outputs, automation.run_evaluations, " +
                     "automation.program_windows, automation.approvals, automation.batches, automation.batch_rows, " +
-                    "automation.run_protocol, automation.admission_refusals, automation.switches CASCADE",
+                    "automation.run_protocol, automation.admission_refusals, automation.switches, " +
+                    "automation.checks, automation.protocol_retention CASCADE",
             )
         }
     }

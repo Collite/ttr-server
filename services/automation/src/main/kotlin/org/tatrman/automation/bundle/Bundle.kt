@@ -44,9 +44,6 @@ data class Checkout(
 /**
  * A recipe bundle as loaded (`automation/<r>/<r>.bundle/`): its manifest, the recipe block, and every island
  * statement read into memory, keyed by the file name the manifest gives (`islands/overdue.rows.sql`).
- * [manifestFile] is `manifest.json` exactly as the commit holds it, read once beside the parse (S3.4, D-209): the
- * parse is lenient and drops what this Server does not read, so a client that needs the whole manifest (the Studio's
- * Flow tab) gets these bytes, never a re-print. Null only for a recipe built outside [BundleLoader] (specs).
  */
 data class LoadedRecipe(
     val name: String,
@@ -54,24 +51,7 @@ data class LoadedRecipe(
     val recipe: ManifestRecipe,
     val statements: Map<String, String>,
     val coverage: ApprovalDependencies.Checked = ApprovalDependencies.unprepared(),
-    val manifestFile: ManifestFile? = null,
 )
-
-/**
- * A `manifest.json`'s raw bytes, never decoded and re-encoded, and their strong ETag value (`sha256:<hex>`,
- * unquoted), computed once at load (S3.4, D-209; review-301 ⚑A). Equal by content.
- */
-class ManifestFile(
-    val bytes: ByteArray,
-) {
-    val etag: String = Fingerprints.sha256(bytes)
-
-    override fun equals(other: Any?): Boolean = other is ManifestFile && bytes.contentEquals(other.bytes)
-
-    override fun hashCode(): Int = bytes.contentHashCode()
-
-    override fun toString(): String = "ManifestFile(${bytes.size} bytes, $etag)"
-}
 
 /**
  * What one world declares for its own deployments: the validator resolves a deployment's identity and
@@ -128,6 +108,11 @@ data class Bundle(
     val pieces: Map<String, LoadedPiece> = emptyMap(),
     /** The bundles of the commit that are of a version this service does not read; nothing of them is in here. */
     val passedOver: Set<String> = emptySet(),
+    /**
+     * Every bundle of the commit that this service does not read, for its version or for its kind, by the piece that it is
+     * of, `recipe:still_blocked`: the checksum of its manifest, which has those of all its files.
+     */
+    val unread: Map<String, String> = emptyMap(),
     private val preparation: BundlePreparation = BundlePreparation(model, packages, loadedAt),
 ) {
     // Data-class copies may replace the model/package map. Never carry their old cached outcomes forward.

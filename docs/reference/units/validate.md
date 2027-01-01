@@ -4,8 +4,8 @@ The validator of the [governed query path](../../overview/query-path.md): the on
 caller asked for and what runs against data. It receives a physical plan from query and returns the augmented plan
 plus the list of security rules it applied (`SecurityRuleApplied`), which the execution receipt carries.
 
-- **Security.** Row-level policies wrap each matching table scan in a filter; column rules reject (`deny`) or rewrite
-  (`mask`). A policy that applies to a caller and cannot be enforced for it refuses the plan (`access_denied`, then the
+- **Security.** Row-level policies wrap each matching table scan in a filter; [column rules](#column-rules) reject
+  (`deny`) or give out another value (`mask`). A policy that applies to a caller and cannot be enforced for it refuses the plan (`access_denied`, then the
   reason) instead of running without the predicate.
 - **Row cap.** A limit on every answer, see [Row caps](#row-caps).
 - **Strict coercion** (request option `strict_coercion`): rejects implicit type widening the database would do
@@ -67,7 +67,8 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
   See [A schema in which no connection opens](#a-schema-in-which-no-connection-opens).
 - **A view is a relation of its own.** A rule on a table does not cover the views over it: the author of a rule that
   closes a table names its views too.
-- **A rule on an entity does not cover its table.** A rule that closes the data names the table.
+- **A rule on an entity does not cover its table.** A rule that closes the data names the table. A rule on a column of an
+  entity does not hold either in another entity that is made from it.
 - **At each new model the log names a rule that fits no relation of it,** a rule that covers a name which a relation in
   another schema has too, a relation of another schema that leads to the schema of a rule, and a rule on a schema that is
   not bound while others are.
@@ -81,9 +82,49 @@ no rule on tables is loaded, when an administrator has switched security off, an
 |---|---|
 | `unknown_table` | a rule on tables is loaded, and the name is not that of exactly one relation of the model. Without such a rule it is a warning, and the plan goes on |
 | `relation_undecided` | the caller is under a rule that may cover the relation or not: the model gives it no schema, has its name in another schema too, or leads its schema to the rule's in the database. It is no missing right on the relation |
+| `plan_part_unknown` | the caller is under a rule on tables, and the plan has a part that this `validate` does not know: a newer `translate` made it. Update `validate` to its release. **Or a column of the table or entity is masked, and its scan names no columns:** a plan made by hand has to name them, and for a question in TransDSL or DataFrame DSL `translate` is too old: update it, or ask in SQL |
 
 Where a rule on tables is loaded and metadata does not give the model, the call fails with gRPC `UNAVAILABLE`, as it does
 without the model's version. That says nothing about the caller's rights.
+
+### Column rules
+
+```hocon
+column-rules = [
+  { column = "amount", action = "mask", mask-value { kind = "literal", value = 0, literal-type = "int" } }
+  { column = "note", action = "mask" }
+]
+```
+
+**`mask` gives out the rule's value in place of the column, where the table is read.** The whole question goes by that
+value: the answer, and also every filter, join, sort, group and aggregate.
+
+- **What a caller under the rule sees:** a sort by the column gives no order, a group by it gives one group, and a join by it
+  finds the rows whose other side has the rule's value. Where a relation names no attributes, a masked key gives no condition:
+  `join` is refused with `join_unconditioned`, and a comma gives every pair. Another table with a column of that name is not masked.
+- **What an entity leaves out goes by the value too.** With a rule on the table's column, a filter in the entity's binding or in
+  its stored query reads the rule's value. Such an entity can be empty, or show rows that it leaves out otherwise.
+- **The rule's own `predicate` reads the stored value.** So one rule can leave out rows by a column and mask it for the rest.
+- **Without a `mask-value` the value is NULL,** in the type of the column. The NULL of a date or a time has no type, and neither
+  has that of an attribute whose entity is made from a stored query: the database can refuse a question that computes with it, as
+  PostgreSQL does with a `sum`. With `OVER` it refuses a `sum` or an `avg` of every NULL of a mask, also in place of a number.
+  With a `mask-value` all of them go on.
+- **The value goes out as the rule writes it.** Write it in the type of the column. In quotes it is a text, whatever
+  `literal-type` says. A text in place of a number is shown, and a sum or a `UNION` over it is refused.
+- **SQL Server takes no constant in a `GROUP BY` or an `ORDER BY`:** it refuses a question that groups or sorts by a masked
+  column, also in a window. In the `ORDER BY` of the whole question it can read a whole number from 1 on as the place of a column
+  in the answer, and then it sorts by that one.
+
+**`deny` closes the table.** A plan names every column of a table that it reads. So each question on the table is refused with
+`column_denied`, also one that does not ask for the column. To leave the other columns open, use `mask`.
+
+**A rule on a column of an entity is about the questions that name this entity.** It does not hold for its table, and not in
+another entity that is made from it by a stored query. A rule on rows of the entity does hold there (for a question in TransDSL or in
+the DataFrame DSL with a `translate` after 0.12.0), but not for the table. A rule on the table, on its rows or on a column, holds for every question that reads the table,
+also through an entity in which the column has another name.
+
+**Update `validate` before `translate`, or both together,** where a rule on tables is loaded. A plan can have a part that an older
+`validate` does not know. A caller under a rule is refused such a plan with `plan_part_unknown`.
 
 ### The schema of a rule in the database
 

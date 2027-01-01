@@ -52,6 +52,12 @@ class LlmAnswer(
 class LlmFailure(
     val code: String,
     message: String,
+    /** The pause that the gateway asks for, and that there was no time or no send left for. */
+    val after: Duration? = null,
+    /** Whether it is this text that was refused, by the gateway or by a provider, and not the call. */
+    val isOfText: Boolean = false,
+    /** The model that the gateway says has answered, when its answer does not fit. */
+    val served: String? = null,
 ) : Exception(message)
 
 /**
@@ -71,6 +77,19 @@ class LlmGateway(
     private val log = LoggerFactory.getLogger(LlmGateway::class.java)
     private val told: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 
+    /** Who asks. */
+    sealed interface Asker {
+        data object Run : Asker
+
+        /**
+         * A check of a golden set: what the gateway keeps is no answer to it. Before each send it waits for [turn], which
+         * says how long that was; the time of a question goes on after it.
+         */
+        class Check(
+            val turn: suspend () -> Duration = { Duration.ZERO },
+        ) : Asker
+    }
+
     /** One send: an answer that fits, or why there is none. */
     private sealed interface Sent {
         class Answered(
@@ -88,19 +107,21 @@ class LlmGateway(
 
     /**
      * The answer to [question], within [time]: after it nothing is sent any more. An answer that comes just then is still
-     * given, and it is for the caller, who has the time, to say that it is over.
+     * given, and it is for the caller, who has the time, to say that it is over. [run] is the run or the check.
      */
     suspend fun ask(
         question: LlmQuestion,
         run: UUID,
         time: Duration,
+        asker: Asker = Asker.Run,
     ): LlmAnswer {
-        val end = now() + time.toNanos()
+        var end = now() + time.toNanos()
         val body = body(question)
         var pause = FIRST_PAUSE
         var fresh = false
         var sends = 0
         while (true) {
+            if (asker is Asker.Check) end += asker.turn().toNanos()
             val rest = Duration.ofNanos(end - now())
             if (!rest.isPositive) {
                 throw LlmFailure(
@@ -110,12 +131,14 @@ class LlmGateway(
             }
             // Clocks count whole milliseconds. Without these few a send would by chance end before the caller's time does,
             // and be told as the gateway's fault.
-            val sent = send(question, body, run, rest + PAST_THE_END, fresh, ++sends)
+            val sent = send(question, body, run, rest + PAST_THE_END, asker.cache(fresh), asker, ++sends)
             if (sent is Sent.Answered) return sent.answer.also { told(question.model, it.served) }
             sent as Sent.Again
             val wait = maxOf(pause, sent.after ?: Duration.ZERO)
             if (sends >= question.sends || Duration.ofNanos(end - now()) <= wait) {
-                throw LlmFailure(sent.failure.code, "${sent.failure.message} ($sends sent)")
+                val failure = sent.failure
+                val message = "${failure.message} ($sends sent)"
+                throw LlmFailure(failure.code, message, sent.after, served = failure.served)
             }
             fresh = fresh || sent.fresh
             delay(wait.toMillis())
@@ -128,7 +151,8 @@ class LlmGateway(
         body: String,
         run: UUID,
         rest: Duration,
-        fresh: Boolean,
+        cache: String?,
+        asker: Asker,
         number: Int,
     ): Sent {
         val request =
@@ -139,8 +163,8 @@ class LlmGateway(
                 .header("Authorization", "Bearer ${config.gatewayKey}")
                 .header("X-Cost-Center", config.costCenter)
                 .header("X-Turn-Ref", "$run")
-                .header("X-Call-Purpose", "automation")
-        if (fresh) request.header("X-Gateway-Cache", "refresh")
+                .header("X-Call-Purpose", if (asker is Asker.Check) "automation-check" else "automation")
+        cache?.let { request.header("X-Gateway-Cache", it) }
         val response =
             try {
                 // The client's own limit ends with the headers; a body that never ends is under this one.
@@ -167,7 +191,7 @@ class LlmGateway(
                     question,
                     "the gateway answered 404: it knows no model ${question.model}, or not this path",
                 )
-            else -> throw failure(REFUSED, question, "the gateway answered $status")
+            else -> throw failure(REFUSED, question, "the gateway answered $status", isOfText = status == 400)
         }
     }
 
@@ -208,6 +232,7 @@ class LlmGateway(
                     question,
                     "the answer of $by does not fit the schema: ${e.message}. A gateway leaves the schema out " +
                         "for a provider that takes none; the call needs a model of one that does",
+                    served = served,
                 ),
                 fresh = true,
             )
@@ -218,7 +243,17 @@ class LlmGateway(
         code: String,
         question: LlmQuestion,
         why: String,
-    ) = LlmFailure(code, "the call ${question.call}: $why")
+        isOfText: Boolean = false,
+        served: String? = null,
+    ) = LlmFailure(code, "the call ${question.call}: $why", isOfText = isOfText, served = served)
+
+    /** What the gateway may do with the answers it keeps; after one that does not fit a run wants another. */
+    private fun Asker.cache(fresh: Boolean): String? =
+        when {
+            this is Asker.Check -> "bypass"
+            fresh -> "refresh"
+            else -> null
+        }
 
     /** A name that the gateway gives, as one short line: it goes into the log and into messages. */
     private fun name(given: String?): String? = given?.take(LONGEST_NAME_GIVEN)?.replace(NO_NAME, " ")?.ifBlank { null }

@@ -60,15 +60,16 @@ import org.tatrman.plan.v1.parseSchemaCode
  *      `query_ref` to its stored canonical [PlanNode] via the metadata service's `GetQuery`, and
  *      passes the resolution map to the parser. A `query_ref` that's missing / not yet parsed /
  *      failed → a structured error message rather than a silent empty subquery.
- *   4. Delegates to the library, mapping the sealed result types to the proto response shapes.
+ *   4. Delegates to the library, mapping the sealed result types to the proto response shapes. ParseToRelNode hands the
+ *      plan of a TransDSL or DataFrame DSL source to the library once more ([parseWritten]).
  *
  * Errors follow the platform pattern: gRPC status `OK` with a populated `messages = 99` field
  * carrying a structured [ResponseMessage]; gRPC status codes are reserved for transport failures.
  *
  * [getQuery] is injected so tests can supply a canned response without a real channel; in
  * production it's a thin wrapper over `MetadataServiceCoroutineStub.getQuery(...)`. `null` (the
- * fixture / no-metadata path) disables `query_ref` resolution — `query_ref` sources then fall
- * back to the codec's placeholder behaviour.
+ * fixture / no-metadata path) disables `query_ref` resolution. ParseToRelNode refuses a source with
+ * a `query_ref` either way: no step after the codec takes the subquery that stands for it.
  *
  * [refuseUnconditionedBareJoins] (ttr-server#232; `translate.refuse-unconditioned-bare-joins`, default on) is the
  * translator's option of that name on every SQL parse here, Explain included: a bare `JOIN` that stays a Cartesian
@@ -88,19 +89,12 @@ class TranslatorServiceImpl(
             } catch (e: QueryRefResolutionException) {
                 return builder.addMessages(errorMessage(e.code, e.message ?: "query_ref resolution failed")).build()
             }
-        val handle = sourceHandle(served, request.source, request.sourceLanguage)
-        val bodies = StoredBodies(handle)
-        val result =
-            Translator(bodies).parseToRelNode(
-                source = request.source,
-                sourceLanguage = request.sourceLanguage,
-                targetSchema = request.targetSchema,
-                queryRefs = queryRefs,
-                sourceSchema = request.sourceSchema,
-                parameters = toSqlParams(request.context),
-                expandLogicalBodies = request.expandLogicalBodies,
-                refuseUnconditionedBareJoins = refuseUnconditionedBareJoins,
-            )
+        val (handle, bodies, result) =
+            if (request.sourceLanguage in WRITTEN_AS_PLANS) {
+                parseWritten(served, request, queryRefs)
+            } else {
+                parse(served, request, queryRefs)
+            }
         val hole =
             when (result) {
                 is ParseResult.Success -> hasHole(result.plan)
@@ -142,6 +136,82 @@ class TranslatorServiceImpl(
                 builder.addMessages(errorMessage(result.code, enrichedMessage)).build()
             }
         }
+    }
+
+    /** One pass of the library over a source, with the model as that pass saw it. */
+    private data class Parsed(
+        val handle: ModelHandle,
+        val bodies: StoredBodies,
+        val result: ParseResult,
+    )
+
+    private fun parse(
+        served: ServedModel,
+        request: ParseRequest,
+        queryRefs: Map<String, PlanNode>? = null,
+    ): Parsed {
+        val handle = sourceHandle(served, request.source, request.sourceLanguage)
+        val bodies = StoredBodies(handle)
+        val result =
+            Translator(bodies).parseToRelNode(
+                source = request.source,
+                sourceLanguage = request.sourceLanguage,
+                targetSchema = request.targetSchema,
+                queryRefs = queryRefs,
+                sourceSchema = request.sourceSchema,
+                parameters = toSqlParams(request.context),
+                expandLogicalBodies = request.expandLogicalBodies,
+                refuseUnconditionedBareJoins = refuseUnconditionedBareJoins,
+            )
+        return Parsed(handle, bodies, result)
+    }
+
+    /**
+     * A question in one of [WRITTEN_AS_PLANS] goes through the steps of one in SQL. The library gives its plan back as
+     * it is written, so the plan goes in once more, as a plan: then its scans name their columns, its joins get their
+     * conditions and its stored queries are put in.
+     *
+     * On tables this is done in two steps. The first one leads no entity to its table, and the second one takes a plan
+     * that reads tables alone: with anything else in it, from the question or from a stored query, it is refused.
+     */
+    private fun parseWritten(
+        served: ServedModel,
+        request: ParseRequest,
+        queryRefs: Map<String, PlanNode>?,
+    ): Parsed {
+        val written = parse(served, request, queryRefs)
+        val parsed = written.result as? ParseResult.Success ?: return written
+        val plan = parsed.plan.withoutMarks()
+        // No step knows a workspace. The worker that has it takes the plan as it is written.
+        if (plan.readsWorkspace()) return written.copy(result = parsed.copy(plan = plan))
+
+        fun asPlan(source: PlanNode) =
+            request
+                .toBuilder()
+                .setSource(String(source.toByteArray(), Charsets.ISO_8859_1))
+                .setSourceLanguage(Language.REL_NODE)
+        if (SchemaCode.ER in listOf(request.sourceSchema, request.targetSchema)) {
+            return parse(served, asPlan(plan).build())
+        }
+        val asNamed =
+            parse(served, asPlan(plan).setTargetSchema(SchemaCode.ER).setExpandLogicalBodies(false).build())
+        val named = (asNamed.result as? ParseResult.Success)?.plan
+        if (named == null || hasHole(named)) return asNamed
+        val others = named.readsBesideTables()
+        if (others.isNotEmpty()) {
+            val (entities, unread) = others.partition { it.schemaCode == SchemaCode.ER }
+            val refusal =
+                if (entities.isNotEmpty()) {
+                    "The question reads entities, by itself or through a stored query, and its source_schema is not " +
+                        "er: ${entities.map { it.dotted() }.sorted().joinToString()}. State source_schema er"
+                } else {
+                    "The question reads a stored query in TransDSL or in the DataFrame DSL that reads what is no " +
+                        "table: ${unread.map { it.dotted() }.sorted().joinToString()}. " +
+                        "Write the one that reads it in SQL"
+                }
+            return asNamed.copy(result = ParseResult.Failure(code = "schema_mixed", message = refusal))
+        }
+        return parse(served, asPlan(named).build())
     }
 
     override suspend fun unparseFromRelNode(request: UnparseRequest): UnparseResponse {

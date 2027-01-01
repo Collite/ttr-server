@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import org.tatrman.automation.bundle.WorkflowStep
+import org.tatrman.automation.ledger.RUN_KIND_CHECK
 import org.tatrman.automation.workflow.Counting
 import org.tatrman.automation.workflow.FailureCode
 import org.tatrman.automation.workflow.FailureTexts
@@ -61,7 +62,9 @@ internal fun lockRun(
     c.query("SELECT 1 FROM automation.runs WHERE id = ? FOR UPDATE", run) {}
     return c
         .query(
-            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, dry_run, " +
+            "SELECT sealed_at IS NOT NULL, clock_timestamp() > deadline, " +
+                // A check's writes are performed: what answers them is the golden case.
+                "dry_run AND kind <> '$RUN_KIND_CHECK', " +
                 "floor(extract(epoch FROM deadline - clock_timestamp()) * 1000)::text, " +
                 "cancel_requested_at IS NOT NULL FROM automation.runs WHERE id = ?",
             run,
@@ -73,7 +76,8 @@ internal fun lockRun(
 
 /**
  * One entry of a workflow run's protocol; the caller holds the run's row. Its time is read here, under that lock: the
- * column's default is when the transaction began, which may have waited for a seal since.
+ * column's default is when the transaction began, which may have waited for a seal since. Of a run whose protocol was
+ * deleted nothing is written any more: it would lie there for ever.
  */
 internal fun protocol(
     c: Connection,
@@ -82,14 +86,14 @@ internal fun protocol(
     payload: JsonObject,
 ) {
     c.exec(
-        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) VALUES (?, ?, " +
+        "INSERT INTO automation.run_protocol (run, section, seq, payload, at) SELECT id, ?, " +
             "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), " +
-            "?::jsonb, clock_timestamp())",
-        run,
+            "?::jsonb, clock_timestamp() FROM automation.runs WHERE id = ? AND protocol_deleted_at IS NULL",
         section,
         run,
         section,
         payload.toString(),
+        run,
     )
 }
 

@@ -26,7 +26,7 @@ import org.tatrman.automation.journal.lockRun
 import org.tatrman.automation.journal.protocol
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
-import org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL
+import org.tatrman.automation.ledger.REQUESTED_RUN_KINDS_SQL
 import org.tatrman.automation.ledger.RUN_KIND_WORKFLOW
 import org.tatrman.ttr.metadata.model.WorkflowDeployment
 import java.sql.Connection
@@ -206,8 +206,8 @@ class WorkflowRuns(
     }
 
     /**
-     * Keeps in the protocol that [caller] asked for the cancel. [at] is a time read with the run's lock: the section's
-     * default is when this transaction began, before it waited for the lock.
+     * Keeps in the protocol that [caller] asked for the cancel, unless it was deleted already. [at] is a time read with
+     * the run's lock: the section's default is when this transaction began, before it waited for the lock.
      */
     private fun note(
         c: Connection,
@@ -220,7 +220,7 @@ class WorkflowRuns(
         c.exec(
             "INSERT INTO automation.run_protocol (run, section, seq, payload, at) SELECT id, ?, " +
                 "(SELECT coalesce(max(seq), 0) + 1 FROM automation.run_protocol WHERE run = ? AND section = ?), " +
-                "?::jsonb, $at FROM automation.runs WHERE id = ?",
+                "?::jsonb, $at FROM automation.runs WHERE id = ? AND protocol_deleted_at IS NULL",
             section,
             run,
             section,
@@ -258,7 +258,8 @@ class WorkflowRuns(
             c
                 .query(
                     "SELECT id FROM automation.runs WHERE $column = ? AND client = ? " +
-                        "AND kind IN $ENGINE_RUN_KINDS_SQL AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?) " +
+                        "AND kind IN $REQUESTED_RUN_KINDS_SQL " +
+                        "AND (kind = '$RUN_KIND_WORKFLOW' OR caller_principal = ?) " +
                         "AND (slot IS NULL OR (slot_issuer = ? AND slot_subject = ?))",
                     it,
                     client,

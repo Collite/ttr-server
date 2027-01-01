@@ -73,7 +73,7 @@ class RoleGateSpec :
             coEvery { bundles.refresh(any(), any()) } returns RefreshOutcome(served, changed = false)
             every { pause.state() } returns PauseState(paused = false, static = false)
             every { pause.set(any(), any(), any()) } returns PauseState(paused = true, static = false)
-            every { ledger.isProtocolGetExpired(run) } returns false
+            every { ledger.protocolExpiry(run) } returns null
             every { ledger.readProtocol(run) } returns ProtocolDocument(run.toString(), emptyMap(), "protocol/v2")
             every { why.of(run, "decide", "{}") } returns nothing
             every { why.isTrialOf(any(), any(), any()) } returns false
@@ -106,6 +106,7 @@ class RoleGateSpec :
                 Asked("/automation/ops/policies.conf"),
                 Asked("/automation/refresh", refused = "403 refresh-forbidden", method = HttpMethod.Post),
                 Asked("/automation/workflows/release_order/graph"),
+                Asked("/automation/rule-sets/block_state/table"),
                 Asked("/automation/instances"),
                 Asked("/automation/instances/$run"),
                 Asked("/automation/reviews"),
@@ -147,7 +148,9 @@ class RoleGateSpec :
                             whyRoutes(why, protocol, readers)
                             caseRoutes(cases, protocol, readers)
                             opsRoutes(OpsConfig(roles, readerSubjects = setOf("sub-reader")), gate)
-                            graphRoutes(PieceReaders(bundles, mockk(), roles, gate, readers))
+                            val pieces = PieceReaders(bundles, mockk(), roles, gate, readers)
+                            graphRoutes(pieces)
+                            ruleTableRoutes(pieces)
                             instanceRoutes(instances, roles, gate)
                             reviewRoutes(reviews, reviewRoles, gate)
                             descriptorRoutes(BundleFixture.sources(bundles, refreshRoles = roles, gate = gate))

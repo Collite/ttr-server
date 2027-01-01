@@ -86,7 +86,7 @@ object FailureTexts {
             "INTERNAL" to "the query service failed",
             "UNKNOWN" to "the query service failed",
             "query_failed" to "the query service failed and gave no reason",
-            "query_unavailable" to "the query service ran out of memory",
+            "query_unavailable" to "the query service had no memory left for it",
             "worker_stream_failed" to "the connection to the worker was lost",
             "no_worker_for_connection" to WORKER,
             "no_stateful_worker_available" to WORKER,
@@ -114,6 +114,8 @@ object FailureTexts {
             "identity" to "the call named no identity",
             "unknown_table" to MODEL,
             "relation_undecided" to "a policy names a schema, and this relation's schema is decided later",
+            "plan_part_unknown" to
+                "the policy service does not know a part of the statement's plan, and a policy applies",
             "schema_mixed" to MODEL,
             "schema_ambiguous" to MODEL,
             "connection_not_supported" to "the worker does not serve this connection",

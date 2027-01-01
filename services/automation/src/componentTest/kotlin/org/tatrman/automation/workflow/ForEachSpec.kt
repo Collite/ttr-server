@@ -820,22 +820,27 @@ private fun JsonObject.becauses(): List<String> =
 
 private fun JsonObject.items(): List<JsonElement> = getValue("rounds").jsonArray.map { it.jsonObject.getValue("item") }
 
-/** Every run that [block] starts is, as admission leaves it, one of a deployment that runs as its caller. */
+/**
+ * Every run that [block] starts is, as admission leaves it, one of a deployment that runs as its caller; but not that of a
+ * check's case. No run may be under way when it begins or when it ends, for the trigger needs the table for itself.
+ */
 internal fun asCaller(block: () -> Unit) {
-    fun ledger(sql: String) = LedgerTestDb.ready().getDataSource().readCommitted { it.exec(sql) }
+    // Taking the trigger off waits for whatever writes to the table: not for ever, when a case fails in the middle of runs.
+    fun ledger(sql: String) =
+        LedgerTestDb.ready().getDataSource().readCommitted {
+            it.exec("SET LOCAL lock_timeout = '30s'")
+            it.exec(sql)
+        }
     ledger(
         "CREATE OR REPLACE FUNCTION automation.as_caller() RETURNS trigger LANGUAGE plpgsql AS " +
             "'BEGIN NEW.deployment := ''release_blocked_order''; NEW.mode := ''caller''; RETURN NEW; END'",
     )
     ledger(
         "CREATE OR REPLACE TRIGGER as_caller BEFORE INSERT ON automation.runs " +
-            "FOR EACH ROW EXECUTE FUNCTION automation.as_caller()",
+            "FOR EACH ROW WHEN (NEW.kind <> 'check') EXECUTE FUNCTION automation.as_caller()",
     )
-    try {
-        block()
-    } finally {
-        ledger("DROP FUNCTION automation.as_caller() CASCADE")
-    }
+    // `use` and not `finally`: when both fail, the case's own failure is the one that is told.
+    AutoCloseable { ledger("DROP FUNCTION automation.as_caller() CASCADE") }.use { block() }
 }
 
 /** With a bound of rounds that may be another one each time it is asked, and another one at the end of a loop. */

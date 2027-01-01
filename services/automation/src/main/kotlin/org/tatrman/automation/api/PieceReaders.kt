@@ -6,9 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.Bundles
+import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.journal.query
 import org.tatrman.automation.journal.readCommitted
-import org.tatrman.automation.ledger.ENGINE_RUN_KINDS_SQL
+import org.tatrman.automation.ledger.REQUESTED_RUN_KINDS_SQL
 import org.tatrman.automation.workflow.RunRequest
 import org.tatrman.automation.workflow.isTrialOf
 import org.tatrman.automation.workflow.requestUnknown
@@ -35,25 +36,28 @@ class PieceReaders(
         val slot = call.one("slot")
         val run = call.one("runId")
         return when {
-            run == null -> at(call, slot ?: RunRequest.MAIN)
+            run == null -> at(gate.asker(call), slot ?: RunRequest.MAIN)
             slot == null -> of(call, runOf(run))
             else -> throw AutomationException(ErrorCode.BAD_REQUEST, "the query names a slot or a runId, not both")
         }
     }
 
-    private suspend fun at(
-        call: RoutingCall,
+    /** Whether [asker] has one of the roles that see every slot. */
+    fun seesAll(asker: Caller): Boolean = asker.roles.any(roles::contains)
+
+    /** The bundle of [slot], which [asker] has to be allowed to see. */
+    suspend fun at(
+        asker: Caller,
         slot: String,
     ): Bundle {
-        val asker = gate.asker(call)
-        val operator = asker.roles.any(roles::contains)
+        val all = seesAll(asker)
         if (slot == RunRequest.MAIN) {
-            if (!operator) throw notAvailable()
+            if (!all) throw notAvailable()
             return bundles.served
                 ?: throw RequestRefused(RequestErrorCode.BUNDLE_NOT_LOADED, "this replica serves no bundle yet")
         }
         return withContext(Dispatchers.IO) {
-            if (operator) bundles.previewOf(slot) else bundles.previewAt(slot, asker)?.bundle
+            if (all) bundles.previewOf(slot)?.bundle else bundles.previewAt(slot, asker)?.bundle
         } ?: slotUnknown()
     }
 
@@ -66,7 +70,7 @@ class PieceReaders(
             val pinned =
                 db.readCommitted { c ->
                     c.query(
-                        "SELECT bundle_id FROM automation.runs WHERE id = ? AND kind IN $ENGINE_RUN_KINDS_SQL",
+                        "SELECT bundle_id FROM automation.runs WHERE id = ? AND kind IN $REQUESTED_RUN_KINDS_SQL",
                         run,
                     ) { listOfNotNull(it.getString(1)) }
                 }

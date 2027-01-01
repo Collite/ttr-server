@@ -167,19 +167,7 @@ class PreviewRefreshSpec :
                     val maya = realm.person("maya", emptyList())
 
                     previews(maya) shouldBe listOf(id)
-                    val described = described(maya, id)
-                    described.status shouldBe HttpStatusCode.OK
-                    val manifest =
-                        described
-                            .json()
-                            .getValue("programs")
-                            .jsonArray
-                            .map { p -> p.jsonObject.getValue("manifest") }
-                            .first { m -> m != JsonNull }
-                            .jsonPrimitive.content
-                    client
-                        .get("$manifest?bundle=$id") { header(HttpHeaders.Authorization, "Bearer $maya") }
-                        .status shouldBe HttpStatusCode.OK
+                    described(maya, id).status shouldBe HttpStatusCode.OK
                     // What a run on a preview goes through: it is given at the start and confirmed before the run is made.
                     val access = requireNotNull(it.bundles.previewAt(BRANCH, MAYA_CALLER))
                     access.bundle.id shouldBe id

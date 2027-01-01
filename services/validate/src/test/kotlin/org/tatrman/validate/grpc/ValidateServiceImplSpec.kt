@@ -792,6 +792,13 @@ class ValidatorServiceImplSpec :
             resp.messagesList[0].code shouldBe "llm_guard_rejected"
         }
 
+        /** The scan as translate gives it, with columns of the table. */
+        fun listed(vararg columns: String): PlanNode =
+            scan(customers)
+                .toBuilder()
+                .apply { columns.forEach { tableScanBuilder.addOutputColumnsBuilder().setName(it) } }
+                .build()
+
         // ⑨ — column rules read the plan as the caller asked it, before security's filters are in it.
         "a MASK on the policy's own column masks the answer and leaves the policy filter intact" {
             val masking =
@@ -823,13 +830,16 @@ class ValidatorServiceImplSpec :
                     .setProject(
                         ProjectNode
                             .newBuilder()
-                            .setInput(scan(customers))
+                            .setInput(listed("tenant_id", "name"))
                             .addExpressions(NamedExpression.newBuilder().setExpression(columnRef("tenant_id"))),
                     ).build()
             val resp = service(masking).validate(request(plan))
-            resp.plan.project.expressionsList[0]
+            resp.plan.project.expressionsList shouldBe plan.project.expressionsList
+            val mask = resp.plan.project.input.project
+            mask.expressionsList[0]
                 .expression.literal.stringValue shouldBe "***"
-            resp.plan.project.input.filter.condition shouldBe tenant
+            mask.input.filter.condition shouldBe tenant
+            mask.input.filter.input shouldBe plan.project.input
         }
 
         "a DENY on a column only the policy filter names does not refuse the query" {
@@ -858,7 +868,7 @@ class ValidatorServiceImplSpec :
                     .setProject(
                         ProjectNode
                             .newBuilder()
-                            .setInput(scan(customers))
+                            .setInput(listed("id", "name"))
                             .addExpressions(NamedExpression.newBuilder().setExpression(columnRef("name"))),
                     ).build()
             val resp = service(denying).validate(request(plan))

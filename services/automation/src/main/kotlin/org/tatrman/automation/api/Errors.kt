@@ -40,10 +40,8 @@ enum class ErrorCode(
     CHANGE_HEAD_CHANGED("change-head-changed", HttpStatusCode.Conflict, "S4.2"),
     CHANGE_AUTHORITY_UNAVAILABLE("change-authority-unavailable", HttpStatusCode.ServiceUnavailable, "S4.2"),
 
-    // §1.1 — a program's manifest (S3.4, D-209): the program, the `?bundle=` id, a program with no manifest.
-    PROGRAM_UNKNOWN("program-unknown", HttpStatusCode.NotFound, "S3.4"),
+    // §1.1 — the `?bundle=` id of the descriptor.
     BUNDLE_UNKNOWN("bundle-unknown", HttpStatusCode.NotFound, "S3.4"),
-    MANIFEST_UNAVAILABLE("manifest-unavailable", HttpStatusCode.NotFound, "S3.4"),
 
     // §1.2 — runs
     PORT("port", HttpStatusCode.BadRequest, "S1.1"),

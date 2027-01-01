@@ -75,6 +75,21 @@ class AutomationTelemetry(
         )
     }
 
+    /** The protocols whose time is over and that are still there, as [read] counts them; silent when it cannot. */
+    fun protocolsDue(read: () -> Long): AutoCloseable {
+        val due = gauge(PROTOCOLS_DUE, "Protocols of runs whose time is over and that are not deleted yet")
+        return meter.batchCallback(
+            {
+                try {
+                    due.record(read())
+                } catch (_: Exception) {
+                    // As above.
+                }
+            },
+            due,
+        )
+    }
+
     private fun gauge(
         name: String,
         description: String,
@@ -99,6 +114,7 @@ class AutomationTelemetry(
         const val ABANDONED_TOTAL = "automation_abandoned_total"
         const val CALLBACKS_PENDING = "automation_callbacks_pending"
         const val CALLBACKS_UNDELIVERED = "automation_callbacks_undelivered"
+        const val PROTOCOLS_DUE = "automation_protocols_due"
 
         /** The span attributes of `automation.run` (§10) and the metrics' labels. */
         val RECIPE: AttributeKey<String> = AttributeKey.stringKey("recipe")

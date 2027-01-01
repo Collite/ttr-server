@@ -86,6 +86,8 @@ class DecisionsSpec :
             large: Boolean = false,
             settings: List<String> = DuckDb.CLOSED,
             sized: (Long, Boolean) -> Unit = { _, _ -> },
+            chance: () -> Double = Waits.AT_RANDOM,
+            pause: suspend (Duration) -> Unit = { delay(it.toMillis()) },
             change: (RecipeBlock) -> RecipeBlock = { it },
         ): Decided {
             val piece = bundle.pieces.getValue(recipe).recipe!!
@@ -94,7 +96,8 @@ class DecisionsSpec :
             val by = key?.mapValues { BoundValue("INTEGER", it.value) }
             val ask =
                 DecisionAsk(recipe, "sha256:f", asked, run, "verdict", bundle.modelFp, by, start, timeout)
-            return Decisions(door, ceiling, keep, most, now, settings = settings).decide(ask, large, sized)
+            return Decisions(door, ceiling, keep, most, now, settings = settings, chance = chance, pause = pause)
+                .decide(ask, large, sized)
         }
 
         fun Decided.said() = verdicts.rows.map { "${it.candidate.values.single()} ${it.route}: ${it.because}" }
@@ -1219,6 +1222,37 @@ class DecisionsSpec :
             door.onRead = { if (left.getAndDecrement() > 0) refuse("identity-unavailable", "no") }
             decide(door, "still_blocked").verdicts.candidates shouldBe 1
             door.asked.size shouldBe 3
+        }
+
+        "without a token it is tried as long as there is time, with pauses that grow up to 5 s" {
+            for ((chance, waits) in listOf(
+                0.0 to listOf(200L, 400L, 800L, 1_600L, 3_200L, 5_000L, 5_000L, 5_000L, 5_000L),
+                0.5 to listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 6_250L, 6_250L, 6_250L),
+            )) {
+                withClue("chance $chance") {
+                    var time = 0L
+                    val pauses = mutableListOf<Long>()
+                    val door = PartsDoor(BLOCKS to emptyList())
+                    door.onRead = { refuse("identity-unavailable", "no") }
+                    val failed =
+                        failure {
+                            decide(
+                                door,
+                                "still_blocked",
+                                timeout = Duration.ofSeconds(30),
+                                now = { time },
+                                chance = { chance },
+                                pause = {
+                                    pauses += it.toMillis()
+                                    time += it.toNanos()
+                                },
+                            )
+                        }
+                    failed.message shouldBe "a read of the recipe still_blocked was refused: identity-unavailable"
+                    pauses shouldBe waits
+                    door.asked.size shouldBe waits.size + 1
+                }
+            }
         }
 
         "the time is for the whole evaluation" {

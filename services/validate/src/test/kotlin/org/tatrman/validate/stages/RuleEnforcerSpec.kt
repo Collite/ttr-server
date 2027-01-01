@@ -16,7 +16,6 @@ import org.tatrman.plan.v1.TableScanNode
 import org.tatrman.security.v1.ColumnRule
 import org.tatrman.validate.v1.ValidationOptions
 import io.kotest.core.spec.style.StringSpec
-import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain as shouldContainStr
@@ -36,6 +35,22 @@ class RuleEnforcerSpec :
                 .newBuilder()
                 .setTableScan(TableScanNode.newBuilder().setTable(customers))
                 .build()
+
+        /** As translate gives it: with the columns of the table. */
+        val listed =
+            PlanNode
+                .newBuilder()
+                .setTableScan(
+                    TableScanNode.newBuilder().setTable(customers).addAllOutputColumns(
+                        listOf("id", "name", "salary").map {
+                            ColumnRef
+                                .newBuilder()
+                                .setName(it)
+                                .setType("text")
+                                .build()
+                        },
+                    ),
+                ).build()
 
         // --- TopN (unchanged behaviour, now exposed via Result.plan) ---
 
@@ -307,7 +322,7 @@ class RuleEnforcerSpec :
                     .setProject(
                         ProjectNode
                             .newBuilder()
-                            .setInput(scan)
+                            .setInput(listed)
                             .addExpressions(namedColumnRef("name")),
                     ).build()
             val deny = denyRule(customers, "ssn", "pii_protection")
@@ -343,31 +358,51 @@ class RuleEnforcerSpec :
             out.rejected shouldBe false
         }
 
-        "MASK rewrites a ColumnRef leaf inside a Project expression" {
+        "MASK puts the rule's value right above the scan, and the question stands over it as it was" {
             val plan =
                 PlanNode
                     .newBuilder()
                     .setProject(
                         ProjectNode
                             .newBuilder()
-                            .setInput(scan)
+                            .setInput(listed)
                             .addExpressions(namedColumnRef("salary"))
                             .addExpressions(namedColumnRef("name")),
                     ).build()
-            val mask = maskRule(customers, "salary", "salary_mask", maskLiteral("***"))
+            // Letter case does not count, and the last of two masks on one column wins.
+            val masks =
+                listOf(
+                    maskRule(customers, "salary", "first", maskLiteral("-")),
+                    maskRule(customers, "SALARY", "salary_mask", maskLiteral("***")),
+                )
 
-            val out = enforcer.enforce(plan, options(enforce = false), listOf(mask))
+            val out = enforcer.enforce(plan, options(enforce = false), masks)
 
             out.rejected shouldBe false
-            // After masking, the salary projection's inner expression is a literal, not a column_ref.
-            val rewrittenProject = out.plan.project
-            val salaryExpr = rewrittenProject.expressionsList.first { it.alias == "salary" }.expression
-            salaryExpr.hasLiteral() shouldBe true
-            salaryExpr.literal.stringValue shouldBe "***"
-            // The non-masked column is untouched.
-            val nameExpr = rewrittenProject.expressionsList.first { it.alias == "name" }.expression
-            nameExpr.hasColumnRef() shouldBe true
-            nameExpr.columnRef.name shouldBe "name"
+            out.messages shouldHaveSize 0
+            out.plan.project.expressionsList shouldBe plan.project.expressionsList
+            val mask = out.plan.project.input.project
+            mask.input shouldBe listed
+            mask.expressionsList.map { it.alias } shouldBe listOf("id", "name", "salary")
+            mask.expressionsList.map { it.expression.columnRef.name } shouldBe listOf("id", "name", "")
+            mask.expressionsList[2]
+                .expression.literal.stringValue shouldBe "***"
+        }
+
+        "MASK leaves the plan alone where no scan reads the table" {
+            val regions = customers.toBuilder().setName("regions").build()
+            val mask = maskRule(regions, "salary", "salary_mask", maskLiteral("***"))
+            (enforcer.enforce(listed, options(enforce = false), listOf(mask)).plan === listed) shouldBe true
+        }
+
+        "MASK refuses a scan that names no columns: there is nothing to give out in their place" {
+            val mask = maskRule(customers, "salary", "salary_mask", maskLiteral("***"))
+
+            val out = enforcer.enforce(scan, options(enforce = true), listOf(mask))
+
+            out.rejected shouldBe true
+            out.messages.single().code shouldBe RuleEnforcer.PLAN_PART_UNKNOWN
+            out.messages.single().humanMessage shouldContainStr "'db.dbo.customers'"
         }
 
         "MASK rule without mask_expression withholds the column like a DENY — never served unmasked" {
@@ -435,16 +470,14 @@ class RuleEnforcerSpec :
             out.messages.single().humanMessage shouldContainStr "'er.entity.Customer'"
         }
 
-        "MASK warns when the column is referenced as a bare ColumnRef (group_keys etc.)" {
-            // An Aggregate with the masked column as a group key — bare ColumnRef slot, can't be
-            // rewritten with an arbitrary Expression (proto type mismatch).
+        "MASK holds for a group key, which is no expression that could be rewritten" {
             val plan =
                 PlanNode
                     .newBuilder()
                     .setAggregate(
                         AggregateNode
                             .newBuilder()
-                            .setInput(scan)
+                            .setInput(listed)
                             .addGroupKeys(ColumnRef.newBuilder().setName("salary"))
                             .addAggregates(
                                 AggregateCall
@@ -459,7 +492,11 @@ class RuleEnforcerSpec :
             val out = enforcer.enforce(plan, options(enforce = false), listOf(mask))
 
             out.rejected shouldBe false
-            out.messages.map { it.code } shouldContain "mask_skipped_bare_column_ref"
+            out.messages shouldHaveSize 0
+            out.plan.aggregate.groupKeysList shouldBe plan.aggregate.groupKeysList
+            out.plan.aggregate.input.project.expressionsList
+                .single { it.alias == "salary" }
+                .expression.literal.stringValue shouldBe "***"
         }
 
         "DENY + TopN: rejection short-circuits before TopN wrapping" {
@@ -488,7 +525,7 @@ class RuleEnforcerSpec :
                     .setProject(
                         ProjectNode
                             .newBuilder()
-                            .setInput(scan)
+                            .setInput(listed)
                             .addExpressions(namedColumnRef("salary")),
                     ).build()
             val mask = maskRule(customers, "salary", "salary_mask", maskLiteral("***"))
@@ -498,9 +535,9 @@ class RuleEnforcerSpec :
             out.rejected shouldBe false
             out.plan.hasLimitOffset() shouldBe true
             out.plan.limitOffset.limit shouldBe 30L
-            out.plan.limitOffset.input.project.expressionsList[0]
-                .expression
-                .literal.stringValue shouldBe "***"
+            out.plan.limitOffset.input.project.input.project.expressionsList
+                .single { it.alias == "salary" }
+                .expression.literal.stringValue shouldBe "***"
         }
     })
 

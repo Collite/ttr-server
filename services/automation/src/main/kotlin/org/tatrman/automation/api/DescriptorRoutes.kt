@@ -20,14 +20,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.tatrman.automation.bundle.ApprovalReader
+import org.tatrman.automation.bundle.Approvable
+import org.tatrman.automation.bundle.Approvables
 import org.tatrman.automation.bundle.Bundle
 import org.tatrman.automation.bundle.BundleLoader
 import org.tatrman.automation.bundle.Bundles
 import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.LoadedRecipe
-import org.tatrman.automation.bundle.ManifestRecipe
 import org.tatrman.automation.bundle.ManifestFingerprints
-import org.tatrman.automation.bundle.ManifestVerdictSchema
 import org.tatrman.automation.bundle.NeededApprovals
 import org.tatrman.automation.bundle.Registry
 import org.tatrman.automation.bundle.RegistryCell
@@ -51,7 +51,8 @@ import java.time.Duration
  * so the Studio contract reads one shape throughout. [modelDrift] (T6) = Metadata serves another commit of the
  * model than the served bundle's (null = not known). With `?bundle=<id>`, [bundle] names the caller's exact
  * preview and its lists describe that preview. [served] still names the shared served bundle. [workflows] has the
- * deployments of workflows and of single recipes; [deployments] and [recipes] are of programs.
+ * deployments of workflows and of single recipes; [deployments] and [recipes] are of programs. [pieces] has everything
+ * that is approved by itself, also what no deployment reaches.
  */
 @Serializable
 data class Descriptor(
@@ -66,6 +67,7 @@ data class Descriptor(
     val programs: List<ProgramDescriptor>,
     val deployments: List<DeploymentDescriptor>,
     val workflows: List<WorkflowDeploymentDescriptor>,
+    val pieces: List<PieceDescriptor>,
     val connectors: List<JsonObject>,
     val registry: List<RegistryCell>,
     val modelDrift: Boolean?,
@@ -116,8 +118,6 @@ data class ProgramDescriptor(
     val schedule: String?,
     val deliver: JsonElement?,
     val fingerprint: String,
-    /** S3.4: `/automation/programs/<p>/manifest`, or null when the program has no manifest (D-209). */
-    val manifest: String?,
 )
 
 @Serializable
@@ -174,13 +174,14 @@ data class AskedApproval(
     val served: Boolean = true,
 )
 
-/** `GET /automation/recipes/{r}`: the manifest's recipe object, its approvals (P2) and the verdict schema. */
+/** Something that is approved by itself, on [fingerprint]. By whom and when stands with the approvals. */
 @Serializable
-data class RecipeDetail(
-    val bundle: String,
-    val recipe: ManifestRecipe,
-    val approvals: List<JsonObject>,
-    val verdictSchema: ManifestVerdictSchema?,
+data class PieceDescriptor(
+    val objectKind: String,
+    @SerialName("object") val obj: String,
+    val kind: String,
+    val fingerprint: String,
+    val approved: Boolean,
 )
 
 /** `GET /automation/deployments/{d}`: the deployment, which fingerprints lack an approval, its runs (S1.1 / S3.2). */
@@ -249,19 +250,6 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respond(describe(sources, caller, preview))
     }
-    get("/automation/recipes/{r}") {
-        val bundle = sources.bundles.served
-        val r = call.parameters["r"].orEmpty()
-        val recipe = bundle?.recipes?.get(r) ?: throw AutomationException(ErrorCode.RECIPE, "no recipe $r is served")
-        call.respond(
-            RecipeDetail(
-                bundle.id,
-                recipe.recipe,
-                approvals = emptyList(),
-                verdictSchema = recipe.recipe.verdictSchema,
-            ),
-        )
-    }
     get("/automation/deployments/{d}") {
         val bundle = sources.bundles.served
         val d = call.parameters["d"].orEmpty()
@@ -294,7 +282,6 @@ fun Route.descriptorRoutes(sources: DescriptorSources) {
             ),
         )
     }
-    programRoutes(sources.bundles)
     post("/automation/refresh") {
         // A refresh swaps what every deployment runs, and a preview clones a branch: an operator's or the CI's call,
         // not any verified caller's. A preview is that person's for whom the client asks.
@@ -327,11 +314,13 @@ suspend fun describe(
     val bundles = sources.bundles
     val served = bundles.served
     val bundle = preview ?: served
+    val pieces = bundle?.let(Approvables::of).orEmpty()
     // Once per request, not per deployment: the approvals in one query, a RunAs per world.
     val approvals =
         bundle?.let {
             withContext(Dispatchers.IO) {
-                sources.approvals.snapshot(it.recipes.keys + it.programs.keys + it.deployments.keys)
+                val names = it.recipes.keys + it.programs.keys + it.deployments.keys + pieces.map(Approvable::name)
+                sources.approvals.snapshot(names)
             }
         } ?: sources.approvals
     val runAs = bundle?.let { runAsByWorld(it, sources) }.orEmpty()
@@ -364,6 +353,11 @@ suspend fun describe(
                     deploymentOf(bundle, d, runAs, caller, Staleness.of(bundle, d.qname.name, approvals).stale)
                 }.orEmpty(),
         workflows = bundle?.let { workflowsOf(it, sources.defaultDeadline) }.orEmpty(),
+        pieces =
+            pieces.map {
+                val approved = approvals.approved(it.kind, it.name, it.fingerprint)
+                PieceDescriptor(it.objectKind, it.name, it.kind, it.fingerprint, approved)
+            },
         connectors = emptyList(),
         registry = bundle?.let { sources.registry.grid(it) }.orEmpty(),
         modelDrift = served?.let { sources.metadata?.drift(it.commit) },
@@ -393,10 +387,8 @@ private fun workflowsOf(
                 review = d.review.toMap(),
                 asks =
                     NeededApprovals.ofDeployment(d, bundle).map {
-                        // The values are a workflow's or a recipe's; every other kind is an object's own.
-                        val owner = if (it.kind == VALUES) bundle.pieces[it.name]?.manifest?.kind else null
                         AskedApproval(
-                            objectKind = owner ?: it.kind,
+                            objectKind = Approvables.objectKind(it, bundle),
                             obj = it.name,
                             kind = it.kind,
                             fingerprint = it.fingerprint.ifEmpty { null },
@@ -405,8 +397,6 @@ private fun workflowsOf(
                     },
             )
         }
-
-private const val VALUES = "values"
 
 private fun recipeOf(r: LoadedRecipe): RecipeDescriptor =
     RecipeDescriptor(
@@ -431,7 +421,6 @@ private fun programOf(
         schedule = null,
         deliver = null,
         fingerprint = bundle.programFps.getValue(p.qname.name),
-        manifest = manifestLink(bundle, p),
     )
 
 /** Each world's identity rules: its own grants and identities (review-114 — never another world's). */
