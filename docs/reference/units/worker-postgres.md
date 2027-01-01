@@ -50,7 +50,8 @@ been sent to the database, and the same request may come again. All statements o
 not name its model, the write is refused in the same way.
 
 **Large calls at the same time.** With the charts' values four reads of 33 MB at once were answered, and of eight at once most failed.
-Eight can also reach the memory limit of the pod and end it, and every call that is under way there fails with it. Large writes reach
+**More than four can also reach the memory limit of the pod and end it,** and every call that is under way there fails with it. So keep to
+four; a later release changes the memory shares. Large writes reach
 the worker only as far as `query` has [room for them](query.md#room-for-large-requests), and each replica of `query` has a room of its
 own. The figures are on the page of [query](query.md#large-calls-at-the-same-time).
 
