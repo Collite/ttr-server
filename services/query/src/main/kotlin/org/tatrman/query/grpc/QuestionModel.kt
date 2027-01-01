@@ -13,6 +13,12 @@ internal class QuestionModel {
     var identity: String? = null
         private set
 
+    /**
+     * What validate called the model of its last look (`checked_model`), the one whose plan is dispatched; empty when
+     * it named none. It is another kind of name than [identity], and is handed on as it is.
+     */
+    var checked: String = ""
+
     fun saw(next: String) {
         val first = identity
         if (first == null) {

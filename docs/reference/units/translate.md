@@ -22,8 +22,8 @@ plan into their dialect. It reads the model from metadata.
 - `DetectSourceSchema`: infer the schema a source's identifiers resolve against.
 
 The `Language` and `SqlDialect` enums come from the library's `translator.proto` (same package). Translate asks
-metadata's `GetSnapshot` for the model at every call and calls `GetQuery` for saved-query bodies. It has no MCP door; agents compile
-through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value key `translate`.
+metadata's `GetSnapshot` for the model at every call that does not name the one it holds, and calls `GetQuery` for saved-query bodies. It has
+no MCP door; agents compile through [query-mcp](query-mcp.md). Image `ghcr.io/collite/translate`; Helm value key `translate`.
 
 **Joins.** A bare `JOIN` with no `ON` that the model cannot condition, and that no table foreign key completes, is
 refused with `join_unconditioned` instead of running as a Cartesian product. A comma list or a `CROSS JOIN` runs, with
@@ -52,14 +52,24 @@ on the connection's search path. A view of the model (`def view`) is always writ
 
 ### A new model
 
-**Translate takes a new model with the next call.** Each call asks metadata whether the model has changed: an unchanged one is a
-small request, a new one is fetched once for all calls that wait for it, and a call works with one model from its beginning to
-its end.
+**Translate takes a new model with the next question.** The first call of a question asks metadata whether the model has changed: an
+unchanged one is a small request, a new one is fetched once for all calls that wait for it, and a call works with one model from its
+beginning to its end. A further call of the same question names the model of the first one, and metadata is not asked again while
+translate has that model. A call that names no model asks.
 
 - **Without metadata there is no translation.** When metadata does not answer within 5 seconds, the call is refused with the gRPC
   status `UNAVAILABLE`, and the model held so far is not used. The next call asks again. One request runs at a time, so while one
   hangs, calls are refused until it ends, after `METADATA_SNAPSHOT_DEADLINE_SECONDS` at the latest. Before the first model is loaded
   every call is refused in the same way.
+- **The SQL of a question is written from the model that its plan was checked with.** `validate` names that model in its answer,
+  `checked_model`, and `query`, `dispatch` and the worker hand the name on to `UnparseFromRelNode`. When translate has another model
+  it asks metadata, and when the current one is not the named one either, the answer is `UNAVAILABLE`: nothing has been sent to the
+  database, and the question may come again. This happens when the model changes while a question is on its way. Where no
+  rule on tables is loaded the plan comes without a name, and gets the current model.
+- **Run `validate` and `translate` of one release.** The name begins with the form in which it was made. When translate does not
+  know the form, it takes the current model, and its log has one warning for each such form.
+- **While metadata itself is updated,** the old and the new instance both answer for some seconds, and `validate` can be connected to
+  the one and translate to the other. When their models differ, questions are refused with `UNAVAILABLE` until both ask the new one.
 - **The statements of one write come from one model.** `UnparseFromRelNode` names its model in `model_name`. The worker sends that
   name with the other rows of the write, and metadata is asked once for all of them. When translate has another model by then, the
   answer is `UNAVAILABLE` and the write is refused before anything is sent to the database.
@@ -69,17 +79,19 @@ its end.
   refused with `UNAVAILABLE` when the new model leads a table of its plan to another place, or when one of the two does not have the
   table. The call may come again. **A statement over a table that only the new model has** is answered as over any unknown table
   until then, `METADATA_UNPARSED_LIMIT_SECONDS` at the longest: the model that is held cannot read it.
-- **What it costs.** Asking metadata adds 0.3 to 0.9 ms to the translation of a question, and 1.2 to 2.6 ms when ten callers ask
-  at once; a large write takes about as long as without it. This was measured on a laptop, without a network between the services.
-  One replica with one processor translates a third to a half fewer questions in a second than it would without asking. **With
-  many callers, give translate another replica.** Each caller keeps its connection to one replica, so `query` and the workers can
-  share the load between two of them, and one `query` alone cannot.
+- **What it costs.** Metadata is asked once for the translation of a question, which takes 0.1 to 0.2 ms, and twice where no rule on
+  tables is loaded. A caller that names no model, as one of an earlier version, makes translate ask at every call, two to four times
+  for a question: its translation then takes 0.1 to 0.7 ms longer, and with ten callers at once one replica translates 5 to 11 %
+  fewer questions in a second. A large write takes the same time either way. This was measured on a laptop, with one processor for
+  translate and without a network between the services. **With many callers, give translate another replica.** Each caller keeps its
+  connection to one replica, so `query` and the workers can share the load between two of them, and one `query` alone cannot.
 
-**The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`,
-refusals included. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare it for equality only.
-It also changes when metadata restarts or finishes parsing a stored query. The mark names one metadata process, so run
-one metadata pod: two pods with the same model give different marks, and query would then take each switch between them
-for a change of the model.
+**The model's name.** `ParseToRelNode` and `DetectSourceSchema` name the model they answered from in `model_identity`, refusals
+included. A caller can put it into the next `ParseRequest` of the same question; that call is answered from the current model when
+it is another one by then, so compare the answers. It is the mark of metadata's snapshot (`fixture` for the built-in model): compare
+it for equality only. It also changes when metadata restarts or finishes parsing a stored query. The mark names one metadata
+process, so run one metadata pod: two pods with the same model give different marks, and query would then take each switch between
+them for a change of the model.
 
 **Stored queries of a new model.** Metadata serves a model before it has parsed the model's stored queries. Translate
 waits for them: it keeps the model it has (at start, `/ready` stays 503 and every call is refused) and asks again every

@@ -81,7 +81,7 @@ class TranslatorServiceImpl(
     private val refuseUnconditionedBareJoins: Boolean = true,
 ) : TranslateServiceGrpcKt.TranslateServiceCoroutineImplBase() {
     override suspend fun parseToRelNode(request: ParseRequest): ParseResponse {
-        val served = modelProvider.forCall()
+        val served = modelProvider.forCall(identity = request.modelIdentity)
         val builder = ParseResponse.newBuilder().setContext(request.context).setModelIdentity(served.identity)
         val queryRefs =
             try {
@@ -215,7 +215,7 @@ class TranslatorServiceImpl(
     }
 
     override suspend fun unparseFromRelNode(request: UnparseRequest): UnparseResponse {
-        val served = modelProvider.forCall(request.modelName)
+        val served = modelProvider.forCall(request.modelName, request.checkedModel)
         served.requireSettled(request.plan)
         val translator = Translator(withPlanNamespaces(served.handle, request.plan))
         val result =

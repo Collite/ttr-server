@@ -66,6 +66,9 @@ Compiles a query into target-dialect SQL without running it.
 Output: `content[0]` is the SQL (`text/plain`); `structuredContent.compiledSql` is the same string and
 `structuredContent.parameterPlan` lists `{name, type, bound, label?}`.
 
+The SQL is written from the model that the plan was checked with. When the model changes in between and translate no longer has
+that one, the answer is the error `translator_unreachable`, and the call may come again.
+
 ### The envelope
 
 ```jsonc

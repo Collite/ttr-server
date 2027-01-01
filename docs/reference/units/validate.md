@@ -73,8 +73,10 @@ a relation that it cannot place in the model when a rule is loaded. The plan it 
   another schema has too, a relation of another schema that leads to the schema of a rule, and a rule on a schema that is
   not bound while others are.
 
-`translate` takes a new model with the next call, as `validate` does: a change of the model needs no restart of either. More in
-[translate](translate.md#a-new-model).
+`translate` takes a new model with the next question, as `validate` does: a change of the model needs no restart of either. The answer
+names the model that the plan was checked with, in `checked_model`, and the SQL is written from that one. The field is empty when
+no rule on tables is loaded, when an administrator has switched security off, and when the plan calls a procedure. Run
+`validate` and `translate` of one release. More in [translate](translate.md#a-new-model).
 
 | Code | Meaning |
 |---|---|

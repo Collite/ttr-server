@@ -204,13 +204,14 @@ class ValidateServiceImpl(
         }
 
         // The rules are compared with the model's own names, and the plan goes on with the names they were compared
-        // with. A procedure's plan names no relation.
+        // with, and with the name of that model. A procedure's plan names no relation.
+        var checkedModel = ""
         val plan =
             if (relationPlacer == null || !applySecurity || callsProcedure) {
                 incomingPlan
             } else {
                 when (val result = relationPlacer.place(incomingPlan, PolicyEngine.callerOf(contextBuilder.build()))) {
-                    is RelationPlacer.Placed -> result.plan
+                    is RelationPlacer.Placed -> result.plan.also { checkedModel = result.checkedModel }
                     is RelationPlacer.Refused -> {
                         responseMessages.addAll(result.messages)
                         return rejection(contextBuilder.build(), emptyList(), responseMessages)
@@ -306,6 +307,7 @@ class ValidateServiceImpl(
             .newBuilder()
             .setPlan(workingPlan)
             .setContext(contextBuilder.build())
+            .setCheckedModel(checkedModel)
             .addAllSecurityApplied(applied)
             .addAllMessages(responseMessages)
             .build()

@@ -30,15 +30,17 @@ import org.tatrman.plan.v1.schemaCodeToToken
 import org.tatrman.translate.snapshot.ModelName
 import org.tatrman.translate.snapshot.SnapshotModelHandle
 import org.tatrman.translator.framework.ModelHandle
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * [ModelHandleProvider] backed by the metadata service's `GetSnapshot`, with ETag-based
  * skipping and periodic refresh.
  *
- * **Every call asks** ([forCall]). An unchanged model costs one small request, a new one is fetched once for all calls
- * that wait for it, and each call works with one model from its beginning to its end. When Metadata does not answer,
- * the call fails: the model held may no longer be the current one.
+ * **Every call asks** ([forCall]), but for one that names the model held here: that is a further part of something
+ * whose first part has asked. An unchanged model costs one small request, a new one is fetched once for all calls that
+ * wait for it, and each call works with one model from its beginning to its end. When Metadata does not answer, the
+ * call fails: the model held may no longer be the current one.
  *
  * Until the first successful fetch, [current] returns [fallback] (the boot fixture), and no call is answered from it.
  * The background refresh loop loads the first model, and follows one that is unfinished.
@@ -87,6 +89,7 @@ class MetadataServiceModelHandleProvider(
         val refreshedAt: Long? = null,
         val unparsed: List<String> = emptyList(),
         val name: String = "",
+        val checked: String = "",
         /** When Metadata loaded it. The same version loaded again can be another model: see [ModelName]. */
         val loadedAt: String = "",
         /** The newer model that is left aside until its stored queries are parsed. */
@@ -97,6 +100,7 @@ class MetadataServiceModelHandleProvider(
     private class Offered(
         val handle: SnapshotModelHandle,
         val name: String,
+        val checked: String,
         val loadedAt: String,
     ) {
         val version: String get() = handle.currentVersion()
@@ -147,6 +151,9 @@ class MetadataServiceModelHandleProvider(
     /** Ends the loop's pause early, when a fetch from outside found an unfinished model. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
+    /** The forms of a checked model's name that are not the one here, each of which has been logged. */
+    private val otherForms = ConcurrentHashMap.newKeySet<String>()
+
     @Volatile
     private var refreshJob: Job? = null
 
@@ -156,15 +163,17 @@ class MetadataServiceModelHandleProvider(
     override fun served(): ServedModel = held.get().served()
 
     private fun Held.served() =
-        ServedModel(handle, if (refreshedAt == null) FIXTURE_IDENTITY else etag, name, offered?.handle)
+        ServedModel(handle, if (refreshedAt == null) FIXTURE_IDENTITY else etag, name, checked, offered?.handle)
 
-    /**
-     * Asks Metadata first, but for a call that wishes for the model already held: that is a further part of something
-     * whose first part has asked.
-     */
-    override suspend fun forCall(wished: String): ServedModel {
+    override suspend fun forCall(
+        wished: String,
+        checked: String,
+        identity: String,
+    ): ServedModel {
         val before = held.get()
-        if (wished.isNotEmpty() && wished == before.name) return before.served()
+        // What another release calls its models says nothing here: the call goes as one that names none.
+        val sameForm = checked.takeUnless { it.isNotEmpty() && inOtherForm(it) }.orEmpty()
+        if (before.isNamedBy(wished, sameForm, identity)) return before.served()
         val outcome =
             try {
                 withTimeoutOrNull(callLimitMs) { look(whole = false).await() }
@@ -183,7 +192,35 @@ class MetadataServiceModelHandleProvider(
         if (wished.isNotEmpty() && wished != now.name && wished != now.offered?.name) {
             throw newModelComing("it is not the one that the call names")
         }
+        if (sameForm.isNotEmpty() && sameForm != now.checked && sameForm != now.offered?.checked) {
+            throw newModelComing("it is not the one that the plan was checked with")
+        }
         return now.served()
+    }
+
+    /** Whether a call names this model, and with nothing that it names another one. No call names the boot fixture. */
+    private fun Held.isNamedBy(
+        wished: String,
+        checked: String,
+        identity: String,
+    ): Boolean {
+        val named = listOf(wished to name, checked to this.checked, identity to etag).filter { it.first.isNotEmpty() }
+        return named.isNotEmpty() && named.all { (given, own) -> given == own }
+    }
+
+    private fun inOtherForm(checked: String): Boolean {
+        val form = ModelName.otherForm(checked) ?: return false
+        val shown = form.take(SHOWN_FORM).filterNot { it.isISOControl() }
+        if (otherForms.size < MAX_OTHER_FORMS && otherForms.add(shown)) {
+            logger.warn(
+                "A plan comes with the name of its checked model in the form '{}', and this service knows the form " +
+                    "'{}': validate and translate are of different releases. Until they are of one, the SQL of such " +
+                    "a plan is written from the current model",
+                shown,
+                ModelName.CHECKED_FORM,
+            )
+        }
+        return true
     }
 
     private fun Held.unfinished() = offered != null || unparsed.isNotEmpty()
@@ -315,9 +352,9 @@ class MetadataServiceModelHandleProvider(
                 version,
                 ModelName.tablesOf(resp.snapshot),
                 ModelName.settingsOf(placedPackages, placedEntities, handle.placedNames),
-            ).toString()
+            )
         if (unparsed.isNotEmpty() && mustWait(before, version, unparsed)) {
-            held.set(before.copy(offered = Offered(handle, name, loadedAt)))
+            held.set(before.copy(offered = Offered(handle, "$name", name.checked, loadedAt)))
             logger.info(
                 "Metadata model (version={}) from {} has {} stored queries still to parse; keeping the current " +
                     "model, next try in {} ms",
@@ -328,7 +365,7 @@ class MetadataServiceModelHandleProvider(
             )
             return Outcome.WAITING
         }
-        held.set(Held(handle, resp.etag, System.currentTimeMillis(), unparsed, name, loadedAt))
+        held.set(Held(handle, resp.etag, System.currentTimeMillis(), unparsed, "$name", name.checked, loadedAt))
         waitingSince = null
         logger.info(
             "Metadata model {} from {} (version={})",
@@ -424,6 +461,12 @@ class MetadataServiceModelHandleProvider(
         refreshJob?.cancel()
         refreshJob = null
         looks.cancel()
+    }
+
+    private companion object {
+        /** How many forms are logged, and how much of each: a caller writes them. */
+        const val MAX_OTHER_FORMS = 8
+        const val SHOWN_FORM = 40
     }
 }
 

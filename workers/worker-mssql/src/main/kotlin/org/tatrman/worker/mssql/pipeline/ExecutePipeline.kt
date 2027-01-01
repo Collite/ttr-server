@@ -149,6 +149,7 @@ class ExecutePipeline(
                             .setTargetDialect(SqlDialect.MSSQL)
                             .setOptimize(true)
                             .setContext(context)
+                            .setCheckedModel(request.checkedModel)
                             .build(),
                     )
                 if (unparse.messagesList.any { it.severity == Severity.ERROR }) {

@@ -210,7 +210,8 @@ class CompileTool(
         val planAfterParse = parseResp.plan
         val ctxAfterParse = parseResp.context
 
-        // Step 2 — optional Validator (security predicates + rules).
+        // Step 2 — optional Validator (security predicates + rules). It names the model that it checked the plan with.
+        var checkedModel = ""
         val planForUnparse =
             if (applySecurity) {
                 val validateResp =
@@ -236,6 +237,7 @@ class CompileTool(
                 if (validatorRejected(validateResp)) {
                     return rejectionResult("validator_rejected", validateResp.messagesList, validateResp.context)
                 }
+                checkedModel = validateResp.checkedModel
                 validateResp.plan
             } else {
                 planAfterParse
@@ -252,6 +254,7 @@ class CompileTool(
                         .setTargetDialect(targetDialect)
                         .setOptimize(true)
                         .setContext(ctxAfterParse)
+                        .setCheckedModel(checkedModel)
                         .build(),
                 )
             } catch (e: StatusRuntimeException) {
