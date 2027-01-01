@@ -183,11 +183,17 @@ class LookupRounds(
                 // is refused here, before the gate, and logged with the gate's own refusals below.
                 val leftOut = existing?.candidate?.takeIf { it.leftOut }
                 val span = existing ?: quotedSpan(query, currentGated + currentUngated, currentLattice) ?: continue
-                val negated = NegatedVerb.over(span.candidate.headToken, currentLattice.parse.tokensList)
+                val noLabel =
+                    LabelRefusal.refuses(
+                        span.candidate.headToken,
+                        currentLattice.parse.tokensList,
+                        preps,
+                        MentionLayer.languageOf(currentLattice.parse),
+                    )
                 val (candidates, refused) =
                     stamped.partition { row ->
                         (leftOut == null || modifierReading(row, leftOut, currentLattice, kinds, preps)) &&
-                            !(negated && NegatedVerb.forbids(row))
+                            !(noLabel && LabelRefusal.forbids(row))
                     }
                 // The same gate the broad pass used. A round is a proposer; this is where its
                 // proposals stop being proposals (RV-7).

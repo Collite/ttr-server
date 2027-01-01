@@ -438,6 +438,7 @@ class ResolverPipeline(
                     parse,
                     fresh.text,
                     labels,
+                    preps,
                 ),
                 resolverRegistry,
                 lookupRounds.config,

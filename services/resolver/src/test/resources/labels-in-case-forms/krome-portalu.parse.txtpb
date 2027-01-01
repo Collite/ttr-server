@@ -1,0 +1,8 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Prodejn\303\255" char_end: 8 lemma: "prodejn\303\255" upos: "ADJ" xpos: "AAFP1----1A----" feats { key: "Case" value: "Nom" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 2 dep_relation: "amod" }
+tokens { text: "objedn\303\241vky" char_start: 9 char_end: 19 lemma: "objedn\303\241vka" upos: "NOUN" xpos: "NNFP1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "krom\304\233" char_start: 20 char_end: 25 lemma: "krom\304\233" upos: "ADP" xpos: "RR--2----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Gen" } dep_head: 4 dep_relation: "case" }
+tokens { text: "port\303\241lu" char_start: 26 char_end: 33 lemma: "port\303\241l" upos: "NOUN" xpos: "NNIS2-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } dep_head: 2 dep_relation: "nmod" }
+sentences { char_end: 33 }
+detected_language: "cs"

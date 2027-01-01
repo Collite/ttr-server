@@ -1,0 +1,9 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "St\303\255\305\276nosti" char_end: 9 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFP1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "bez" char_start: 10 char_end: 13 lemma: "bez" upos: "ADP" xpos: "RR--2----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Gen" } dep_head: 3 dep_relation: "case" }
+tokens { text: "ceny" char_start: 14 char_end: 18 lemma: "cena" upos: "NOUN" xpos: "NNFS2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 1 dep_relation: "nmod" }
+tokens { text: "a" char_start: 19 char_end: 20 lemma: "a" upos: "CCONJ" xpos: "J^-------------"  dep_head: 5 dep_relation: "cc" }
+tokens { text: "kvality" char_start: 21 char_end: 28 lemma: "kvalita" upos: "NOUN" xpos: "NNFS2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 3 dep_relation: "conj" }
+sentences { char_end: 28 }
+detected_language: "cs"
