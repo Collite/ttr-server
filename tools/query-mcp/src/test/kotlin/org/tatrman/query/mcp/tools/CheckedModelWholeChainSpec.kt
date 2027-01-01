@@ -98,7 +98,7 @@ class CheckedModelWholeChainSpec :
             val metadata = Metadata()
             val caller = Caller(metadata)
             for ((way, request) in ways) {
-                // The tables' question also with its plan kept.
+                // The tables' question in SQL also with its plan kept.
                 repeat(2) {
                     withClue("$way, ${it + 1}") {
                         val before = metadata.askedByTranslate.get()
@@ -262,6 +262,15 @@ private val ways: Map<String, RunRequest> =
     mapOf(
         "over tables" to sql("SELECT id FROM note", SchemaCode.DB),
         "over entities" to sql("SELECT id FROM memo", SchemaCode.ER),
+        // Its plan goes through the translator library three times, and all of them have one model.
+        "over tables, in TransDSL" to
+            sql(
+                """{"core": [{"dataObject": {"schemaCode": "DB", "namespace": "dbo", "name": "note"}}],
+                    "columns": [{"name": "id"}]}""",
+                SchemaCode.DB,
+            ).toBuilder()
+                .setSourceLanguage(Language.TRANSFORMATION_DSL)
+                .build(),
         "rows written" to
             sql("", SchemaCode.DB)
                 .toBuilder()
@@ -287,7 +296,7 @@ private val another: DetectSchemaRequest =
         .setStatedSchema(SchemaCode.DB)
         .build()
 
-private fun lastLook(way: String) = if (way == "over tables") 1 else 2
+private fun lastLook(way: String) = if (way.startsWith("over tables")) 1 else 2
 
 /** Metadata with one table, and an entity that is bound to it. The model of commit n binds the table to `s<n>`. */
 private class Metadata(
