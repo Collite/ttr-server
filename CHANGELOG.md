@@ -26,7 +26,7 @@ outside this repo could notice is in.
   it groups by („podle doručení“) and for `jiné` before a noun. The words are in `frame-roles.conf`; a copy of your own without the
   new lists keeps ours. `resolve.gate` reads the
   same rules for a word handed back without a target and answers `NOT_A_LABEL_HERE`; a label that the caller proposes is still bound,
-  unless it is the opposite of the word. No setting and no change of the model. More in the
+  unless it is the opposite of the word or another degree of it with the same stem. No setting and no change of the model. More in the
   [overview](docs/overview/resolver-slots-and-equivalence.md#a-word-is-looked-up-among-the-value-labels-of-its-entity).
 - **`resolver`, `lex-matcher`, `nlp`: a value label is compared in its own base form, word by word.** „Kolik otevřených faktur máme?“ meets
   `Otevřená`, and „prodejen čerpacích stanic“ meets `Čerpací stanice`. Negation and degree have to be equal, so „nedoručených zásilek“ meets

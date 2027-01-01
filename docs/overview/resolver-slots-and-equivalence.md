@@ -337,7 +337,8 @@ The word stays unbound. Names of entities, attributes and measures are bound as 
 - Where the parse is unsure the word is left unbound: *nemá fakturu po splatnosti* leaves *po splatnosti* open too.
 - The re-gate (`resolve.gate`) reads the same rules for a word that is handed back without a target, and answers
   `NOT_A_LABEL_HERE`. A caller that proposes the label itself has read the whole sentence, and it is bound. The opposite of the word,
-  or another degree of it, is refused in both cases.
+  or another degree of it (*aktivnějších* with `Aktivní`), is refused in both cases. In the second case only the word and the label's
+  text are compared, so a degree with another stem (*malých* with `Menší`) is not seen.
 
 **The label's own base form.** The resolver sends the words of a phrase with what the parse says of each
 (`SpanQuery.word_forms`), and lex-matcher compares them with the label, word by word and in order: *čerpacích stanic* meets

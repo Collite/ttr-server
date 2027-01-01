@@ -318,7 +318,7 @@ class LabelsInCaseFormsTest :
                 true
         }
 
-        "…nor for its opposite or another degree when the word is short or changes its stem" {
+        "…nor for its opposite or another degree when the word is short" {
             val small = "er.entity.store.size_class.S"
             val others = mapOf("nemalych" to "nemalých", "mensich" to "menších", "nejmensich" to "nejmenších")
             others.forEach { (key, word) ->
@@ -329,27 +329,48 @@ class LabelsInCaseFormsTest :
                 }
             }
             LabelEstate.handBack("malych", "malých", ref = small, correction = "Malá").accepted shouldBe true
+        }
 
-            fun word(
-                text: String,
-                lemma: String,
-                polarity: String,
-                degree: String,
-            ) = Token
-                .newBuilder()
-                .setText(text)
-                .setLemma(lemma)
-                .setUpos("ADJ")
-                .putFeats("Polarity", polarity)
-                .putFeats("Degree", degree)
-                .build()
-            val smallest = word("nejmenších", "malý", "Pos", "Sup")
-            ValueLabels.contradicts(smallest, "Menší") shouldBe true
-            ValueLabels.contradicts(smallest, "Nejmenší") shouldBe false
-            ValueLabels.contradicts(word("menších", "malý", "Pos", "Cmp"), "Nejmenší") shouldBe true
-            ValueLabels.contradicts(word("aktivnějších", "aktivní", "Pos", "Cmp"), "Nejaktivnější") shouldBe true
-            ValueLabels.contradicts(word("malých", "malý", "Pos", "Pos"), "Nemalá") shouldBe true
-            ValueLabels.contradicts(word("nových", "nový", "Pos", "Pos"), "Nová") shouldBe false
+        "a proposed label of the same negation and degree is taken in every case, any other is refused" {
+            // word | lemma | polarity | degree | labels taken | labels refused
+            listOf(
+                "malých|malý|Pos|Pos|Malá|Nemalá",
+                "nemalých|malý|Neg|Pos|Nemalá|Malá",
+                "menších|malý|Pos|Cmp|Menší|Malá,Nejmenší",
+                "nejmenších|malý|Pos|Sup|Nejmenší,Nejmenší prodejna|Malá,Menší",
+                "levnějších|levný|Pos|Cmp|Levnější,Levnější varianta|Levná,Nejlevnější,Nelevnější",
+                "levnější|levný|Pos|Cmp|Levnější|Levná",
+                "nejlevnějších|levný|Pos|Sup|Nejlevnější|Levnější,Levná",
+                "nelevnějších|levný|Neg|Cmp|Nelevnější|Levnější,Levná",
+                "aktivnějších|aktivní|Pos|Cmp|Aktivnější|Aktivní,Nejaktivnější",
+                "lepších|lepší|Pos|Cmp|Lepší|Nejlepší",
+                "vyšších|vysoký|Pos|Cmp|Vyšší|Vysoká,Nejvyšší",
+                "aktivních|aktivní|Pos|Pos|Aktivní|Aktivnější,Nejaktivnější,Neaktivní",
+                "starých|starý|Pos|Pos|Stará|Starší,Nejstarší",
+                "dalších|další|Pos|Pos|Další|",
+                "nových|nový|Pos|Pos|Nová|Nenová",
+                "zaplacených|zaplacený|Pos|Pos|Faktura (zaplacená)|Faktura (nezaplacená),Doručeno/nezaplaceno",
+                "nezaplacených|zaplacený|Neg|Pos|Faktura (nezaplacená)|Faktura (zaplacená)",
+                // another stem: the word alone does not tell
+                "malých|malý|Pos|Pos|Menší|",
+            ).forEach { row ->
+                val (text, lemma, polarity, degree, taken) = row.split('|')
+                val word =
+                    Token
+                        .newBuilder()
+                        .setText(text)
+                        .setLemma(lemma)
+                        .setUpos("ADJ")
+                        .putFeats("Polarity", polarity)
+                        .putFeats("Degree", degree)
+                        .build()
+                val refused = row.substringAfterLast('|')
+                (taken.split(',') + refused.split(',')).filter { it.isNotEmpty() }.forEach { label ->
+                    withClue("$text with $label") {
+                        ValueLabels.contradicts(word, label) shouldBe (label in refused.split(','))
+                    }
+                }
+            }
         }
 
         "a whole label wins over a shorter name inside it, under the entity that has the label" {

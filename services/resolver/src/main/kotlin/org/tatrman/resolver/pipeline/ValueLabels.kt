@@ -65,7 +65,10 @@ object ValueLabels {
     private const val ENDING = 1
     private const val SHORTEST_STEM = 4
     private const val SHORTEST_ADJECTIVE = 2
-    private const val SHORTEST_COMPARATIVE = 3
+
+    /** What a folded comparative ends with in any case: `-ší`, `-šího`, `-ších`. */
+    private val COMPARATIVE = Regex("(.+s)i(?:ho|mu|m|ch|mi)?")
+    private val NO_LETTER = Regex("""[^\p{L}\p{N}]+""")
 
     /** A word as the matcher cuts one: what stands between two spaces. */
     private val WORD = Regex("""\S+""")
@@ -406,9 +409,9 @@ object ValueLabels {
     }
 
     /**
-     * Whether [label] has [word] in it with the other negation, or [word] compared and the label plain: `Doručená` for
-     * `nedoručených`, `Nedoručená` for `doručených`, `Aktivní` for `aktivnějších`, `Menší` for `nejmenších`. Told by the stem,
-     * for a label's own form is not parsed here. Silent on a label that does not hold the word at all.
+     * Whether [label] has [word] in it with another negation or another degree: `Doručená` for `nedoručených`, `Nedoručená` for
+     * `doručených`, `Aktivní` for `aktivnějších`, `Menší` for `nejmenších`. Told by the stem, for a label's own form is not
+     * parsed here. Silent on a label that does not hold the word at all, and so on `Menší` for `malých`: they share no stem.
      */
     internal fun contradicts(
         word: Token,
@@ -418,28 +421,34 @@ object ValueLabels {
         val text = fold(word.text)
         val negated = word.featsMap["Polarity"] != "Pos" && leading(NEGATION, text) > leading(NEGATION, lemma)
         val compared = word.featsMap["Degree"].let { it != null && it != "Pos" }
-        val words = fold(label).split(' ')
-        // `menší` and `malý` have no stem in common: the superlative is told from the comparative by the word itself.
-        if (compared && words.any { superlativeOnlyInOne(text, it) }) return true
+        val words = fold(label).split(NO_LETTER).filter { it.isNotEmpty() }
+        if (compared) {
+            val own = comparative(text) ?: text
+            val theirs = words.map { comparative(it) ?: it }
+            if (own in theirs) return false
+            if (theirs.any { it.removePrefix(SUPERLATIVE) == own.removePrefix(SUPERLATIVE) }) return true
+        }
         val stem = lemma.dropLast(ENDING)
         // The long stem keeps a noun or a preposition from a chance meeting. An adjective is what this rule is about.
-        val shortest = if (negated || compared || word.upos == "ADJ") SHORTEST_ADJECTIVE else SHORTEST_STEM
-        if (stem.length < shortest) return false
-        val met = words.filter { it.startsWith(stem) || it.startsWith(NEGATION + stem) }
-        if (met.isEmpty()) return false
+        val adjective = negated || compared || word.upos == "ADJ"
+        if (stem.length < if (adjective) SHORTEST_ADJECTIVE else SHORTEST_STEM) return false
+        val (more, plain) = words.partition { adjective && comparedFrom(stem, it) }
+        val met = plain.filter { it.startsWith(stem) || it.startsWith(NEGATION + stem) }
+        if (met.isEmpty()) return more.isNotEmpty()
         val wanted = (if (negated) NEGATION else "") + stem
-        return met.none { it.startsWith(wanted) } || (compared && met.none { it == text })
+        return compared || met.none { it.startsWith(wanted) }
     }
 
-    /** Whether [word] and [other] are one comparative, and only one of them has the superlative's `nej` in front. */
-    private fun superlativeOnlyInOne(
+    /** A folded comparative or superlative without its case ending: `levnejs` for `levnejsich`. Null for any other word. */
+    private fun comparative(word: String): String? = COMPARATIVE.matchEntire(word)?.groupValues?.get(1)
+
+    /** Whether [word] is compared, and made of [stem]: `levnejsi` and `nejlevnejsich` of `levn`. */
+    private fun comparedFrom(
+        stem: String,
         word: String,
-        other: String,
     ): Boolean {
-        val stem = other.removePrefix(SUPERLATIVE).dropLast(ENDING)
-        return stem.length >= SHORTEST_COMPARATIVE &&
-            word.removePrefix(SUPERLATIVE).startsWith(stem) &&
-            word.startsWith(SUPERLATIVE) != other.startsWith(SUPERLATIVE)
+        val rest = comparative(word)?.removePrefix(SUPERLATIVE)?.removePrefix(NEGATION) ?: return false
+        return rest == stem + "s" || rest == stem + "ejs"
     }
 
     /** Whether one of two words is the other with the negation in front: a typo rule may not bridge that. */
