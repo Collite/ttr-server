@@ -52,3 +52,8 @@ nebylo-ani|Kolik zásilek nebylo zaplaceno ani doručeno?
 jine|Jaké jiné stížnosti jsme dostali?
 jine-nez|Jiné stížnosti než na cenu
 nemohli|Nemohli jsme vyřešit ani přijmout stížnosti na doručení
+ani-ani|Ani aktivní, ani ztracení zákazníci
+az-na|Všechny stížnosti až na kvalitu
+zadnou|Prodejny se žádnou stížností na kvalitu
+namisto|Prodejní objednávky namísto portálu
+az-pet|Ukaž mi až 5 stížností na kvalitu
