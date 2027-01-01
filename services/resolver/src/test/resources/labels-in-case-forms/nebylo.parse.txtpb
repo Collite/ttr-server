@@ -1,0 +1,9 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kolik" char_end: 5 lemma: "kolik" upos: "DET" xpos: "Ca--1----------" feats { key: "Case" value: "Nom" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 2 dep_relation: "det:numgov" }
+tokens { text: "z\303\241silek" char_start: 6 char_end: 13 lemma: "z\303\241silka" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 4 dep_relation: "nsubj:pass" }
+tokens { text: "nebylo" char_start: 14 char_end: 20 lemma: "b\303\275t" upos: "AUX" xpos: "VpNS----R-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Past" } feats { key: "VerbForm" value: "Part" } feats { key: "Voice" value: "Act" } dep_head: 4 dep_relation: "aux:pass" }
+tokens { text: "doru\304\215eno" char_start: 21 char_end: 29 lemma: "doru\304\215it" upos: "ADJ" xpos: "VsNS----X-APP--" feats { key: "Aspect" value: "Perf" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } feats { key: "Polarity" value: "Pos" } feats { key: "Variant" value: "Short" } feats { key: "VerbForm" value: "Part" } feats { key: "Voice" value: "Pass" } dep_relation: "root" }
+tokens { text: "?" char_start: 29 char_end: 30 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+sentences { char_end: 30 }
+detected_language: "cs"

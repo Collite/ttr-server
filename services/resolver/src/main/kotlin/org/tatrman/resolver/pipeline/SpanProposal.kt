@@ -102,7 +102,7 @@ object SpanProposal {
     private val ANCHOR_PHRASE_RELATIONS = setOf("amod", "compound", "flat", "flat:name", "det", "nummod")
 
     /** Relations by which an anchor governs a separate value argument. */
-    private val GOVERNED_VALUE_RELATIONS = setOf("nmod", "appos", "obj", "obl", "dep", "conj", "flat")
+    internal val GOVERNED_VALUE_RELATIONS = setOf("nmod", "appos", "obj", "obl", "dep", "conj", "flat")
 
     /** Multi-word run relations that glue a proper-noun phrase together. */
     private val PROPN_RUN_RELATIONS = setOf("flat", "flat:name", "compound", "nmod", "appos")

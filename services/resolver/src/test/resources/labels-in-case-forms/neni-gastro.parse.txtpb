@@ -1,0 +1,10 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kolik" char_end: 5 lemma: "kolik" upos: "DET" xpos: "Ca--1----------" feats { key: "Case" value: "Nom" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 2 dep_relation: "det:numgov" }
+tokens { text: "z\303\241kazn\303\255k\305\257" char_start: 6 char_end: 15 lemma: "z\303\241kazn\303\255k" upos: "NOUN" xpos: "NNMP2-----A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_head: 5 dep_relation: "nsubj" }
+tokens { text: "nen\303\255" char_start: 16 char_end: 20 lemma: "b\303\275t" upos: "AUX" xpos: "VB-S---3P-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_head: 5 dep_relation: "cop" }
+tokens { text: "z" char_start: 21 char_end: 22 lemma: "z" upos: "ADP" xpos: "RR--2----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Gen" } dep_head: 5 dep_relation: "case" }
+tokens { text: "gastra" char_start: 23 char_end: 29 lemma: "gastro" upos: "NOUN" xpos: "NNNS2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } dep_relation: "root" }
+tokens { text: "?" char_start: 29 char_end: 30 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 5 dep_relation: "punct" }
+sentences { char_end: 30 }
+detected_language: "cs"

@@ -16,6 +16,17 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`resolver`: a value label is found in another case, under the entity that the question names.** „Kolik stížností na kvalitu
+  máme?“ now meets the complaint type `Kvalita`, and „ztracených zákazníků“ the customer's status `Ztracený`; the words stayed open,
+  and the count was of everything. Labels of several words are found as they are written („faktur po splatnosti“). `neúspěšných` never
+  meets `Úspěšný`, and `aktivnějších` never `Aktivní`. **After the update** a label's text that two attributes of the entity
+  have is asked about, where the word was left open until now. **And under a negated verb no value label is bound any more**,
+  as written neither: in „Kolik stížností na doručení nemáme?“ the word `doručení` stays open, where it was taken for the complaints
+  that are about delivery. The same holds for what a question excludes („bez“, „kromě“, „mimo“, „vyjma“, „s výjimkou“, „až na“, „ne“), for what
+  it groups by („podle doručení“) and for `jiné` before a noun. The words are in `frame-roles.conf`; a copy of your own without the
+  new lists keeps ours. `resolve.gate` is unchanged and still confirms such a label when a caller hands the word back. Not found yet: a label of several words in another case, one with a word in it that is a name of its own, as
+  `prodejny` in „vlastní prodejny“, and an adjective whose label is not masculine („otevřených faktur“). No setting and no change of the model. More in the
+  [overview](docs/overview/resolver-slots-and-equivalence.md#a-word-is-looked-up-among-the-value-labels-of-its-entity).
 - **`worker-postgres`: an empty parameter of any type can stand beside a column of its type.** The worker knew `int`, `float`, `bool` and
   `datetime` and sent every other empty value as text. So a filter with an empty `date`, `timestamp`, `decimal`, `numeric`, `integer`, `bigint`,
   `long`, `double`, `real` or `boolean` ended with "operator does not exist", and the names in capitals did too. **After the update** an empty

@@ -1,0 +1,8 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Jak\303\241" char_end: 4 lemma: "jak\303\275" upos: "DET" xpos: "P4FS1----------" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } feats { key: "PronType" value: "Int,Rel" } dep_relation: "root" }
+tokens { text: "je" char_start: 5 char_end: 7 lemma: "b\303\275t" upos: "AUX" xpos: "VB-S---3P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_head: 1 dep_relation: "cop" }
+tokens { text: "kvalita" char_start: 8 char_end: 15 lemma: "kvalita" upos: "NOUN" xpos: "NNFS1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 1 dep_relation: "nsubj" }
+tokens { text: "?" char_start: 15 char_end: 16 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 1 dep_relation: "punct" }
+sentences { char_end: 16 }
+detected_language: "cs"

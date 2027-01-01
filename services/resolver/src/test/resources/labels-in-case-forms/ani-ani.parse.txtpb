@@ -1,0 +1,10 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Ani" char_end: 3 lemma: "ani" upos: "PART" xpos: "TT-------------"  dep_head: 6 dep_relation: "advmod:emph" }
+tokens { text: "aktivn\303\255" char_start: 4 char_end: 11 lemma: "aktivn\303\255" upos: "ADJ" xpos: "AAFS1----1A----" feats { key: "Case" value: "Nom" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } feats { key: "Polarity" value: "Pos" } dep_head: 6 dep_relation: "amod" }
+tokens { text: "," char_start: 11 char_end: 12 lemma: "," upos: "PUNCT" xpos: "Z:-------------"  dep_head: 5 dep_relation: "punct" }
+tokens { text: "ani" char_start: 13 char_end: 16 lemma: "ani" upos: "CCONJ" xpos: "J^-------------"  dep_head: 5 dep_relation: "cc" }
+tokens { text: "ztracen\303\255" char_start: 17 char_end: 25 lemma: "ztracen\303\275" upos: "ADJ" xpos: "AAMP1----1A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 2 dep_relation: "conj" }
+tokens { text: "z\303\241kazn\303\255ci" char_start: 26 char_end: 35 lemma: "z\303\241kazn\303\255k" upos: "NOUN" xpos: "NNMP1-----A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+sentences { char_end: 35 }
+detected_language: "cs"

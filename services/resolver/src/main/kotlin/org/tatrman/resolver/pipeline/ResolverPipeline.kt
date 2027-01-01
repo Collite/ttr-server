@@ -335,13 +335,18 @@ class ResolverPipeline(
         // is global and reaches the member index, so a phrase that bound as written never pays for
         // it. A known word cancels its retry, and the mention takes its phrase's own verdict.
         val taken = MentionRetry.taken(firstPass.gated, retryAnswers)
+        val labels = ValueLabels.Labels(resolverRegistry)
         val known =
             MentionRetry.known(
                 fuzzy,
                 taken.flatMap { it.asked }.distinct(),
                 resolverRegistry.thresholds,
                 resolverRegistry.thresholds.maxOptions,
-            )
+            ) { word, label ->
+                taken.filter { word in it.asked }.all { r ->
+                    r.mention.gatedEntityRefs.any { label.targetRef in labels.under(it) }
+                }
+            }
         val cancelled = taken.filter { r -> r.asked.any { it in known } }
         val retries = retryAnswers.without(cancelled)
         val broadPass = if (cancelled.isEmpty()) firstPass else gateWith(retries)
@@ -400,8 +405,8 @@ class ResolverPipeline(
         // Settled on the spans, here and after every lookup round, so the lattice, the planner and the door
         // all read the same thing.
         val settle = { spans: List<GatedSpan> -> ValueReadings.settle(spans, triggers) }
-        val boundSpans = settle(gatedSpans)
-        for ((proposed, settled) in gatedSpans.zip(boundSpans)) {
+        val settledSpans = settle(gatedSpans)
+        for ((proposed, settled) in gatedSpans.zip(settledSpans)) {
             if (proposed === settled) continue
             log.info(
                 "value-reading: [{},{}) {} conversation_id={}",
@@ -415,6 +420,33 @@ class ResolverPipeline(
                 request.conversationId,
             )
         }
+        // A word that nothing has read is asked among the value labels of the entity it belongs to („stížností na
+        // kvalitu“, „ztracených zákazníků“). HERE: the gate has said what each governor is bound to, a name of
+        // something else has had its turn, and the lattice and the rounds have not begun.
+        val leftOver =
+            (ungatedMentions + leftOut + MentionRetry.residuesBound(broadPass.gated, retries))
+                .filterNot { NamedMembers.claimedBy(spokenNames, it) }
+                .map { GatedSpan(it, emptyList(), ambiguous = false) }
+        val labelled =
+            ValueLabels.find(
+                fuzzy,
+                ValueLabels.plan(
+                    (settledSpans + leftOver).filter {
+                        triggers[it.candidate.start to it.candidate.end].isNullOrEmpty()
+                    },
+                    settledSpans,
+                    parse,
+                    fresh.text,
+                    labels,
+                    preps,
+                ),
+                resolverRegistry,
+                lookupRounds.config,
+            )
+        if (labelled.size > 0) {
+            log.info("value-label: {} word(s) read as labels conversation_id={}", labelled.size, request.conversationId)
+        }
+        val boundSpans = labelled.applyTo(settledSpans)
         // The predicate slots sit AFTER the grounding ones, so the offset is both of the earlier
         // blocks. Stated as a sum rather than a constant because that is the invariant: each
         // question appends its own slots and reads back from where the previous one ended.
@@ -532,10 +564,7 @@ class ResolverPipeline(
         // ttr-server#204 — and a word a retry left out that restricts its mention is a mention of its
         // own, unbound: the head bound without it, and nothing downstream may read it as unsaid.
         val ungatedSpans =
-            (ungatedMentions + leftOut + MentionRetry.residuesBound(broadPass.gated, retries))
-                .filterNot { it.headToken in formTokens }
-                .filterNot { NamedMembers.claimedBy(spokenNames, it) }
-                .map { GatedSpan(it, emptyList(), ambiguous = false) }
+            labelled.applyTo(leftOver).filterNot { it.candidate.headToken in formTokens }
         // RV-P2.3 — the narrowing loop, between the broad pass and emit. It re-enters through the
         // same gate and re-assembles from the same internal model, so an emitted lattice is the
         // same KIND of object whether zero rounds ran or five did. Everything after this line is

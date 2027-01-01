@@ -93,6 +93,11 @@ data class DeclaredVocabularyEntry(
 data class DeclaredVocabulary(
     val entries: List<DeclaredVocabularyEntry> = emptyList(),
     val locales: List<String> = emptyList(),
+    /**
+     * The value labels the estate declares, by the ref lex-matcher indexes each under (`er.entity.<e>.<a>.<code>`).
+     * Apart from [entries] on purpose: a label is never an anchor, it is asked only under the entity a question names.
+     */
+    val valueLabels: List<String> = emptyList(),
 )
 
 /**

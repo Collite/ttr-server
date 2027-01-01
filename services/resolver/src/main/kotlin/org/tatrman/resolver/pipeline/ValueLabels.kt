@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.tatrman.resolver.pipeline
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.LoggerFactory
+import org.tatrman.fuzzy.v1.BatchMatchRequest
+import org.tatrman.fuzzy.v1.FuzzyMatch
+import org.tatrman.fuzzy.v1.FuzzyMatchResponse
+import org.tatrman.fuzzy.v1.SpanQuery
+import org.tatrman.nlp.v1.AnalyzeResponse
+import org.tatrman.nlp.v1.Token
+import org.tatrman.resolver.client.FuzzyClient
+import org.tatrman.resolver.model.ResolverRegistry
+import org.tatrman.resolver.model.ResolverThresholds
+import org.tatrman.resolver.model.conceptFacts
+import org.tatrman.resolver.model.kindsByRef
+import org.tatrman.resolver.model.memberEntityByCategory
+import org.tatrman.resolver.model.ownersByRef
+import org.tatrman.resolver.model.reachByRef
+import org.tatrman.text.Normalization.fold
+
+/**
+ * **A word is asked among the value labels of the entity that the question names with it, as written and in its base
+ * form.**
+ *
+ * A model names the stored values of an attribute with labels (`complaint_type`: `Kvalita`, `Cena`), and a question
+ * names them in the case it needs: „Kolik stížností na kvalitu máme?“, „ztracených zákazníků“. The matcher holds a label
+ * to its written form, and [LemmaLookup] asks the base form of an object's name only, so such a word stayed a gap and the
+ * count was of everything.
+ *
+ * **Which labels.** Those of what the word's governor is BOUND to, never the whole estate's: a label is an everyday word
+ * (`cena`, `otevřená`), and without the entity it says nothing. The governor is the word it hangs from by a value
+ * relation, or the noun it stands in front of as an adjective. An entity lends the labels of all its attributes, an
+ * attribute its own, a measure those of the entity it is counted over, an operator none.
+ *
+ * **Who goes first.** Only a span that nothing else has read is asked, after the gate. A name of something else wins too:
+ * a word the lexicon knows as anything but a label, in either form, is left as it is. The written form is an exact
+ * hit, the base form at most an alias ([LemmaLookup.stamp]), so the written form wins. One text on two attributes of
+ * the entity is a tie like any other, and is asked about.
+ *
+ * **The base form keeps the negation and the degree** ([baseForm]). An analyser gives `úspěšný` for `neúspěšných` and
+ * `vysoký` for `nejvyšší`: the opposite, and another word. Only ONE word has a base form here, as in [LemmaLookup]; a
+ * label of several words is met as it is written ([phrasesOf]). Where the question asks for something else than
+ * what the label names, nothing is asked ([LabelRefusal]).
+ *
+ * A miss leaves the gap it found. Off with the lookup rung, bounded by its budget, and a matcher that fails or is slow
+ * leaves the question as it was.
+ */
+object ValueLabels {
+    private val log = LoggerFactory.getLogger(ValueLabels::class.java)
+
+    /** An adjective in front of its noun: the one relation beside the value relations by which a label hangs. */
+    private const val ADJECTIVE = "amod"
+
+    /** What stands in front of a phrase and is no part of its name, unless the name was written with it. */
+    private val LEADING = setOf("case", "det", "punct", "mark", "cc")
+    private const val CONJUNCT = "conj"
+    private const val NEGATION = "ne"
+    private const val SUPERLATIVE = "nej"
+
+    /**
+     * One span worth asking: the label categories it is asked in, the phrases around it ([phrasesOf], the longest
+     * first), and its base form if it has one.
+     */
+    data class Ask(
+        val span: GatedSpan,
+        val categories: List<String>,
+        val phrases: List<DomainSpanCandidate>,
+        val base: String?,
+    ) {
+        /** What is asked: each phrase as written, the word as written, its base form. */
+        val forms: List<String> get() = phrases.map { it.text } + listOfNotNull(span.candidate.text, base)
+    }
+
+    /** The spans read as labels, by the span each was. */
+    class Found(
+        private val bySpan: Map<GatedSpan, GatedSpan>,
+    ) {
+        val size: Int get() = bySpan.size
+
+        /** [spans] with the labels in them. What a label of several words covers is that label, and no gap beside it. */
+        fun applyTo(spans: List<GatedSpan>): List<GatedSpan> =
+            spans.map { bySpan[it] ?: it }.filterNot { span ->
+                bySpan.values.any { label ->
+                    label !== span &&
+                        label.candidate.start <= span.candidate.start &&
+                        label.candidate.end >= span.candidate.end &&
+                        label.candidate.text.length > span.candidate.text.length
+                }
+            }
+
+        companion object {
+            val NONE = Found(emptyMap())
+        }
+    }
+
+    /** The label categories of a registry, by the attribute and by the entity they belong to. */
+    class Labels(
+        registry: ResolverRegistry,
+    ) {
+        private val kinds = registry.entityTypes.kindsByRef()
+        private val owners = registry.entityTypes.ownersByRef()
+        private val concepts = registry.entityTypes.conceptFacts()
+        private val byRef: Map<String, List<String>> =
+            registry.valueLabels
+                .mapNotNull { ref -> DeclaredMembers.split(ref)?.let { (attribute, _) -> attribute to ref } }
+                .flatMap { (attribute, ref) -> listOf(attribute to ref, DeclaredMembers.entityOf(attribute) to ref) }
+                .groupBy({ it.first }, { it.second })
+
+        val empty: Boolean get() = byRef.isEmpty()
+
+        /** The labels a word governed by [ref] may be. */
+        fun under(ref: String): List<String> {
+            val target = if (concepts.isConcept(ref)) concepts.erTarget(ref) else ref
+            val owner = if (kinds[target] == Binder.KIND_MEASURE) owners[target].orEmpty() else target
+            return byRef[owner].orEmpty()
+        }
+    }
+
+    /** What to ask about [spans], of which [governors] are the ones that may be bound to an entity. */
+    fun plan(
+        spans: List<GatedSpan>,
+        governors: List<GatedSpan>,
+        parse: AnalyzeResponse,
+        text: String,
+        labels: Labels,
+        preps: FrameRolePreps,
+    ): List<Ask> {
+        val tokens = parse.tokensList
+        val lang = MentionLayer.languageOf(parse)
+        if (labels.empty || tokens.none { it.depHead > 0 }) return emptyList()
+        return spans.mapNotNull { span ->
+            if (span.contenders.isNotEmpty() || span.candidate.headToken !in tokens.indices) return@mapNotNull null
+            val governor = governorOf(span.candidate, tokens) ?: return@mapNotNull null
+            if (LabelRefusal.refuses(span.candidate.headToken, tokens, preps, lang)) return@mapNotNull null
+            val categories =
+                governors
+                    .filter {
+                        covers(it.candidate, tokens[governor]) &&
+                            !covers(it.candidate, tokens[span.candidate.headToken])
+                    }.flatMap { it.contenders }
+                    .filter { Bindings.namesModelObject(it.match) }
+                    .flatMap { labels.under(it.match.targetRef) }
+                    .distinct()
+            if (categories.isEmpty()) return@mapNotNull null
+            val phrases = phrasesOf(span.candidate, tokens, text) { t -> governors.any { it.reads(t) } }
+            Ask(span, categories, phrases, baseForm(span.candidate, tokens))
+        }
+    }
+
+    /** [asks] answered: each span that is a label of its entity. */
+    suspend fun find(
+        fuzzy: FuzzyClient,
+        asks: List<Ask>,
+        registry: ResolverRegistry,
+        config: LookupRoundConfig,
+    ): Found {
+        if (asks.isEmpty() || config.budgetMs <= 0) return Found.NONE
+        val limit = registry.thresholds.maxOptions
+        // Each form twice: among the entity's labels, and everywhere, where a name of something else may answer.
+        val slots =
+            asks.flatMap { ask ->
+                ask.forms.flatMap { listOf(query(it, ask.categories, limit), query(it, emptyList(), limit)) }
+            }
+        val response =
+            try {
+                withTimeoutOrNull(config.budgetMs) {
+                    fuzzy.batchMatch(BatchMatchRequest.newBuilder().addAllSpans(slots).build())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("value-label lookup failed: treated as NO ANSWER, the words stay as they were", e)
+                null
+            }
+        // A short answer is no answer either: whether a name wins would be unknown.
+        if (response == null || response.resultsCount < slots.size) return Found.NONE
+
+        // The same maps every producer hands the one binder (`SingleBinderTest`).
+        val owners = registry.entityTypes.ownersByRef()
+        val kinds = registry.entityTypes.kindsByRef()
+        val reach = registry.entityTypes.reachByRef()
+        val memberOwners = registry.entityTypes.memberEntityByCategory()
+        val concepts = registry.entityTypes.conceptFacts()
+        val found = LinkedHashMap<GatedSpan, GatedSpan>()
+        var at = 0
+        for (ask in asks) {
+            val answers = ask.forms.map { Answer(it, response.getResults(at++), response.getResults(at++)) }
+            if (answers.any { it.namesSomethingElse(registry.thresholds) }) continue
+            val verdicts =
+                answers.asSequence().take(ask.phrases.size + 1).mapIndexed { i, answer ->
+                    val word = ask.phrases.getOrNull(i) ?: ask.span.candidate
+                    val written = answer.labelsOf(ask).filterNot { opposite(word.text, it.candidate) }
+                    // The base form is the single word's, and is read beside its written form.
+                    val based =
+                        if (word === ask.span.candidate &&
+                            ask.base != null
+                        ) {
+                            answers.last().baseLabelsOf(ask)
+                        } else {
+                            emptyList()
+                        }
+                    word to
+                        Binder.gate(
+                            written + based,
+                            word,
+                            registry.thresholds,
+                            owners,
+                            kinds,
+                            reach,
+                            memberOwners,
+                            concepts,
+                        )
+                }
+            val (word, verdict) = verdicts.firstOrNull { (_, v) -> v.admitted.isNotEmpty() } ?: continue
+            // A word left out of its noun's phrase is understood now: it is no residue, and restricts as a label does.
+            found[ask.span] =
+                GatedSpan(word.copy(residue = false), verdict.admitted, ambiguous = verdict is Binder.Ambiguous)
+        }
+        return Found(found)
+    }
+
+    /** What the matcher said about one [form]: among the labels asked for, and everywhere. */
+    private class Answer(
+        private val form: String,
+        private val scoped: FuzzyMatchResponse,
+        private val everywhere: FuzzyMatchResponse,
+    ) {
+        fun namesSomethingElse(thresholds: ResolverThresholds): Boolean =
+            everywhere.matchesList.any { !isLabel(it) && MentionRetry.knows(it, thresholds) }
+
+        /** The rows that are labels [ask] asked for, whatever else the matcher sent. */
+        fun labelsOf(ask: Ask): List<FuzzyMatch> =
+            scoped.matchesList.filter { isLabel(it) && it.targetRef in ask.categories }
+
+        /** The same for a base form, which has to BE the label: no typo rule is stretched over it. */
+        fun baseLabelsOf(ask: Ask): List<FuzzyMatch> =
+            labelsOf(ask)
+                .filter { LemmaLookup.admissible(it) && fold(it.candidate) == fold(form) }
+                .map(LemmaLookup::stamp)
+    }
+
+    /**
+     * The one word of [candidate] in the form a dictionary writes it, its negation kept; null when it is the word as
+     * written, when there are several words, or when the word is a comparative or a superlative.
+     *
+     * The analyser's `Polarity` and `Degree` decide. Where it says neither, the word does: `ne` or `nej` in front
+     * of it and not in front of its lemma.
+     */
+    internal fun baseForm(
+        candidate: DomainSpanCandidate,
+        tokens: List<Token>,
+    ): String? {
+        val word =
+            tokens.filter { covers(candidate, it) && !it.depRelation.startsWith("det") }.singleOrNull() ?: return null
+        val lemma = word.lemma.trim()
+        if (lemma.isEmpty() || lemma.any { it.isWhitespace() }) return null
+        val text = word.text.lowercase()
+
+        // „nenemocných“ has gained one over its lemma „nemocný“
+        fun gained(prefix: String) = leading(prefix, text) > leading(prefix, lemma.lowercase())
+
+        val degree = word.featsMap["Degree"]
+        if (if (degree == null) gained(SUPERLATIVE) else degree != "Pos") return null
+        val polarity = word.featsMap["Polarity"]
+        val form = if (polarity != "Pos" && gained(NEGATION)) NEGATION + lemma else lemma
+        return form.takeIf { fold(it) != fold(candidate.text) }
+    }
+
+    /** How many times [word] begins with [prefix], one after another. */
+    private fun leading(
+        prefix: String,
+        word: String,
+    ): Int = word.windowedSequence(prefix.length, prefix.length).takeWhile { it == prefix }.count()
+
+    /**
+     * The phrases around [candidate] that a label of several words may be written as, the longest first: its word with
+     * everything that hangs from it in one run („čerpací stanice“), with and without the preposition in front
+     * („po splatnosti“). A word that [read] says is bound already ends the run.
+     */
+    private fun phrasesOf(
+        candidate: DomainSpanCandidate,
+        tokens: List<Token>,
+        text: String,
+        read: (Token) -> Boolean,
+    ): List<DomainSpanCandidate> {
+        val head = candidate.headToken
+
+        fun hangs(i: Int): Boolean {
+            var at = i
+            val seen = mutableSetOf<Int>()
+            while (at in tokens.indices && seen.add(at)) {
+                if (at == head) return true
+                at = tokens[at].depHead - 1
+            }
+            return false
+        }
+
+        fun belongs(i: Int) = hangs(i) && !read(tokens[i])
+        var first = head
+        while (first > 0 && belongs(first - 1)) first--
+        var last = head
+        while (last < tokens.lastIndex && belongs(last + 1)) last++
+        while (last > head && tokens[last].upos == "PUNCT") last--
+        val bare = (first..head).first { it == head || tokens[it].depRelation !in LEADING }
+        return listOf(first, bare)
+            .distinct()
+            .map { tokens[it].charStart to tokens[last].charEnd }
+            .filter { (start, end) -> start != candidate.start || end != candidate.end }
+            .map { (start, end) -> candidate.copy(text = text.substring(start, end), start = start, end = end) }
+    }
+
+    /** Whether one of two words is the other with the negation in front: a typo rule may not bridge that. */
+    private fun opposite(
+        a: String,
+        b: String,
+    ): Boolean = fold(a) == NEGATION + fold(b) || fold(b) == NEGATION + fold(a)
+
+    /** The token [candidate] hangs from as a value or as an adjective; a conjunct hangs where its first conjunct does. */
+    private fun governorOf(
+        candidate: DomainSpanCandidate,
+        tokens: List<Token>,
+    ): Int? {
+        var at = candidate.headToken
+        val seen = mutableSetOf(at)
+        while (tokens[at].depRelation == CONJUNCT) {
+            at = tokens[at].depHead - 1
+            if (at !in tokens.indices || !seen.add(at)) return null
+        }
+        val relation = tokens[at].depRelation
+        if (relation != ADJECTIVE && relation !in SpanProposal.GOVERNED_VALUE_RELATIONS) return null
+        return (tokens[at].depHead - 1).takeIf { it in tokens.indices }
+    }
+
+    private fun GatedSpan.reads(token: Token): Boolean = contenders.isNotEmpty() && covers(candidate, token)
+
+    private fun covers(
+        candidate: DomainSpanCandidate,
+        token: Token,
+    ): Boolean = token.charStart >= candidate.start && token.charEnd <= candidate.end
+
+    /** A row that is a declared value label. */
+    internal fun isLabel(match: FuzzyMatch): Boolean = DeclaredMembers.of(match) != null
+
+    private fun query(
+        text: String,
+        categories: List<String>,
+        limit: Int,
+    ): SpanQuery =
+        SpanQuery
+            .newBuilder()
+            .setQuery(text)
+            .addAllCategories(categories)
+            .setLimit(limit)
+            .build()
+}

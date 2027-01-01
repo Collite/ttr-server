@@ -1,0 +1,10 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Prodejny" char_end: 8 lemma: "prodejna" upos: "NOUN" xpos: "NNFP1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "se" char_start: 9 char_end: 11 lemma: "s" upos: "ADP" xpos: "RV--7----------" feats { key: "AdpType" value: "Voc" } feats { key: "Case" value: "Ins" } dep_head: 4 dep_relation: "case" }
+tokens { text: "\305\276\303\241dnou" char_start: 12 char_end: 18 lemma: "\305\276\303\241dn\303\275" upos: "DET" xpos: "PWFS7----------" feats { key: "Case" value: "Ins" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } feats { key: "PronType" value: "Neg" } dep_head: 4 dep_relation: "det" }
+tokens { text: "st\303\255\305\276nost\303\255" char_start: 19 char_end: 28 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFS7-----A----" feats { key: "Case" value: "Ins" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 1 dep_relation: "nmod" }
+tokens { text: "na" char_start: 29 char_end: 31 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 6 dep_relation: "case" }
+tokens { text: "kvalitu" char_start: 32 char_end: 39 lemma: "kvalita" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 4 dep_relation: "nmod" }
+sentences { char_end: 39 }
+detected_language: "cs"

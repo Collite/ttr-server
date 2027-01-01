@@ -22,6 +22,8 @@ data class ResolverRegistry(
      * content id is one of them. `""` without an archive, or from a per-request override.
      */
     val modelSnapshotHash: String = "",
+    /** The refs of the declared value labels (`DeclaredVocabulary.valueLabels`); empty from a per-request override. */
+    val valueLabels: List<String> = emptyList(),
 )
 
 /**

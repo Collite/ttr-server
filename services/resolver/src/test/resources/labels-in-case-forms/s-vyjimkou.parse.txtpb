@@ -1,0 +1,8 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Prodejny" char_end: 8 lemma: "prodejna" upos: "NOUN" xpos: "NNFP1-----A----" feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "s" char_start: 9 char_end: 10 lemma: "s" upos: "ADP" xpos: "RR--7----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Ins" } dep_head: 4 dep_relation: "case" }
+tokens { text: "v\303\275jimkou" char_start: 11 char_end: 19 lemma: "v\303\275jimka" upos: "NOUN" xpos: "NNFS7-----A----" feats { key: "Case" value: "Ins" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 2 dep_relation: "fixed" }
+tokens { text: "hypermarket\305\257" char_start: 20 char_end: 32 lemma: "hypermarket" upos: "NOUN" xpos: "NNIP2-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_head: 1 dep_relation: "nmod" }
+sentences { char_end: 32 }
+detected_language: "cs"

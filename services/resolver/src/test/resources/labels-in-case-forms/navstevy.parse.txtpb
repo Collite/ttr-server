@@ -1,0 +1,11 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kolik" char_end: 5 lemma: "kolik" upos: "DET" xpos: "Ca--4----------" feats { key: "Case" value: "Acc" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 3 dep_relation: "det:numgov" }
+tokens { text: "prodejn\303\255ch" char_start: 6 char_end: 16 lemma: "prodejn\303\255" upos: "ADJ" xpos: "AAFP2----1A----" feats { key: "Case" value: "Gen" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 3 dep_relation: "amod" }
+tokens { text: "objedn\303\241vek" char_start: 17 char_end: 27 lemma: "objedn\303\241vka" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 6 dep_relation: "obj" }
+tokens { text: "z" char_start: 28 char_end: 29 lemma: "z" upos: "ADP" xpos: "RR--2----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Gen" } dep_head: 5 dep_relation: "case" }
+tokens { text: "n\303\241v\305\241t\304\233vy" char_start: 30 char_end: 38 lemma: "n\303\241v\305\241t\304\233va" upos: "NOUN" xpos: "NNFS2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 3 dep_relation: "nmod" }
+tokens { text: "m\303\241me" char_start: 39 char_end: 43 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---1P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "1" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "?" char_start: 43 char_end: 44 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 6 dep_relation: "punct" }
+sentences { char_end: 44 }
+detected_language: "cs"

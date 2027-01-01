@@ -1,0 +1,15 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Nemohl" char_end: 6 lemma: "moci" upos: "VERB" xpos: "VpYS----R-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Past" } feats { key: "VerbForm" value: "Part" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "bys" char_start: 7 char_end: 10 lemma: "b\303\275t" upos: "AUX" xpos: "Vc----------Is-" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Cnd" } feats { key: "VerbForm" value: "Fin" } dep_head: 1 dep_relation: "aux" }
+tokens { text: "mi" char_start: 11 char_end: 13 lemma: "j\303\241" upos: "PRON" xpos: "PH-S3--1-------" feats { key: "Case" value: "Dat" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "1" } feats { key: "PronType" value: "Prs" } feats { key: "Variant" value: "Short" } dep_head: 4 dep_relation: "obl:arg" }
+tokens { text: "\305\231\303\255ct" char_start: 14 char_end: 18 lemma: "\305\231\303\255ci" upos: "VERB" xpos: "Vf--------A-P-1" feats { key: "Aspect" value: "Perf" } feats { key: "Polarity" value: "Pos" } feats { key: "VerbForm" value: "Inf" } dep_head: 1 dep_relation: "xcomp" }
+tokens { text: "," char_start: 18 char_end: 19 lemma: "," upos: "PUNCT" xpos: "Z:-------------"  dep_head: 10 dep_relation: "punct" }
+tokens { text: "kolik" char_start: 20 char_end: 25 lemma: "kolik" upos: "DET" xpos: "Ca--4----------" feats { key: "Case" value: "Acc" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 7 dep_relation: "det:numgov" }
+tokens { text: "st\303\255\305\276nost\303\255" char_start: 26 char_end: 35 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 10 dep_relation: "obj" }
+tokens { text: "na" char_start: 36 char_end: 38 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 9 dep_relation: "case" }
+tokens { text: "doru\304\215en\303\255" char_start: 39 char_end: 47 lemma: "doru\304\215en\303\255" upos: "NOUN" xpos: "NNNS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Neut" } feats { key: "Number" value: "Sing" } dep_head: 7 dep_relation: "nmod" }
+tokens { text: "m\303\241me" char_start: 48 char_end: 52 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---1P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "1" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_head: 4 dep_relation: "ccomp" }
+tokens { text: "?" char_start: 52 char_end: 53 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 1 dep_relation: "punct" }
+sentences { char_end: 53 }
+detected_language: "cs"

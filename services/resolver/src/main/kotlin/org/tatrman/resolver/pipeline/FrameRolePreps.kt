@@ -55,6 +55,15 @@ class FrameRolePreps(
      * like [countHeads]: a config without the key leaves R6" the NER's signal alone.
      */
     private val grainAdjectives: Map<String, Set<String>> = emptyMap(),
+    /**
+     * The words that leave something out (`bez`, `without`), read by `LabelRefusal`. Last and defaulted; an override
+     * without the key keeps the shipped table, like [silentModifiers]: an empty one would bind what a question excludes.
+     */
+    private val excludingWords: Map<String, Set<String>> = emptyMap(),
+    /** The everyday words for what is not named (`jiný`, `other`), read by `LabelRefusal`; kept like [excludingWords]. */
+    private val otherWords: Map<String, Set<String>> = emptyMap(),
+    /** What names the excluded after one of [otherWords] (`než`, `than`); kept like [excludingWords]. */
+    private val thanWords: Map<String, Set<String>> = emptyMap(),
 ) {
     fun grouping(lang: String): Set<String> = table(groupingPreps, lang)
 
@@ -103,6 +112,27 @@ class FrameRolePreps(
         surface: String,
         lemma: String,
     ): Boolean = listed(grainAdjectives, lang, surface, lemma)
+
+    /** Whether a word leaves out what it stands with (`bez`, `kromě`, `without`), matched as [isSilent] matches. */
+    fun isExcluding(
+        lang: String,
+        surface: String,
+        lemma: String,
+    ): Boolean = listed(excludingWords, lang, surface, lemma)
+
+    /** Whether a word is the everyday one for what is not named (`jiné`, `other`), matched as [isSilent] matches. */
+    fun isOther(
+        lang: String,
+        surface: String,
+        lemma: String,
+    ): Boolean = listed(otherWords, lang, surface, lemma)
+
+    /** Whether a word names the excluded after an [isOther] word (`jiné … než`), matched as [isSilent] matches. */
+    fun isThan(
+        lang: String,
+        surface: String,
+        lemma: String,
+    ): Boolean = listed(thanWords, lang, surface, lemma)
 
     /**
      * Whether [surface] or [lemma] is on [tables]' list for [lang]: case and diacritics folded, a trailing
@@ -168,8 +198,9 @@ class FrameRolePreps(
                 return shipped()
             }
             // ttr-server#204 — an override written before `silent-modifiers` existed keeps the shipped
-            // table: an EMPTY one would surface every article as an unbound word of its own.
-            return runCatching { from(ConfigFactory.parseFile(file).resolve(), silentFallback = shippedConfig()) }
+            // table: an EMPTY one would surface every article as an unbound word of its own. The same for the words
+            // of `LabelRefusal`: without them a label would be bound that the question excludes.
+            return runCatching { from(ConfigFactory.parseFile(file).resolve(), fallback = shippedConfig()) }
                 .getOrElse {
                     log.warn("frame-role preposition override {} could not be parsed: {}", path, it.message)
                     shipped()
@@ -178,7 +209,7 @@ class FrameRolePreps(
 
         private fun from(
             config: Config,
-            silentFallback: Config? = null,
+            fallback: Config? = null,
         ): FrameRolePreps =
             FrameRolePreps(
                 groupingPreps = tables(config, "frame-roles.grouping-preps"),
@@ -196,14 +227,19 @@ class FrameRolePreps(
                 countHeads = tables(config, "frame-roles.count-heads"),
                 distributivePreps = tables(config, "frame-roles.distributive-preps"),
                 temporalPreps = tables(config, "frame-roles.temporal-preps"),
-                silentModifiers =
-                    if (config.hasPath(SILENT_MODIFIERS) || silentFallback == null) {
-                        tables(config, SILENT_MODIFIERS)
-                    } else {
-                        tables(silentFallback, SILENT_MODIFIERS)
-                    },
+                silentModifiers = tables(config, SILENT_MODIFIERS, fallback),
                 grainAdjectives = tables(config, "frame-roles.grain-adjectives"),
+                excludingWords = tables(config, "frame-roles.excluding-words", fallback),
+                otherWords = tables(config, "frame-roles.other-words", fallback),
+                thanWords = tables(config, "frame-roles.than-words", fallback),
             )
+
+        /** [tables] of [path], or of [fallback] where [config] does not have the key. */
+        private fun tables(
+            config: Config,
+            path: String,
+            fallback: Config?,
+        ): Map<String, Set<String>> = tables(if (config.hasPath(path) || fallback == null) config else fallback, path)
 
         private fun tables(
             config: Config,

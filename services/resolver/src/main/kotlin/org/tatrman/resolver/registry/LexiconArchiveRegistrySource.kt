@@ -332,7 +332,15 @@ class LexiconArchiveRegistrySource(
         } else {
             logger.warn(message, *(args + describe(loaded.skipped)).toTypedArray())
         }
-        return DeclaredVocabulary(entries)
+        return DeclaredVocabulary(
+            entries,
+            valueLabels =
+                lexicon.entries
+                    .filter { it.targetClass == TargetClass.MEMBER }
+                    .map { it.targetRef }
+                    .distinct()
+                    .sorted(),
+        )
     }
 
     /** `id` must be stable and unique per row — term + lang, since one term may serve two. */
