@@ -20,7 +20,9 @@ outside this repo could notice is in.
   `datetime` and sent every other empty value as text. So a filter with an empty `date`, `timestamp`, `decimal`, `numeric`, `integer`, `bigint`,
   `long`, `double`, `real` or `boolean` ended with "operator does not exist", and the names in capitals did too. **After the update** an empty
   number or `boolean` of these names beside a column of **texts** ends with that error, as one with a value does already; it found no rows
-  until now. Declare such a parameter `text`. More in the [reference](docs/reference/units/worker-postgres.md#interfaces).
+  until now. Declare such a parameter `text`. An empty number or `boolean` where a date is expected, `CAST({day} AS date)` or
+  `COALESCE(sold_on, {day})`, ends with "cannot cast type bigint to date" or a like error: declare it `date`. And `SELECT {share} AS share`
+  with an empty number or `boolean` gives a column of its type, as with a value; it was a column of texts. More in the [reference](docs/reference/units/worker-postgres.md#interfaces).
 - **`validate`: a collation, a type or a table hint in a question has to be a plain name.** Another one is refused with `name_not_plain`,
   and the message says which of the three it is. A collation may have letters, digits and `_`. **After the update** these are refused too:
   in `CONVERT` and `TRY_CONVERT` a type of your own, and a style that is not a written number; in `WITH (…)` a comment, an index name with
