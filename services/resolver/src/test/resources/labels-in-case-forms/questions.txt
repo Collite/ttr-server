@@ -33,3 +33,10 @@ po-splatnosti|Kolik faktur po splatnosti máme?
 na-ceste|Kolik tras na cestě máme?
 velmi-aktivnich|Kolik velmi aktivních zákazníků máme?
 minimalne|Kolik stížností na špatnou kvalitu máme?
+cerpacich|Kolik prodejen čerpacích stanic máme?
+nedorucenych|Kolik nedoručených zásilek máme?
+dorucenych|Kolik doručených zásilek máme?
+z-eshopu|Kolik objednávek z e-shopu máme?
+distribucnich|Kolik distribučních center máme?
+tradicniho-trhu|Kolik zákazníků tradičního trhu máme?
+nezaplacenych|Kolik částečně zaplacených faktur máme?

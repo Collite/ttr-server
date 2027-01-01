@@ -1,0 +1,400 @@
+(nejbližší	( blízký	Pos	Sup
+(rozpočet)	( rozpočet )		
+12	12		
+7,5	7,5		
+a	a		
+agent	agent		
+agentura	agentura		
+akce	akce		
+aktivní	aktivní	Pos	Pos
+aktivních	aktivní	Pos	Pos
+aktivnějších	aktivní	Pos	Cmp
+akvizice	akvizice		
+alokace	alokace		
+artikly	artikl		
+automaty	automat		
+balení	balení		
+bez	bez		
+bonus	bonus		
+být	být	Pos	
+cena	cena		
+cenová	cenový	Pos	Pos
+cenové	cenový	Pos	Pos
+center	centrum		
+centra	centrum		
+centrum	centrum		
+centrála	centrála		
+cenu	cena		
+ceny	cena		
+cestě	cesta		
+chybná	chybný	Pos	Pos
+další	další	Pos	Pos
+dat	datum		
+data	datum		
+den	den		
+digitální	digitální	Pos	Pos
+diskont	diskont		
+diskontu	diskont		
+dispečer	dispečer		
+distribuční	distribuční	Pos	Pos
+distribučních	distribuční	Pos	Pos
+distribučního	distribuční	Pos	Pos
+dobrý	dobrý	Pos	Pos
+dodávka	dodávka		
+dohodnutá	dohodnutý	Pos	Pos
+dohodnuté	dohodnutý	Pos	Pos
+doklady	doklad		
+dokončená	dokončený	Pos	Pos
+dokument	dokument		
+dokumentu	dokument		
+dopis	dopis		
+doplnění	doplnění		
+doplňovací	doplňovací	Pos	Pos
+doprava	doprava		
+dopravce	dopravce		
+dopravní	dopravní	Pos	Pos
+dopředu	dopředu		
+doručeno	doručit	Pos	Pos
+doručeno?	doručit ?	Pos	Pos
+doručeny?	doručit ?	Pos	Pos
+doručená	doručený	Pos	Pos
+doručená?	doručený ?	Pos	Pos
+doručení	doručení		
+doručených	doručený	Pos	Pos
+drobný	drobný	Pos	Pos
+družstvo	družstvo		
+dva	dva		
+dávka	dávka		
+dóza	dóza		
+e-mail	e - mail		
+e-mailová	e - mailový	Pos	Pos
+e-shop	e - shop		
+e-shopu	e - shop		
+elektronická	elektronický	Pos	Pos
+excel	excel		
+faktur	faktura		
+faktura	faktura		
+fakturu?	faktura ?		
+faktury	faktura		
+finance	finance		
+financí	finance		
+finanční	finanční	Pos	Pos
+formulář	formulář		
+formulářová	formulářový	Pos	Pos
+franšízová	franšízový	Pos	Pos
+frekvence	frekvence		
+fáze	fáze		
+gastra	gastro		
+gastra?	gastro ?		
+gastro	gastro		
+heuristika	heuristika		
+hlavní	hlavní	Pos	Pos
+hotově	hotově	Pos	Pos
+hrubé	hrubý	Pos	Pos
+hypermarket	hypermarket		
+individuální	individuální	Pos	Pos
+inteligence	inteligence		
+interní	interní	Pos	Pos
+inventář	inventář		
+jakou	jaký		
+jaká	jaký		
+jaro	jaro		
+je	být	Pos	
+jeden	jeden		
+jiné	jiný	Pos	Pos
+jsou	být	Pos	
+kampaně	kampaň		
+kanál	kanál		
+kanálový	kanálový	Pos	Pos
+kanály	kanál		
+kapsička	kapsička		
+kartou	karta		
+kavalír	kavalír		
+každém	každý		
+kbelík	kbelík		
+kelímek	kelímek		
+klíčového	klíčový	Pos	Pos
+klíčoví	klíčový	Pos	Pos
+klíčových	klíčový	Pos	Pos
+kolik	kolik		
+konkurenci	konkurence		
+konkurenční	konkurenční	Pos	Pos
+kontaktu	kontakt		
+krabice	krabice		
+krabička	krabička		
+které	který		
+kteří	který		
+kulinářské	kulinářský	Pos	Pos
+kvalita	kvalita		
+kvalita?	kvalita ?		
+kvalitu	kvalita		
+káva	káva		
+limit	limit		
+list	list		
+léto	léto		
+malá	malý	Pos	Pos
+manažer	manažer		
+marketing	marketing		
+marketingové	marketingový	Pos	Pos
+marketingu	marketing		
+materiál	materiál		
+mezi	mezi		
+minimarket	minimarket	Pos	Pos
+moderní	moderní	Pos	Pos
+má	mít	Pos	
+máme	mít	Pos	
+máme?	mít ?	Pos	
+měsíc	měsíc		
+měsíce	měsíc		
+na	na		
+nahrazená	nahrazený	Pos	Pos
+naložená	naložený	Pos	Pos
+naskenovaný	naskenovaný	Pos	Pos
+naši	náš		
+neaktivních	aktivní	Neg	Pos
+nebylo	být	Neg	
+nedoručeno	doručit	Neg	Pos
+nedoručená	doručený	Neg	Pos
+nedoručených	doručený	Neg	Pos
+nejúspěšnějších	úspěšný	Pos	Sup
+nemají	mít	Neg	
+nemohly	moci	Neg	
+nemáme?	mít ?	Neg	
+nenalezeno	nenaledit	Pos	Pos
+není	být	Neg	
+neodebírané	odebíraný	Neg	Pos
+neprobráno	probrat	Neg	Pos
+nepřijel	přijet	Neg	
+neúplné	úplný	Neg	Pos
+neúspěšný	úspěšný	Neg	Pos
+neúspěšných	úspěšný	Neg	Pos
+nordcafé	nordcafé	Pos	Pos
+nové	nový	Pos	Pos
+nový	nový	Pos	Pos
+náklad	náklad		
+nákladní	nákladní	Pos	Pos
+náklady	náklad		
+nákupní	nákupní	Pos	Pos
+nákupčí	nákupčí		
+návrh	návrh		
+návštěv	návštěva		
+návštěva	návštěva		
+návštěvy	návštěva		
+nízká	nízký	Pos	Pos
+o	o		
+obchod	obchod		
+obchodní	obchodní	Pos	Pos
+objednávek	objednávka		
+objednávka	objednávka		
+objednávky	objednávka		
+objemové	objemový	Pos	Pos
+oblasti	oblast		
+oblastní	oblastní	Pos	Pos
+obytná	obytný	Pos	Pos
+odepsaná	odepsaný	Pos	Pos
+odeslaná	odeslaný	Pos	Pos
+odmítl	odmítnout	Pos	
+odmítnuto	odmítnout	Pos	Pos
+odmítnutý	odmítnutý	Pos	Pos
+odpis	odpis		
+opotřebený	opotřebený	Pos	Pos
+otevřená	otevřený	Pos	Pos
+otevřený	otevřený	Pos	Pos
+otevřených	otevřený	Pos	Pos
+otevřených?	otevřený ?	Pos	Pos
+oznámení	oznámení		
+pdf	pdf		
+plán	plán		
+plánovací	plánovací	Pos	Pos
+plánovaná	plánovaný	Pos	Pos
+plánováno	plánovat	Pos	Pos
+po	po		
+podmíněná	podmíněný	Pos	Pos
+podnětů	podnět		
+podzim	podzim		
+pohledávka	pohledávka		
+polévkárna	polévkárna		
+portál	portál		
+porucha	porucha		
+potenciální	potenciální	Pos	Pos
+potvrzená	potvrzený	Pos	Pos
+povinná	povinný	Pos	Pos
+povolené	povolený	Pos	Pos
+pozastavená	pozastavený	Pos	Pos
+pozdě	pozdě	Pos	Pos
+počasí	počasí		
+pořadí	pořadí		
+poškozené	poškozený	Pos	Pos
+poškozený	poškozený	Pos	Pos
+pracovník	pracovník		
+pravidelný	pravidelný	Pos	Pos
+pravidla	pravidlo		
+probíhající	probíhající	Pos	
+prodané	prodaný	Pos	Pos
+prodejen	prodejna		
+prodejna	prodejna		
+prodejny	prodejna		
+prodejních	prodejní	Pos	Pos
+prodejně	prodejně	Pos	Pos
+produktový	produktový	Pos	Pos
+promoce	promoce		
+promoční	promoční	Pos	Pos
+provoz	provoz		
+proč	proč		
+prošlá	prošlý	Pos	Pos
+průběžný	průběžný	Pos	Pos
+péče	péče		
+předem	předem		
+překročený	překročený	Pos	Pos
+přeplánovaná	přeplánovaný	Pos	Pos
+přesměrování	přesměrování		
+přesun	přesun		
+přesunuto	přesunout	Pos	Pos
+převod	převod		
+převodem	převod		
+převzetí	převzetí		
+přijatá	přijatý	Pos	Pos
+příjem	příjem		
+příležitostný	příležitostný	Pos	Pos
+reakce	reakce		
+region	region		
+regionu	region		
+regionu?	region ?		
+regál	regál		
+reklama	reklama		
+reklamace	reklamace		
+retro	retro		
+roční	roční	Pos	Pos
+ruční	ruční	Pos	Pos
+schválená	schválený	Pos	Pos
+sdělení	sdělení		
+skladování	skladování		
+sklady	sklad		
+sklenice	sklenice		
+sleva	sleva		
+slevy	sleva		
+služba	služba		
+služby	služba		
+směrnice	směrnice		
+snížení	snížení		
+sortimentu	sortiment		
+splatnosti	splatnost		
+spokojených	spokojený	Pos	Pos
+společnosti	společnost		
+správa	správa		
+správní	správní	Pos	Pos
+standardní	standardní	Pos	Pos
+stanic	stanice		
+stanice	stanice		
+stav	stav		
+stejné	stejný	Pos	Pos
+stojanu	stojan		
+stížnost	stížnost		
+stížností	stížnost		
+střední	střední	Pos	Pos
+supermarket	supermarket		
+sáček	sáček		
+sáčků	sáček		
+síť	síť		
+t	tento		
+tabulka	tabulka		
+telefon	telefon		
+telefonu	telefon		
+televize	televize		
+textový	textový	Pos	Pos
+tip	tip		
+to	ten		
+tradiční	tradiční	Pos	Pos
+tradičního	tradiční	Pos	Pos
+tradičním	tradiční	Pos	Pos
+tras	trasa		
+trh	trh		
+trhu	trh		
+trvanlivost	trvanlivost		
+tržby	tržba		
+typ	typ		
+tři	tři		
+třída	třída		
+ukončená	ukončený	Pos	Pos
+umístění	umístění		
+umělé	umělý	Pos	Pos
+uvolněná	uvolněný	Pos	Pos
+uzavírka	uzavírka		
+uzel	uzel		
+v	v		
+vedení	vedení		
+vedoucí	vedoucí	Pos	
+velká	velký	Pos	Pos
+velké	velký	Pos	Pos
+velmi	velmi		
+venkovní	venkovní	Pos	Pos
+venkovská	venkovský	Pos	Pos
+vesnice	vesnice		
+večerka	večerka		
+vip	vip		
+vlastní	vlastní	Pos	Pos
+vozidla	vozidlo		
+vrácení	vrácení		
+vychystání	vychystání		
+vyfakturovaná	vyfakturovaný	Pos	Pos
+vygenerováno	vygenerovat	Pos	Pos
+vysoká	vysoký	Pos	Pos
+vystavení	vystavení		
+vytěženo	vytěžit	Pos	Pos
+vyřešená	vyřešený	Pos	Pos
+vícebalení	vícebalení		
+výhled)	výhled )		
+výměna	výměna		
+výrobek	výrobek		
+výrobku	výrobek		
+výrobky	výrobek		
+vývarka	vývarka		
+webový	webový	Pos	Pos
+word	word		
+z	z		
+za	za		
+zadání	zadání		
+zalistování	zalistování		
+zamítnutá	zamítnutý	Pos	Pos
+zaplacená	zaplacený	Pos	Pos
+zaplacených	zaplacený	Pos	Pos
+zastávky	zastávka		
+zavřeno	zavřít	Pos	Pos
+zboží	zboží		
+zdarma	zdarma		
+zima	zima		
+zlatá	zlatý	Pos	Pos
+zpoždění	zpoždění		
+zpráva	zpráva		
+zrušená	zrušený	Pos	Pos
+ztracený	ztracený	Pos	Pos
+ztracených	ztracený	Pos	Pos
+zákazníci	zákazník		
+zákazníci?	zákazník ?		
+zákazník	zákazník		
+zákazníka	zákazník		
+zákazníka?	zákazník ?		
+zákazníků	zákazník		
+zápis	zápis		
+zásilek	zásilka		
+zásilky	zásilka		
+zásob	zásoba		
+zásobování	zásobování		
+zástupce	zástupce		
+závod	závod		
+úspěšný	úspěšný	Pos	Pos
+úspěšných	úspěšný	Pos	Pos
+ústupky	ústupek		
+úvěrový	úvěrový	Pos	Pos
+čerpací	čerpací	Pos	Pos
+čerpacích	čerpací	Pos	Pos
+čtvrť	čtvrť		
+částečné	částečný	Pos	Pos
+částečně	částečně	Pos	Pos
+řady	řada		
+řetězce	řetězec		
+řetězec	řetězec		
+řidič	řidič		
+špatnou	špatný	Pos	Pos
+šíři	šíře		
+–	–		

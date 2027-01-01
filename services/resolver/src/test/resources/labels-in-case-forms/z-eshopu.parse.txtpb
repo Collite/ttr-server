@@ -1,0 +1,12 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kolik" char_end: 5 lemma: "kolik" upos: "DET" xpos: "Ca--1----------" feats { key: "Case" value: "Nom" } feats { key: "NumType" value: "Card" } feats { key: "PronType" value: "Int,Rel" } dep_head: 2 dep_relation: "det:numgov" }
+tokens { text: "objedn\303\241vek" char_start: 6 char_end: 16 lemma: "objedn\303\241vka" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 7 dep_relation: "obj" }
+tokens { text: "z" char_start: 17 char_end: 18 lemma: "z" upos: "ADP" xpos: "RR--2----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Gen" } dep_head: 6 dep_relation: "case" }
+tokens { text: "e" char_start: 19 char_end: 20 lemma: "e" upos: "NOUN" xpos: "Q3-------------" feats { key: "Abbr" value: "Yes" } dep_head: 6 dep_relation: "nmod" }
+tokens { text: "-" char_start: 20 char_end: 21 lemma: "-" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+tokens { text: "shopu" char_start: 21 char_end: 26 lemma: "shop" upos: "NOUN" xpos: "NNIS2-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } dep_head: 2 dep_relation: "nmod" }
+tokens { text: "m\303\241me" char_start: 27 char_end: 31 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---1P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "1" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "?" char_start: 31 char_end: 32 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 7 dep_relation: "punct" }
+sentences { char_end: 32 }
+detected_language: "cs"
