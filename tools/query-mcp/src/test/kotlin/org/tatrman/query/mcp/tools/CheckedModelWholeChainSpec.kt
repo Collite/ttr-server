@@ -447,8 +447,15 @@ private class Caller(
                     }
                 }
                 "getAutoCommit", "isClosed", "isReadOnly" -> false
+                "unwrap" -> driver(args[0] as Class<*>)
                 else -> null
             }
+        }
+
+    /** The driver behind [database]: it holds a transaction read-only and reads literals as PostgreSQL does. */
+    private fun driver(type: Class<*>): Any =
+        Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            if (method.returnType == Boolean::class.java) true else null
         }
 
     private val worker =
