@@ -216,7 +216,7 @@ class HostedWorkerSpec :
             h.hosted.pollOnce()
             h.consumer.pollOnce()
             val run = h.state.tx { run(Planner.stepId(planId, "split", StepRow.DOCUMENT) + "/1")!! }
-            run.error shouldBe "IllegalStateException: kind bug"
+            run.error!! shouldStartWith "IllegalStateException: An unexpected error."
         }
 
         "a work item that does not decode, with its run and step readable: archived with a FAILED completion" {
@@ -261,7 +261,7 @@ class HostedWorkerSpec :
                                 },
                         ),
                 )
-            h.register(Registrations.of("sheet-001.en"))
+            val planId = h.register(Registrations.of("sheet-001.en")).planId
             h.drainHosted()
             for (f in listOf("chunk-recursive", "chunk-sentence", "lemmatize", "classify-sheet")) h.work(f)
             h.drain()
@@ -275,10 +275,8 @@ class HostedWorkerSpec :
             h.state.archived(q) shouldHaveSize embeds
             runs.values.maxOf { it.get() } shouldBe DEFAULT_MAX_DELIVERIES + 1
             h.drain()
-            h.state
-                .tx { stepsInState(StepState.STEP_FAILED, 100) }
-                .filter { it.family == "embed-chunks" }
-                .map { it.error!! }
-                .forEach { it shouldStartWith "post/unrecoverable: IllegalStateException: plan " }
+            val errors = h.steps(planId).filter { it.family == "embed-chunks" }.mapNotNull { it.error }
+            errors shouldHaveSize embeds
+            errors.forEach { it shouldStartWith "post/unrecoverable: IllegalStateException: An unexpected error." }
         }
     })

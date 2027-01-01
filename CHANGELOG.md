@@ -928,6 +928,11 @@ outside this repo could notice is in.
   reports its tokens, model and cost, so `pipeline_run_cost_usd{family="compile"}` is no longer empty. An
   answer cut at the cap has the new status `degraded (output cap)` in the run's artefact, beside `degraded`.
 
+- **`docwh-pipeline`: an unexpected error is answered and stored as a fixed sentence and a number.** This holds for the
+  answers of its HTTP and gRPC interfaces and for the error that a run or a step keeps. The service's log has one line with
+  the same number and the details. The service's own refusals, and a refusal of docwh-store with its code, are kept as
+  they were. Of any other answer of docwh-store or the LLM gateway the request and the status are kept. Errors that are
+  stored already do not change.
 - **`docwh-pipeline`: a job's estimate says what it leaves out.** `cost_estimate_usd` counts a step that the promotion
   runs again twice. The job's `detail` names the families without a limit and gives the sum with every retry used. The
   `estimate` in the answer of a withdrawal has the same text as `detail`.

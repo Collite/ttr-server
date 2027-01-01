@@ -19,8 +19,10 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
 import org.tatrman.dx.protocol.DxJson
 import org.tatrman.dx.protocol.DxReadJson
 import org.tatrman.dx.protocol.RunVisibility
@@ -370,6 +372,8 @@ class HttpStoreClient(
     private val base: String,
     private val token: String,
 ) : StoreClient {
+    private val log = LoggerFactory.getLogger(HttpStoreClient::class.java)
+
     override fun loadSource(
         notebookId: String,
         source: StoreSource,
@@ -576,15 +580,22 @@ class HttpStoreClient(
             text
         }
 
-    /** docwh-store's flat `ErrorDto` (`{error, detail}`), its slug kept. */
+    /**
+     * docwh-store's flat `ErrorDto` (`{error, detail}`), its slug kept. An answer without a slug need not be docwh-store's:
+     * the exception has the request and the status, and the start of the text goes to the log.
+     */
     private fun refusal(
         what: String,
         status: HttpStatusCode,
         text: String,
     ): StoreException {
         val body = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
-        val slug = body["error"]?.jsonPrimitive?.content ?: "store/http-${status.value}"
-        val detail = body["detail"]?.jsonPrimitive?.content ?: text.take(300)
+        val slug = (body["error"] as? JsonPrimitive)?.contentOrNull
+        if (slug == null) {
+            log.warn("{} → {} without a code: {}", what, status.value, text.take(300))
+            return StoreException(status.value, "store/http-${status.value}", "$what → ${status.value}")
+        }
+        val detail = (body["detail"] as? JsonPrimitive)?.contentOrNull ?: text.take(300)
         return StoreException(status.value, slug, "$what → ${status.value} $slug: $detail")
     }
 }

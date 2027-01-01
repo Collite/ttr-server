@@ -2,6 +2,8 @@
 package org.tatrman.docwh.pipeline.dispatch
 
 import org.slf4j.LoggerFactory
+import org.tatrman.docwh.pipeline.errorNumber
+import org.tatrman.docwh.pipeline.keptWords
 import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.manifest.ProcessorDef
 import org.tatrman.docwh.pipeline.plan.Planner
@@ -210,8 +212,8 @@ class WorkItemDispatcher(
                 val current = step(s.stepId)?.takeIf { it.state == was } ?: return@tx
                 val errors = current.errors + 1
                 if (errors > maxDeliveries) {
-                    val why = "dispatch/unrecoverable: ${e.javaClass.simpleName}: ${e.message?.lineSequence()?.first()}"
-                    log.error("step {} failed {} passes in a row: the step fails ({})", s.stepId, errors, why)
+                    val why = "dispatch/unrecoverable: ${e.javaClass.simpleName}: ${keptWords(e, errorNumber())}"
+                    log.error("step {} failed {} passes in a row: the step fails ({})", s.stepId, errors, why, e)
                     metrics?.steps("failed")
                     planner.onStepFinished(this, current.copy(errors = errors), StepState.STEP_FAILED, error = why)
                 } else {

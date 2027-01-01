@@ -17,6 +17,8 @@ import org.tatrman.docwh.pipeline.artefacts.RunArtefact
 import org.tatrman.docwh.pipeline.clients.StoreException
 import org.tatrman.docwh.pipeline.dispatch.DEFAULT_MAX_DELIVERIES
 import org.tatrman.docwh.pipeline.dispatch.isTransient
+import org.tatrman.docwh.pipeline.errorNumber
+import org.tatrman.docwh.pipeline.keptWords
 import org.tatrman.docwh.pipeline.manifest.KindHosts
 import org.tatrman.docwh.pipeline.manifest.Pack
 import org.tatrman.docwh.pipeline.manifest.ProcessorDef
@@ -200,13 +202,13 @@ class HostedWorker(
                         )
                         return
                     }
-                    isTransient(e) -> failed(item, "deliveries exhausted: ${e.message?.lineSequence()?.first()}")
+                    isTransient(e) -> failed(item, lastWords("deliveries exhausted", item, e))
                     e is StoreException -> failed(item, e.message.orEmpty()) // the warehouse's answer: final
                     msg.readCount <= retries + 1 -> {
                         log.warn("{}: {} — left for redelivery", item.runId, e.message, e)
                         return
                     }
-                    else -> failed(item, "${e.javaClass.simpleName}: ${e.message}")
+                    else -> failed(item, lastWords(e.javaClass.simpleName, item, e))
                 }
             }
         try {
@@ -214,6 +216,17 @@ class HostedWorker(
         } catch (e: Exception) {
             unposted(queue, msg, item, e)
         }
+    }
+
+    /** The error [item]'s run keeps when its last delivery threw [e]: [what] and [keptWords], logged with [e]'s own. */
+    private fun lastWords(
+        what: String,
+        item: WorkItem,
+        e: Exception,
+    ): String {
+        val why = "$what: ${keptWords(e, errorNumber())}"
+        log.error("{}: FAILED at its last delivery ({})", item.runId, why, e)
+        return why
     }
 
     /**
@@ -239,7 +252,7 @@ class HostedWorker(
             )
             return
         }
-        val why = "post/unrecoverable: ${e.javaClass.simpleName}: ${e.message?.lineSequence()?.first()}"
+        val why = "post/unrecoverable: ${e.javaClass.simpleName}: ${keptWords(e, errorNumber())}"
         log.error("{}: posting its answer failed {} times: FAILED ({})", item.runId, msg.readCount, why, e)
         runCatching {
             state.tx {
