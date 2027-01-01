@@ -4,9 +4,14 @@ package org.tatrman.fuzzy.core
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.tatrman.fuzzy.config.AppConfig
+import org.tatrman.fuzzy.loader.DeclaredValue
+import org.tatrman.fuzzy.loader.DeclaredVocabulary
+import org.tatrman.fuzzy.loader.DeclaredVocabularyEntry
 import org.tatrman.fuzzy.loader.LoaderSource
+import org.tatrman.fuzzy.loader.SnapshotVocabularySource
 import org.tatrman.nlp.v1.BatchLemmatizeResponse
 import org.tatrman.nlp.v1.LemmaFeatures
 import org.tatrman.nlp.v1.LemmaList
@@ -117,6 +122,72 @@ class LabelBaseFormTest :
             hit.provenance?.norm shouldBe null
         }
 
+        "an nlp that does not tell the forms is asked at each refresh, and the lexicon is loaded again once it does" {
+            var nlp: (Collection<String>) -> Map<String, WordForm>? = { null }
+            val asked = mutableListOf<Collection<String>>()
+            var loads = 0
+            val lemmatizer =
+                object : Lemmatizer {
+                    override suspend fun lemmatize(tokens: Collection<String>) = NoopLemmatizer.lemmatize(tokens)
+
+                    override suspend fun wordForms(words: Collection<String>): Map<String, WordForm>? {
+                        asked += words
+                        return nlp(words)
+                    }
+                }
+
+            fun entry(
+                ref: String,
+                value: String,
+            ) = DeclaredVocabularyEntry(
+                category = ref,
+                targetRef = ref,
+                values = listOf(DeclaredValue(ref, value, SourceTag.METADATA, "EXACT", TargetClass.MEMBER)),
+            )
+            val repository =
+                StringRepository(
+                    AppConfig(serverPort = 0, grpcPort = 0, grpcReflectionEnabled = false, refreshIntervalSeconds = 0),
+                    object : LoaderSource {
+                        override suspend fun loadNextCache() = emptyMap<String, List<Candidate>>()
+                    },
+                    lemmatizer = lemmatizer,
+                    snapshotSource =
+                        object : SnapshotVocabularySource {
+                            override fun hash() = "the same"
+
+                            override suspend fun fetch(): DeclaredVocabulary {
+                                loads++
+                                return DeclaredVocabulary(
+                                    listOf(entry(CATEGORY, "Otevřená"), entry("other", "Čerpací stanice")),
+                                )
+                            }
+                        },
+                )
+            val matcher = FuzzyMatcher(repository)
+
+            repository.forceRefresh()
+            matcher.ask("otevřených", open).shouldBeEmpty()
+            // one deadline for the whole load, not one for each category
+            asked shouldHaveSize 1
+
+            // an estate whose nlp never tells them does not load its lexicon every time
+            repository.forceRefresh()
+            repository.forceRefresh()
+            loads shouldBe 1
+            asked shouldHaveSize 3
+            asked.last() shouldBe listOf("otevřená")
+
+            nlp = { asks -> words.filterKeys { it in asks } }
+            repository.forceRefresh()
+            matcher.ask("otevřených", open).size shouldBe 1
+            loads shouldBe 2
+            asked shouldHaveSize 6
+
+            repository.forceRefresh()
+            loads shouldBe 2
+            asked shouldHaveSize 6
+        }
+
         "nlp's answer is read one word a slot, the token that is not plain speaks for the word" {
             fun list(vararg read: Triple<String, String, String>) =
                 LemmaList
@@ -155,6 +226,26 @@ class LabelBaseFormTest :
                         LemmaList.newBuilder().addLemmas("doručený"),
                     ).build()
             GrpcNlpBatchClient.wordForms(listOf("nedoručená"), old) shouldBe null
+
+            fun lemmatizer(answer: () -> List<WordForm>?) =
+                NlpLemmatizer(
+                    object : NlpBatchClient {
+                        override suspend fun batchLemmatize(
+                            texts: List<String>,
+                            language: String,
+                        ) = texts.map { listOf(it) }
+
+                        override suspend fun wordForms(
+                            words: List<String>,
+                            language: String,
+                        ) = answer()
+                    },
+                )
+            // null is "not known, ask again"; no words is an answer
+            lemmatizer { null }.wordForms(listOf("nedoručená")) shouldBe null
+            lemmatizer { error("away") }.wordForms(listOf("nedoručená")) shouldBe null
+            lemmatizer { emptyList() }.wordForms(listOf("nedoručená")) shouldBe emptyMap()
+            lemmatizer { error("not asked") }.wordForms(emptyList()) shouldBe emptyMap()
         }
     }) {
     private companion object {

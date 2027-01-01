@@ -352,6 +352,8 @@ the parts is negated or compared. Brackets, quotes and the marks of a sentence d
 
 It needs an engine that tags its words, MorphoDiTa for Czech: lex-matcher asks nlp for it when it loads the labels
 (`BatchLemmatize` with `include_features`). Without it, labels are met as they are written and by the word's base form alone.
+When nlp does not tell them at that moment, lex-matcher asks it with a few words at every refresh, and loads the labels again
+once it answers.
 
 **Not found yet:** a label whose adjective has an adverb in front (*částečně zaplacených faktur*), a label of several words with
 more words hanging from it (*zákazníků vlastních prodejen v Praze*), and one that stands alone, without its entity, in another
