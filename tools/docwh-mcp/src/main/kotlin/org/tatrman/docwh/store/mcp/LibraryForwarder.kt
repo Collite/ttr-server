@@ -21,7 +21,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
@@ -155,7 +155,17 @@ class LibraryForwarder(
  * shaping; the store remains the only place with logic.
  */
 object LibrarySpecs {
-    private fun JsonObject.str(key: String): String = this[key]?.jsonPrimitive?.content ?: error("missing '$key' arg")
+    private fun JsonObject.str(key: String): String =
+        this[key]?.single(key) ?: throw InvalidArgException("missing '$key' arg")
+
+    /** A single value as text, null for a JSON `null`; an object or a list is an [InvalidArgException]. */
+    private fun JsonElement.single(key: String): String? =
+        (this as? JsonPrimitive ?: throw InvalidArgException("invalid $key")).contentOrNull
+
+    /** The mart that a call names must be one value, also where the args go on as the body: the RLS check reads it. */
+    internal fun checkMart(args: JsonObject) {
+        args["notebookId"]?.single("notebookId")
+    }
 
     private val DIGITS = Regex("[0-9]+")
 
@@ -241,11 +251,12 @@ object LibrarySpecs {
             when (val v = this[key]) {
                 null, is JsonNull -> null
                 is JsonArray ->
-                    v.joinToString(",") { it.jsonPrimitive.content }.takeIf { it.isNotEmpty() }?.let {
-                        key to
-                            it
-                    }
-                else -> key to v.jsonPrimitive.content
+                    // a null is refused, not left out: without it the filter would be a wider one
+                    v
+                        .joinToString(",") { it.single(key) ?: throw InvalidArgException("invalid $key") }
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { key to it }
+                else -> v.single(key)?.let { key to it }
             }
         }
 

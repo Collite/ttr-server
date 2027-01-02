@@ -4,8 +4,13 @@ package org.tatrman.fuzzy.mcp
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -13,6 +18,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.fuzzy.common.FuzzyMatch
 import org.fuzzy.common.FuzzyMatchResponse
+import shared.ktor.mcp.safeMcpTool
+
+private const val ONE = "must be a single value, not an object or a list"
 
 /**
  * Stage 2.2 T6 — wire-level assertions on the `match` MCP tool. The
@@ -96,5 +104,32 @@ class MatchToolSpec :
             capturedName shouldBe "Acme"
             capturedAlgorithm shouldBe "JARO_WINKLER"
             capturedLimit shouldBe 5
+        }
+
+        // A model mends its own call only when it reads what was wrong with it.
+        listOf(
+            """{"name":"Brno","limit":"many"}""" to "limit must be a whole number",
+            """{"name":"Brno","limit":2.5}""" to "limit must be a whole number",
+            """{"name":"Brno","limit":[5]}""" to "limit $ONE",
+            """{"name":{"text":"Brno"}}""" to "name $ONE",
+            """{"name":"Brno","category":["city"]}""" to "category $ONE",
+            """{"name":"Brno","algorithm":["X"]}""" to "algorithm $ONE",
+        ).forEach { (args, words) ->
+            "a wrong argument is refused with its own words: $args" {
+                val result =
+                    safeMcpTool("match", 5_000) { Tools(mockk(relaxed = true), mockk()).matchCallback(it) }(
+                        CallToolRequest(CallToolRequestParams("match", Json.parseToJsonElement(args).jsonObject)),
+                    )
+                result.isError shouldBe true
+                result.structuredContent
+                    ?.get("errorCode")
+                    ?.jsonPrimitive
+                    ?.content shouldBe "INVALID_ARGUMENT"
+                result.structuredContent
+                    ?.get("error")
+                    ?.jsonPrimitive
+                    ?.content shouldBe words
+                (result.content.single() as TextContent).text shouldContain words
+            }
         }
     })

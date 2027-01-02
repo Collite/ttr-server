@@ -260,7 +260,10 @@ class ConceptDoor(
                         }
                     },
                 candidates = args.str("candidates")?.let { ConceptRef.newBuilder().setQname(it).build() },
-                columns = (args?.get("columns") as? JsonArray)?.map { (it as JsonPrimitive).content }.orEmpty(),
+                columns =
+                    (args?.get("columns") as? JsonArray)
+                        ?.map { (it as? JsonPrimitive)?.content ?: throw BadArgument("columns must be texts") }
+                        .orEmpty(),
             )
         val r =
             model.service.definitionRender(

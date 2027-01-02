@@ -35,6 +35,27 @@ outside this repo could notice is in.
   - `APPEND` takes a decimal into every column that keeps its decimals, such as `NUMERIC(18,2)` into `NUMERIC(38,4)`. The two had to be the
     same. An amount that is too large for the column is refused by the database with `write_refused`.
 - **`transfer-core`: `CharonError` has a new case, `DecimalTooLarge`.** A `when` over all cases without an `else` needs it.
+- **MCP tools: an unexpected error no longer shows the words and the class of the exception.** The caller reads `An unexpected error.` and a
+  number, and the log of the server has the exception in the line with the same number. In the result `error` is this sentence, always the
+  same, `number` is new, and `message` and the text have both; `errorCode` stays `EXECUTION_ERROR`. This holds for `docwh-mcp`,
+  `grounding-mcp`, `lex-matcher-mcp`, `meta-mcp`, `nlp-mcp` and the tools of `resolver`, for what their tools do not catch themselves. A 500 outside of a tool,
+  from `/ready` for example, has the same sentence, `type` is always `InternalServerError`, and `number` is new there as well; `query-mcp` has this part too.
+  - **A wrong argument is refused in words that say what to send.** Until now these calls ended as an unexpected error, and
+    `errorCode` was `EXECUTION_ERROR`. It is `INVALID_ARGUMENT` for:
+    - **`docwh-mcp`:** `library.getPage`, `library.getSource`, `library.getAnnotation` and `library.getUnit` without `notebookId`, `library.getConcept`
+      without `qname`; in every tool that takes one of these two, an object or a list in its place; in the three list tools an object as a filter, and a `null`
+      or a list within its list. `error` is `INVALID_ARGUMENT` too, as in the tool's other refusals, and the words are in `detail`. **Who shows these answers over HTTP**, as the Studio
+      does, answers 400 to them in place of 502.
+    - **`grounding-mcp`:** an object or a list as `spanText` or `text`, and in `ground_time` and `scan_time` a `context` that is not an object, or an object or a
+      list as `context.referenceDatetime`.
+    - **`lex-matcher-mcp`**, `match`: a `limit` that is not a whole number, and an object or a list as `name`, `category`, `algorithm` or `limit`.
+    - **`nlp-mcp`**, `analyze`: `ops` that is not a list of texts, `engineHints` that is not an object, and an object or a list as `text`, `language` or `mode`.
+    - **`resolver`**, `definition.render:v1`: `columns` with something other than texts.
+  - **`resolver`, `resolve.bind:v1`:** a resume token that is refused has the code `RG-RES-002`, as in the `statement.*` and `assertion.*` tools, and the words that
+    the gRPC service says. When the kernel could not be asked about the chosen option, the answer says to try again.
+  - **An argument that is `null`** counts as left out in `nlp-mcp` and `lex-matcher-mcp`, and in `docwh-mcp` where a tool needs `notebookId` or `qname`; it was read as the word `null`.
+  - **For your own tools** `org.tatrman:ktor-configurator` has `ToolArgumentException`, readers for arguments and `UnexpectedError`. More in the
+    [reference](docs/reference/libraries.md#tool-errors).
 - **All Kotlin services and MCP tools: a process that has lost its HTTP server ends with the exit code 4.** The log has one line at `ERROR` that
   begins with `The server is lost`, and Kubernetes starts the container again. A stop by signal keeps its code 143, a failed start its 1 and
   the end of memory in `automation` its 3. The library

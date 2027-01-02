@@ -10,13 +10,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.fuzzy.common.FuzzyMatchResponse
 import org.slf4j.LoggerFactory
 import org.tatrman.fuzzy.mcp.client.FuzzyClient
 import org.tatrman.fuzzy.mcp.telemetry.FuzzyMcpTelemetry
+import shared.ktor.mcp.singleArg
+import shared.ktor.mcp.wholeNumberArg
 
 class Tools(
     private val client: FuzzyClient?,
@@ -109,11 +110,7 @@ class Tools(
 
     suspend fun matchCallback(request: CallToolRequest): CallToolResult {
         if (client == null) return notWiredResult()
-        val name =
-            request.arguments
-                ?.get("name")
-                ?.jsonPrimitive
-                ?.content
+        val name = request.arguments.singleArg("name")
 
         if (name.isNullOrBlank()) {
             val result =
@@ -126,22 +123,9 @@ class Tools(
             return result
         }
 
-        val algorithm =
-            request.arguments
-                ?.get("algorithm")
-                ?.jsonPrimitive
-                ?.content ?: "TATRMAN"
-        val category =
-            request.arguments
-                ?.get("category")
-                ?.jsonPrimitive
-                ?.content ?: ""
-        val limit =
-            request.arguments
-                ?.get("limit")
-                ?.jsonPrimitive
-                ?.content
-                ?.toInt() ?: 10
+        val algorithm = request.arguments.singleArg("algorithm") ?: "TATRMAN"
+        val category = request.arguments.singleArg("category") ?: ""
+        val limit = request.arguments.wholeNumberArg("limit") ?: 10
 
         logger.info(
             "MCP fuzzy_match tool invocation: name='{}', category='{}', algorithm='{}', limit={}",

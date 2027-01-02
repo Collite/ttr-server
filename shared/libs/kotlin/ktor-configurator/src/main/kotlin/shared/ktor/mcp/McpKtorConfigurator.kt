@@ -27,10 +27,11 @@ import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import shared.ktor.ProbePaths
 
-private fun jsonRpcErrorBody(cause: Throwable) =
+private fun jsonRpcErrorBody(unexpected: UnexpectedError) =
     buildJsonObject {
-        put("error", cause.message ?: "Internal server error")
-        put("type", cause::class.simpleName ?: "Unknown")
+        put("error", UnexpectedError.SENTENCE)
+        put("type", "InternalServerError")
+        put("number", unexpected.number)
     }
 
 private const val MAX_CAUSE_DEPTH = 8
@@ -64,11 +65,11 @@ fun Application.installMcpKtorBase(
 
     install(StatusPages) {
         onUnhandledMcpCall { call, cause ->
-            logger.error("Unhandled exception in non-MCP route", cause)
+            val unexpected = UnexpectedError.logged(logger, "Unhandled exception in non-MCP route", cause)
             call.respondText(
                 contentType = ContentType.Application.Json,
                 status = io.ktor.http.HttpStatusCode.InternalServerError,
-                text = jsonRpcErrorBody(cause).toString(),
+                text = jsonRpcErrorBody(unexpected).toString(),
             )
         }
     }

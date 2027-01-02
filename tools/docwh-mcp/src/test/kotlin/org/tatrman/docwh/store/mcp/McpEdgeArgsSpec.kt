@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.docwh.store.mcp.rls.MartRlsGuard
+import shared.ktor.mcp.safeMcpTool
 
 /**
  * The `library.*` id tools cannot be steered into another mart. An id is a JSON number or a string of
@@ -89,6 +90,33 @@ class McpEdgeArgsSpec :
                 store.seen.map { it.encodedPath } shouldContainExactly listOf("/$kind/204", "/$kind/204")
                 store.seen.map { it.parameters.getAll("notebookId") } shouldContainExactly
                     listOf(listOf("A"), listOf("A"))
+            }
+        }
+
+        // A model mends its own call only when it reads what was wrong with it.
+        listOf(
+            Triple("library.getPage", """{"id":7}""", "missing 'notebookId' arg"),
+            Triple("library.getSource", """{"id":7}""", "missing 'notebookId' arg"),
+            Triple("library.getAnnotation", """{"id":7}""", "missing 'notebookId' arg"),
+            Triple("library.getUnit", """{"id":7,"notebookId":null}""", "missing 'notebookId' arg"),
+            Triple("library.getConcept", """{}""", "missing 'qname' arg"),
+            Triple("library.getUnit", """{"id":7,"notebookId":["A"]}""", "invalid notebookId"),
+            Triple("library.getConcept", """{"qname":{"name":"cn.Item"}}""", "invalid qname"),
+            Triple("library.listPages", """{"notebookId":"A","limit":{"n":1}}""", "invalid limit"),
+            Triple("library.listAnnotations", """{"notebookId":"A","types":[["Verdict"]]}""", "invalid types"),
+            Triple("library.listAnnotations", """{"notebookId":"A","types":[null]}""", "invalid types"),
+            Triple("library.search", """{"query":"q","notebookId":["A"]}""", "invalid notebookId"),
+        ).forEach { (tool, args, words) ->
+            test("$tool refuses $args with its own words, and the store sees no request") {
+                val store = Store()
+                val tools = McpTools(store.forwarder, MartRlsGuard(store.forwarder))
+                val params = CallToolRequestParams(tool, Json.parseToJsonElement(args) as JsonObject)
+                val r = safeMcpTool(tool, 5_000) { tools.dispatch(tool, it) }(CallToolRequest(params))
+                r.isError shouldBe true
+                r.structuredContent!!["error"]!!.jsonPrimitive.content shouldBe "INVALID_ARGUMENT"
+                r.structuredContent!!["errorCode"]!!.jsonPrimitive.content shouldBe "INVALID_ARGUMENT"
+                r.structuredContent!!["detail"]?.jsonPrimitive?.content shouldBe words
+                store.seen.shouldBeEmpty()
             }
         }
 

@@ -6,11 +6,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
@@ -18,6 +14,10 @@ import org.tatrman.nlp.mcp.client.NlpAnalyzeResult
 import org.tatrman.nlp.mcp.client.NlpClient
 import org.tatrman.nlp.mcp.client.NlpClientException
 import org.tatrman.nlp.mcp.telemetry.NlpMcpTelemetry
+import shared.ktor.mcp.listArg
+import shared.ktor.mcp.objectArg
+import shared.ktor.mcp.single
+import shared.ktor.mcp.singleArg
 
 /**
  * The single `analyze` MCP tool — a zero-logic wrapper translating MCP tool
@@ -126,12 +126,10 @@ class Tools(
 
     val analyzeTool = createAnalyzeTool()
 
-    private fun getJsonPrimitive(element: JsonElement?): String? = element?.jsonPrimitive?.content
-
     suspend fun analyzeCallback(request: CallToolRequest): CallToolResult {
         val args = request.arguments
 
-        val text = getJsonPrimitive(args?.get("text"))
+        val text = args.singleArg("text")
         if (text.isNullOrBlank()) {
             logger.info("analyze completed | missing text | isError=true")
             return CallToolResult(
@@ -140,11 +138,10 @@ class Tools(
             )
         }
 
-        val language = getJsonPrimitive(args?.get("language")) ?: ""
-        val mode = getJsonPrimitive(args?.get("mode")) ?: "NORMAL"
+        val language = args.singleArg("language") ?: ""
+        val mode = args.singleArg("mode") ?: "NORMAL"
 
-        val opsArray = args?.get("ops")?.jsonArray
-        val ops = opsArray?.mapNotNull { it.jsonPrimitive.content }?.toSet() ?: emptySet()
+        val ops = args.listArg("ops").orEmpty().toSet()
 
         if (ops.isEmpty()) {
             logger.info("analyze completed | missing ops | isError=true")
@@ -165,9 +162,12 @@ class Tools(
             )
         }
 
-        val engineHintsElement = args?.get("engineHints")?.jsonObject
         val engineHints =
-            engineHintsElement?.entries?.associate { it.key to it.value.jsonPrimitive.content } ?: emptyMap()
+            buildMap {
+                args.objectArg("engineHints")?.forEach { (op, engine) ->
+                    engine.single("engineHints.$op")?.let { put(op, it) }
+                }
+            }
 
         logger.info(
             "MCP analyze tool invocation: text_len={}, language='{}', ops={}, mode='{}', engineHints={}",

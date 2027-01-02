@@ -6,6 +6,7 @@ import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -14,6 +15,10 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -29,6 +34,8 @@ import org.tatrman.nlp.v1.AnalyzeResponse
 import org.tatrman.resolver.mcp.ResolveDoor
 import org.tatrman.resolver.mcp.ResolveDoorHandler
 import org.tatrman.resolver.mcp.installResolveDoor
+import org.tatrman.resolver.pipeline.KernelPickException
+import org.tatrman.resolver.token.ResumeTokenException
 import org.tatrman.resolver.v1.AwaitingClarification
 import org.tatrman.resolver.v1.Capabilities
 import org.tatrman.resolver.v1.Option
@@ -36,6 +43,7 @@ import org.tatrman.resolver.v1.ResolveRequest
 import org.tatrman.resolver.v1.ResolveResponse
 import org.tatrman.resolver.v1.Resolution
 import shared.ktor.mcp.installMcpRequestHeaders
+import shared.ktor.mcp.safeMcpTool
 import java.util.Base64
 
 /**
@@ -256,6 +264,43 @@ class ResolveDoorTest :
             result.isError shouldBe true
             result.structuredContent.shouldNotBeNull().string("errorCode") shouldBe "missing_user_identity"
             core.requests.isEmpty().shouldBeTrue() // never reached the core
+        }
+
+        "a resume that the core refuses keeps its words, and one that could not be asked has none of the cause" {
+            val refused = ResumeTokenException("resume token was issued to a different caller than the one resuming it")
+            val answered = KernelPickException(false, "„May“: chrono did not ground 'd1' — UNGROUNDABLE")
+            val unasked = KernelPickException(true, "chrono could not be asked — UNAVAILABLE: chrono.internal:7120")
+
+            suspend fun resume(failure: Exception): CallToolResult =
+                safeMcpTool("resolve.bind:v1", 5_000) { ResolveDoor { throw failure }.call(it.arguments) }(
+                    CallToolRequest(
+                        CallToolRequestParams(
+                            "resolve.bind:v1",
+                            args("conversation_id" to "c1", "resume_token" to "t", "selected_option_id" to "d1"),
+                        ),
+                    ),
+                )
+
+            fun CallToolResult.said(key: String) = structuredContent.shouldNotBeNull().string(key)
+
+            fun CallToolResult.text() = (content.single() as TextContent).text
+
+            val token = resume(refused)
+            token.isError shouldBe true
+            token.said("errorCode") shouldBe "RG-RES-002"
+            token.text() shouldBe refused.message // what gRPC says, and no more
+
+            val pick = resume(answered)
+            pick.isError shouldBe true
+            pick.said("errorCode") shouldBe "EXECUTION_ERROR"
+            pick.text() shouldBe answered.reason
+
+            val later = resume(unasked)
+            later.isError shouldBe true
+            later.said("errorCode") shouldBe "EXECUTION_ERROR"
+            later.said("error") shouldBe "The chosen option could not be checked just now. Try the same call again."
+            later.text() shouldContain later.said("number")
+            later.toString() shouldNotContain "chrono.internal"
         }
 
         "a valid OBO bearer is allowed through the secured door" {

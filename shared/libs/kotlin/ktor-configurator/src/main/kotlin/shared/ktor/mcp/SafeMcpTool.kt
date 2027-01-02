@@ -17,6 +17,10 @@ fun Map<String, Long>.timeoutFor(
     default: Long,
 ): Long = this[name] ?: default
 
+/**
+ * Runs the tool [name] with a time limit and turns what it throws into a result: a [ToolArgumentException] with its own
+ * words, anything else as an [UnexpectedError], whose words are in the log only.
+ */
 suspend fun safeMcpTool(
     name: String,
     timeoutMs: Long,
@@ -65,22 +69,48 @@ suspend fun safeMcpTool(
                         )
                     },
             )
+        } catch (refused: ToolArgumentException) {
+            val durationMs = (System.nanoTime() - startNs) / 1_000_000
+            logger.warn("toolName={} durationMs={} outcome=error errorCode=INVALID_ARGUMENT", name, durationMs)
+            CallToolResult(
+                isError = true,
+                content = listOf(TextContent(text = refused.message)),
+                structuredContent =
+                    buildJsonObject {
+                        put("errorCode", "INVALID_ARGUMENT")
+                        put("error", refused.message)
+                        put("message", refused.message)
+                        put(
+                            "extras",
+                            buildJsonObject {
+                                put("tool", name)
+                            },
+                        )
+                    },
+            )
         } catch (t: Throwable) {
             val durationMs = (System.nanoTime() - startNs) / 1_000_000
-            logger.error("toolName={} durationMs={} outcome=error errorCode=EXECUTION_ERROR", name, durationMs, t)
+            val unexpected =
+                UnexpectedError.logged(
+                    logger,
+                    "toolName=$name durationMs=$durationMs outcome=error errorCode=EXECUTION_ERROR",
+                    t,
+                )
             CallToolResult(
                 isError = true,
                 content =
                     listOf(
                         TextContent(
-                            text = "Tool '$name' failed: ${t.message}",
+                            text = "Tool '$name' failed: ${unexpected.message}",
                         ),
                     ),
                 structuredContent =
                     buildJsonObject {
                         put("errorCode", "EXECUTION_ERROR")
-                        put("error", t.message ?: "Unknown error")
-                        put("message", t.message ?: "Unknown error")
+                        // Callers take `error` for a code, so the number is not in it.
+                        put("error", UnexpectedError.SENTENCE)
+                        put("message", unexpected.message)
+                        put("number", unexpected.number)
                         put(
                             "extras",
                             buildJsonObject {

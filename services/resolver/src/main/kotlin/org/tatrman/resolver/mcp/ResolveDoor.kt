@@ -13,12 +13,16 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
+import org.tatrman.resolver.pipeline.KernelPickException
+import org.tatrman.resolver.token.ResumeTokenException
 import org.tatrman.resolver.v1.FreshQuestion
 import org.tatrman.resolver.v1.Option
 import org.tatrman.resolver.v1.ResolveContext
 import org.tatrman.resolver.v1.ResolveRequest
 import org.tatrman.resolver.v1.ResolveResponse
 import org.tatrman.resolver.v1.ResumeAnswer
+import shared.ktor.mcp.UnexpectedError
 
 /** The pinned door tool id (RG-P6.S1, Decision A / naming ledger — the `resolve.*:v1` family). */
 const val RESOLVE_TOOL_NAME: String = "resolve.bind:v1"
@@ -71,8 +75,25 @@ class ResolveDoor(
                 return argError("Invalid arguments: ${e.message}")
             }
 
-        val response = resolve(request)
-        return toResult(response)
+        // The two refusals of a resume, as the gRPC service words them: a caller has to read what to do next.
+        return try {
+            toResult(resolve(request))
+        } catch (e: ResumeTokenException) {
+            log.info("resume token rejected conversation_id={}: {}", conversationId, e.reason)
+            refusal(ConceptDoor.RESUME_TOKEN_REJECTED, e.message.orEmpty())
+        } catch (e: KernelPickException) {
+            if (!e.retryable) {
+                log.warn("resume pick not grounded conversation_id={}: {}", conversationId, e.reason)
+                return refusal(EXECUTION_ERROR, e.reason)
+            }
+            // The kernel could not be asked, and the reason is the exception of that call: it goes to the log alone.
+            val unexpected = UnexpectedError.logged(log, "resume pick not asked conversation_id=$conversationId", e)
+            refusal(
+                EXECUTION_ERROR,
+                "The chosen option could not be checked just now. Try the same call again.",
+                unexpected.number,
+            )
+        }
     }
 
     // ----- request marshalling (flat args → the fresh|resume oneof) -----
@@ -160,14 +181,22 @@ class ResolveDoor(
             }.joinToString("\n")
     }
 
-    private fun argError(message: String): CallToolResult =
+    private fun argError(message: String): CallToolResult = refusal(ConceptDoor.INVALID_ARGUMENT, message)
+
+    private fun refusal(
+        code: String,
+        message: String,
+        number: String? = null,
+    ): CallToolResult =
         CallToolResult(
             isError = true,
-            content = listOf(TextContent(text = message)),
+            content =
+                listOf(TextContent(text = message + number?.let { " Number for the operator: $it." }.orEmpty())),
             structuredContent =
                 buildJsonObject {
-                    put("errorCode", "INVALID_ARGUMENT")
+                    put("errorCode", code)
                     put("error", message)
+                    number?.let { put("number", it) }
                 },
         )
 
@@ -221,6 +250,8 @@ class ResolveDoor(
         )
 
     companion object {
+        private val log = LoggerFactory.getLogger(ResolveDoor::class.java)
+        private const val EXECUTION_ERROR = "EXECUTION_ERROR"
         private val json = Json { ignoreUnknownKeys = true }
 
         // Proto3 default-value fields are omitted; that's the intended lean structuredContent.

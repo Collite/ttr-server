@@ -6,20 +6,27 @@ import io.grpc.StatusException
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
-import io.mockk.Runs
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.grounding.mcp.client.GroundingClient
 import shared.ktor.mcp.safeMcpTool
+
+private const val ONE = "must be a single value, not an object or a list"
 
 /**
  * RG-P3.S2.T5 — the kind-named grounding tools. The three MCP tools delegate to Ground(kind=…) on
@@ -70,5 +77,34 @@ class KindNamedToolsTest :
                 )
             result.isError shouldBe true
             (result.content.first() as TextContent).text.contains("geo") shouldBe true
+        }
+
+        // A model mends its own call only when it reads what was wrong with it.
+        listOf(
+            """{"spanText":["May"]}""" to "spanText $ONE",
+            """{"spanText":"May","context":"today"}""" to "context must be an object",
+            """{"spanText":"May","context":{"referenceDatetime":["2026-01-31"]}}""" to "context.referenceDatetime $ONE",
+            """{"text":{"a":1}}""" to "text $ONE",
+            """{"text":"May","context":[]}""" to "context must be an object",
+            """{"text":"May","context":{"referenceDatetime":{}}}""" to "context.referenceDatetime $ONE",
+        ).forEach { (args, words) ->
+            "a wrong argument is refused with its own words: $args" {
+                val tools = Tools(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+                val request = CallToolRequest(CallToolRequestParams("t", Json.parseToJsonElement(args).jsonObject))
+                val result =
+                    safeMcpTool("t", 5_000) {
+                        if ("text" in it.arguments!!) tools.scanTimeCallback(it) else tools.groundTimeCallback(it)
+                    }(request)
+                result.isError shouldBe true
+                result.structuredContent
+                    ?.get("errorCode")
+                    ?.jsonPrimitive
+                    ?.content shouldBe "INVALID_ARGUMENT"
+                result.structuredContent
+                    ?.get("error")
+                    ?.jsonPrimitive
+                    ?.content shouldBe words
+                (result.content.single() as TextContent).text shouldContain words
+            }
         }
     })
