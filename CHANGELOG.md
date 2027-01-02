@@ -79,7 +79,9 @@ outside this repo could notice is in.
   `decimal` for every number that is not whole, for an empty `float` beside an exact number makes PostgreSQL round that number to about 15 digits.
   - **Declare the type of a date in an optional filter,** `{p} IS NULL OR sold_on = {p}`: it ends with an error otherwise, as until now.
   - **Declare it in `COALESCE({p}, amount)`,** where nothing names one: the amounts come back as texts otherwise. Until now they were empty. A sum
-    of them, `SUM(COALESCE({p}, amount))`, ends with an error for an amount with more than 19 digits before the point.
+    of them, `SUM(COALESCE({p}, amount))`, ends with an error for an amount with more than 19 digits before the point. **SQL Server cuts such
+    texts without an error:** a `money` or `smallmoney` keeps two digits after the point, a `float` six digits in all, so a sum over `money`
+    gives 12.85 for 12.8456.
   - **Declare it for a parameter beside a whole number and a decimal,** `quantity = {p} OR amount = {p}`; `decimal` stands beside both.
   - **On SQL Server** an empty whole number is sent as a `bigint`, so a column such as `CASE WHEN {p} IS NOT NULL THEN {p} ELSE quantity END` is a
     `bigint` where it was an `int`. The values are the same.
