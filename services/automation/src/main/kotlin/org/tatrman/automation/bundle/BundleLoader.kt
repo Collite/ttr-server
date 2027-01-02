@@ -154,7 +154,9 @@ open class BundleLoader(
         findings += workflowMembers(scopes.values, declared, read.pieces, warnings)
         val rates = ReviewRates(automation.parameters) { shown(it, checkout.root) }
         val workflowDeployments = scopes.values.flatMap { w -> w.workflowDeployments.map { w.name to it } }
-        if (!stored) findings += workflowDeployments.flatMap { (_, d) -> rates.problems(d) }
+        if (!stored) {
+            findings += workflowDeployments.flatMap { (_, d) -> rates.problems(d) + ReviewedRoutes.problems(d, pieces) }
+        }
         val reviewRates = workflowDeployments.associate { (_, d) -> d.qname.name to rates.of(d) }
         for (piece in read.pieces.values) {
             for (step in piece.steps) {

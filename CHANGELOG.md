@@ -261,6 +261,10 @@ outside this repo could notice is in.
   - Runs that an older version admitted are not drawn from.
 
   More in the [reference](docs/reference/units/automation.md#the-review-of-decisions). **Update with all replicas stopped (`Recreate`).**
+- **`automation`: a review of a route that nothing decides is refused.** When the `review` of a deployment names a route that neither its
+  recipe nor a recipe of its workflow decides, no decision was ever drawn for it, and nobody was told. Such a commit is refused now with
+  `422 bundle-invalid`, and the message lists the routes there are; what was served before is still served. A commit that is loaded already
+  stays as it is. The compiler refuses it since `grammar/v0.23.5`, when the whole project is built.
 - **`automation`: when a client asks for a person, the person's role counts.** With the header `X-Ttr-On-Behalf-Of` the pause, a run's protocol,
   `why`, a golden case, the ops artefacts, the approvals of a development service and `POST /automation/refresh` ask the role of that person, and no longer the client's. A client that
   sends the header and may not ask for a person is refused, `403 impersonation_not_allowed` or `client_unknown`. Without the header nothing
