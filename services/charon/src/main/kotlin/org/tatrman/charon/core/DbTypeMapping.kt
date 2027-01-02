@@ -147,6 +147,31 @@ object DbTypeMapping {
         return Schema(fields)
     }
 
+    /** Whether column [idx] keeps [decimals] decimals of an amount. PostgreSQL's `numeric` without digits keeps all. */
+    fun keepsDecimals(
+        md: ResultSetMetaData,
+        idx: Int,
+        decimals: Int,
+    ): Boolean {
+        if (md.getColumnType(idx) !in setOf(Types.DECIMAL, Types.NUMERIC)) return false
+        return md.getPrecision(idx) <= 0 || decimals <= signedScale(md.getScale(idx))
+    }
+
+    /** The decimal column [idx] as its table declares it, such as `numeric(5,-2)`. */
+    fun declaredDecimal(
+        md: ResultSetMetaData,
+        idx: Int,
+    ): String {
+        val digits = md.getPrecision(idx)
+        return md.getColumnTypeName(idx) + if (digits > 0) "($digits,${signedScale(md.getScale(idx))})" else ""
+    }
+
+    /** PostgreSQL's driver says 2046 for the scale of `numeric(5,-2)`, whose amounts are whole hundreds. */
+    fun signedScale(scale: Int): Int = if (scale > MOST_DECIMALS) scale - 2048 else scale
+
+    /** The largest scale that PostgreSQL has. */
+    private const val MOST_DECIMALS = 1000
+
     private fun jdbcTypeToArrow(
         sqlType: Int,
         precision: Int,
@@ -191,6 +216,13 @@ object DbTypeMapping {
 /** Thrown by [DbTypeMapping] for a type outside the contracts §5 matrix; the
  *  endpoint maps it to [CharonError.UnmappableType] (`FAILED_PRECONDITION`). */
 class UnmappableTypeException(
+    val column: String,
+    val detail: String,
+) : RuntimeException("column '$column': $detail")
+
+/** Thrown by the reader of a table for an amount that has more digits than its
+ *  Arrow column; mapped to [CharonError.DecimalTooLarge]. */
+class DecimalTooLargeException(
     val column: String,
     val detail: String,
 ) : RuntimeException("column '$column': $detail")

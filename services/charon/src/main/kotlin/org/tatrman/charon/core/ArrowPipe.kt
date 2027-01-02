@@ -3,6 +3,8 @@ package org.tatrman.charon.core
 
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.slf4j.LoggerFactory
+import org.tatrman.common.v1.ResponseMessage
+import org.tatrman.common.v1.Severity
 import org.tatrman.transfer.v1.Location
 import org.tatrman.transfer.v1.MoveResult
 import java.sql.SQLException
@@ -157,6 +159,11 @@ object ArrowPipe {
                         .setSchemaJson(src.vectorSchemaRoot.schema.toString())
                         .setRowCount(rowCount)
                         .setSizeBytes(byteCount)
+                        .addAllMessages(
+                            (src as? RoundsDecimals)?.rounded.orEmpty().map { (c, kept) ->
+                                roundedIn(c, kept)
+                            },
+                        )
                 target.commit(writeReceipt)
                 committed = true
                 return Either.Right(result.setDurationMs(System.currentTimeMillis() - started).build())
@@ -180,6 +187,9 @@ object ArrowPipe {
             } catch (e: ValueTooLargeException) {
                 target.discard(writeReceipt)
                 return Either.Left(tooLarge(e, options))
+            } catch (e: DecimalTooLargeException) {
+                target.discard(writeReceipt)
+                return Either.Left(CharonError.DecimalTooLarge(e.column, e.detail))
             } catch (e: WriteRefusedException) {
                 target.discard(writeReceipt)
                 return Either.Left(CharonError.WriteRefused(e.target, e.message.orEmpty()))
@@ -207,6 +217,17 @@ object ArrowPipe {
             closeSource(stream, source)
         }
     }
+
+    private fun roundedIn(
+        column: String,
+        kept: Int,
+    ): ResponseMessage =
+        ResponseMessage
+            .newBuilder()
+            .setSeverity(Severity.WARNING)
+            .setCode("numeric_scale_rounded")
+            .setHumanMessage("Column '$column': $kept decimal places were kept, and amounts with more were rounded.")
+            .build()
 
     private fun tooLarge(
         e: ValueTooLargeException,
@@ -259,6 +280,12 @@ interface Source {
 
     /** A short reference (e.g. `bucket/key`) for error messages. */
     fun ref(): String
+}
+
+/** A source stream that may have to round amounts, and tells the caller of the move where it did. */
+interface RoundsDecimals {
+    /** The columns in which an amount was rounded so far, each with the decimals that it kept. */
+    val rounded: Map<String, Int>
 }
 
 /** What `ArrowPipe` needs from a [Target] — the three-phase write

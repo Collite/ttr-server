@@ -29,6 +29,7 @@ class CharonErrorSpec :
                     CharonError.EmptyLocation(MoveRpc.MATERIALIZE, "source") to Status.Code.INVALID_ARGUMENT,
                     CharonError.UnknownConnectionId("erp") to Status.Code.INVALID_ARGUMENT,
                     CharonError.UnmappableType("amount", "List<Struct>") to Status.Code.FAILED_PRECONDITION,
+                    CharonError.DecimalTooLarge("amount", "too long") to Status.Code.FAILED_PRECONDITION,
                     CharonError.FingerprintMismatch("aaa", "bbb") to Status.Code.FAILED_PRECONDITION,
                     CharonError.SourceNotFound(LocationKind.SEAWEED, "run/key.arrow") to Status.Code.NOT_FOUND,
                     CharonError.ByteCapExceeded(9, 8) to Status.Code.RESOURCE_EXHAUSTED,
