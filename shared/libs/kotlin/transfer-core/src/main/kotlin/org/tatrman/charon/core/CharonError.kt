@@ -129,6 +129,16 @@ sealed class CharonError(
             grpcStatusCode = Code.FAILED_PRECONDITION,
         )
 
+    /** An amount in a table has more digits than an Arrow decimal can take. Nothing is written: it would be another number. */
+    data class DecimalTooLarge(
+        val column: String,
+        val detail: String,
+    ) : CharonError(
+            code = "decimal_too_large",
+            humanMessage = "Column '$column': $detail",
+            grpcStatusCode = Code.FAILED_PRECONDITION,
+        )
+
     /** A DB write mode precondition failed — CREATE on an existing table, or
      *  APPEND onto a table whose schema is incompatible with the source. Names
      *  the table. `FAILED_PRECONDITION` per contracts §1. */

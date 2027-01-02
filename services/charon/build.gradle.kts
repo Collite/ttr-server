@@ -183,4 +183,22 @@ dependencies {
     testImplementation(libs.testcontainers)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(project(":shared:libs:kotlin:component-testkit"))
+
+    // Component tier: tables of a real PostgreSQL and a real SQL Server.
+    "componentTestImplementation"(project(":shared:libs:kotlin:component-testkit"))
+    "componentTestImplementation"(project(":shared:proto"))
+    "componentTestImplementation"(libs.mockk)
+    "componentTestImplementation"(libs.arrow.vector)
+    "componentTestImplementation"(libs.arrow.memory.netty)
+    "componentTestImplementation"(libs.aws.sdk.s3)
+    "componentTestImplementation"(libs.grpc.protobuf)
+    "componentTestImplementation"(libs.micrometer.registry.prometheus)
+}
+
+tasks.named<Test>("componentTest") {
+    jvmArgs(
+        "--add-opens=java.base/java.nio=ALL-UNNAMED",
+        "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+    )
+    System.getProperty("mssqlLocal")?.let { systemProperty("mssqlLocal", it) }
 }

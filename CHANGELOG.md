@@ -16,6 +16,25 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **`charon`: copies of PostgreSQL tables and views can hold rounded amounts. Look for them, and make them again.** Every version so far
+  rounded each amount to a whole number, without an error or a warning, when it read a column that is `numeric` without digits, or one that a
+  view computes, such as `SUM(amount)`: 1234.56 arrived as 1235. A `numeric(24,4)` column of a table was copied right. The
+  [reference](docs/reference/units/charon.md#decimals-of-a-table) has a query that lists the columns concerned. Copies of them in a
+  database, in object storage, in Redis or in a worker session are wrong if an amount had decimals.
+  - **Now such a column keeps up to 18 decimals,** fewer only beside amounts of more than 20 digits before the point. Where amounts
+    are rounded, the answer has the warning `numeric_scale_rounded`, with the column and the number of decimals that were kept.
+  - **Copy such a table with `REPLACE` once.** An `APPEND` to an older copy is refused when the new amounts have decimals, for the
+    column there is `NUMERIC(38,0)`. Its fingerprint changes too: a move with the older `expected_schema_fingerprint` is refused.
+  - **The type of such a column follows its amounts.** While all of them are whole, it stays 38 digits without decimals, as before. With the
+    first amount that has decimals, the type and the fingerprint change. Where you append day by day or compare fingerprints, set the digits
+    yourself: `numeric(38,4)` in the table, or `SUM(amount)::numeric(38,4)` in the view.
+  - **An amount that no type can keep ends the move with the new code `decimal_too_large`,** and nothing is written. It was
+    `endpoint_unavailable`, which asks for a repeat.
+  - `numeric(3,5)`, `numeric(60,45)` and `numeric(5,-2)` lost decimals or were refused. They are copied right.
+  - **A move or a `Describe` of such a table takes longer:** the table or view is read once more, to see what its amounts need.
+  - `APPEND` takes a decimal into every column that keeps its decimals, such as `NUMERIC(18,2)` into `NUMERIC(38,4)`. The two had to be the
+    same. An amount that is too large for the column is refused by the database with `write_refused`.
+- **`transfer-core`: `CharonError` has a new case, `DecimalTooLarge`.** A `when` over all cases without an `else` needs it.
 - **All Kotlin services and MCP tools: a process that has lost its HTTP server ends with the exit code 4.** The log has one line at `ERROR` that
   begins with `The server is lost`, and Kubernetes starts the container again. A stop by signal keeps its code 143, a failed start its 1 and
   the end of memory in `automation` its 3. The library

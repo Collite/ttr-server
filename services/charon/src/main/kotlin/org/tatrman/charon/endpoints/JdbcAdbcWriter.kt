@@ -25,6 +25,8 @@ import org.apache.arrow.vector.TinyIntVector
 import org.apache.arrow.vector.VarBinaryVector
 import org.apache.arrow.vector.VarCharVector
 import org.apache.arrow.vector.VectorSchemaRoot
+import org.apache.arrow.vector.types.pojo.ArrowType
+import org.apache.arrow.vector.types.pojo.Field
 import org.apache.arrow.vector.types.pojo.Schema
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLWarning
@@ -34,6 +36,7 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.Date
 import java.sql.PreparedStatement
+import java.sql.ResultSetMetaData
 import java.sql.SQLException
 import java.sql.Timestamp
 import java.sql.Types
@@ -254,28 +257,49 @@ class JdbcAdbcWriter(
     ) {
         val existing =
             conn.createStatement().use { stmt ->
-                stmt.executeQuery("SELECT * FROM $qualified WHERE 1=0").use { rs ->
-                    DbTypeMapping.schemaFromMetadata(rs.metaData)
-                }
+                stmt.executeQuery("SELECT * FROM $qualified WHERE 1=0").use { rs -> targetColumns(rs.metaData) }
             }
-        if (existing.fields.size != source.fields.size) {
+        if (existing.size != source.fields.size) {
             throw DbWritePreconditionException(
                 schemaName,
                 table,
-                "APPEND column count ${source.fields.size} != existing ${existing.fields.size}",
+                "APPEND column count ${source.fields.size} != existing ${existing.size}",
             )
         }
         source.fields.forEachIndexed { i, sf ->
-            val ef = existing.fields[i]
-            if (sf.name != ef.name || sf.type != ef.type) {
+            val column = existing[i]
+            if (sf.name != column.name || !column.takes(sf)) {
                 throw DbWritePreconditionException(
                     schemaName,
                     table,
-                    "APPEND column '${sf.name}' (${sf.type}) is incompatible with existing '${ef.name}' (${ef.type})",
+                    "APPEND column '${sf.name}' (${sf.type}) is incompatible with existing '${column.name}' (${column.type})",
                 )
             }
         }
     }
+
+    /** A column of the table that is appended to. [type] is for a message, and a decimal has its own digits there. */
+    private class TargetColumn(
+        val name: String,
+        val type: String,
+        val takes: (Field) -> Boolean,
+    )
+
+    /**
+     * A decimal goes into any decimal column that keeps its decimals. The database refuses an amount that is too large.
+     * That both have one Arrow type says nothing: `numeric(5,-2)` has the one of `numeric(5,5)`.
+     */
+    private fun targetColumns(md: ResultSetMetaData): List<TargetColumn> =
+        DbTypeMapping.schemaFromMetadata(md).fields.mapIndexed { i, field ->
+            val idx = i + 1
+            if (field.type is ArrowType.Decimal) {
+                TargetColumn(field.name, DbTypeMapping.declaredDecimal(md, idx)) { source ->
+                    (source.type as? ArrowType.Decimal)?.let { DbTypeMapping.keepsDecimals(md, idx, it.scale) } ?: false
+                }
+            } else {
+                TargetColumn(field.name, field.type.toString()) { it.type == field.type }
+            }
+        }
 
     private fun execute(
         conn: Connection,

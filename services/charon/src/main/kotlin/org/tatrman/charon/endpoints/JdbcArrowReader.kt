@@ -22,7 +22,10 @@ import org.apache.arrow.vector.VectorSchemaRoot
 import org.apache.arrow.vector.ipc.ArrowReader
 import org.apache.arrow.vector.types.pojo.Schema
 import org.slf4j.LoggerFactory
+import org.tatrman.charon.core.DecimalTooLargeException
+import org.tatrman.charon.core.RoundsDecimals
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.sql.ResultSet
 import java.sql.SQLException
 
@@ -55,8 +58,11 @@ class JdbcArrowReader(
     private val chunkRows: Int,
     private val maxBatchBytes: Long = MAX_BATCH_BYTES,
     private val onClose: () -> Unit,
-) : ArrowReader(allocator) {
+) : ArrowReader(allocator),
+    RoundsDecimals {
     private var bytes: Long = 0
+
+    override val rounded = sortedMapOf<String, Int>()
 
     /** Bytes of one row that are the same for every row: numbers, offsets and the marks for empty cells. */
     private val fixedWidth: Double by lazy { vectorSchemaRoot.fieldVectors.sumOf { fixedWidth(it) } }
@@ -208,17 +214,7 @@ class JdbcArrowReader(
             }
             is DecimalVector -> {
                 val v: BigDecimal? = rs.getBigDecimal(jdbcCol)
-                // Align to the vector's fixed scale. Drivers may report a row
-                // with more fractional digits than the column metadata declared
-                // (e.g. unscaled NUMERIC); HALF_UP rounds rather than aborting
-                // the whole move with an ArithmeticException.
-                if (v ==
-                    null
-                ) {
-                    vec.setNull(row)
-                } else {
-                    vec.setSafe(row, v.setScale(vec.scale, java.math.RoundingMode.HALF_UP))
-                }
+                if (v == null) vec.setNull(row) else vec.setSafe(row, fitted(v, vec))
             }
             is BitVector -> {
                 val v = rs.getBoolean(jdbcCol)
@@ -246,6 +242,24 @@ class JdbcArrowReader(
             }
             else -> error("JdbcArrowReader: no cell setter for ${vec.javaClass.simpleName} (col $jdbcCol)")
         }
+    }
+
+    /** [amount] with the decimals of its column: an average or a quotient in a view often has more than that. */
+    private fun fitted(
+        amount: BigDecimal,
+        column: DecimalVector,
+    ): BigDecimal {
+        val kept = amount.setScale(column.scale, RoundingMode.HALF_UP)
+        if (kept.precision() > column.precision) {
+            // Of the rounded one: 38 nines and .5 need 39 digits.
+            val before = kept.precision() - kept.scale()
+            throw DecimalTooLargeException(
+                column.name,
+                "an amount has $before digits before the point, and ${column.precision - column.scale} can be copied",
+            )
+        }
+        if (kept.compareTo(amount) != 0) rounded[column.name] = column.scale
+        return kept
     }
 
     private fun micros(ts: java.sql.Timestamp): Long {

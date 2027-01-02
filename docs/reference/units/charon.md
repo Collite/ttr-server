@@ -229,6 +229,48 @@ and the client makes a new one: only the command whose answer it was fails.
 that a batch may have: one of wide rows ends earlier, at 16 MiB, and the first one has 1,000 rows at most. It changes how
 the rows are packed, never the rows.
 
+### Decimals of a table
+
+A decimal column keeps its declared digits: `numeric(24,4)` in PostgreSQL is 24 digits with 4 decimals in Arrow and in the
+new table. SQL Server always says the digits. In PostgreSQL three kinds of columns do not say digits that Arrow can have:
+
+- `numeric` without digits, and most columns that a view computes, such as `SUM(amount)` or `amount * 1.21`
+- more than 38 digits with decimals, such as `numeric(60,45)`
+- a scale outside the precision, such as `numeric(3,5)` or `numeric(5,-2)`
+
+**Charon looks at the amounts of such a column before it moves the table,** and `Describe` does the same. Both read the whole
+table or view once for it, so they take longer there. The look and the read see one state of the table.
+
+| The amounts | Type in Arrow and in a new table |
+|---|---|
+| `numeric` without digits, all whole | 38 digits, no decimals |
+| `numeric` without digits, one has decimals | 38 digits, 18 decimals; fewer when an amount has more than 20 digits before the point |
+| the two other kinds | as many of the declared digits and decimals as Arrow has room for |
+
+- **When an amount has more decimals than that, it is rounded.** The `MoveResult` then has the warning `numeric_scale_rounded`, with
+  the column and the number of decimals that were kept. An average or a quotient often has 20.
+- **When an amount has more than 38 digits before the point, the move ends** with `decimal_too_large` (`FAILED_PRECONDITION`), which
+  names the column. Nothing is written.
+- **The type follows the amounts,** so it can change from one day to the next, and the fingerprint with it. An `APPEND` takes a
+  decimal into every column that keeps its decimals, and is refused where it would round. So let the first copy have the decimals, or
+  create the table yourself with the digits that you want. In a view, a cast such as `SUM(amount)::numeric(38,4)` sets them.
+
+**Which columns are concerned** in a PostgreSQL database; materialized views are not in this list:
+
+```sql
+SELECT table_schema, table_name, column_name
+FROM information_schema.columns
+WHERE data_type = 'numeric'
+  AND (numeric_precision IS NULL
+       OR (numeric_precision > 38 AND numeric_scale > 0)
+       OR numeric_scale NOT BETWEEN 0 AND numeric_precision)
+  AND table_schema NOT IN ('pg_catalog', 'information_schema');
+```
+
+Versions up to 0.12.0 rounded the amounts of the first kind to whole numbers, without a word. A copy that they made has `NUMERIC(38,0)` there.
+
+### Connections
+
 **Named connections.** Database connections are declared in a YAML file (`CHARON_CONNECTIONS_PATH`, default
 `/etc/charon/connections.yaml`), never in a request:
 
