@@ -912,7 +912,7 @@ class ApprovalRoutesSpec :
                 reviewed
                     .getValue("rates")
                     .jsonObject
-                    .text("released")
+                    .text("release")
                     .toBigDecimal() shouldBe "0.05".toBigDecimal()
                 // Each says what the write then does.
                 for (one in needed) {
@@ -954,7 +954,7 @@ class ApprovalRoutesSpec :
                 request("one").let {
                     it.said shouldBe (409 to "not_approved")
                     it.detail.text("name") shouldBe ONCE
-                    it.detail.text("approvedWith") shouldBe "org.tatrman:ttrp:0.23.4"
+                    it.detail.text("approvedWith") shouldBe "org.tatrman:ttrp:0.23.7"
                     it.detail.text("compiledWith") shouldBe "org.tatrman:ttrp:0.24.0"
                 }
             }

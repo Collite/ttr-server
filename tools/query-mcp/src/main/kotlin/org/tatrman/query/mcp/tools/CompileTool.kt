@@ -98,7 +98,9 @@ class CompileTool(
                                 JsonPrimitive(
                                     "Bound parameters keyed by name. Bare scalar: type inferred from value. " +
                                         "Typed object: {\"value\":<v>,\"type\":\"varchar|int|decimal|bool|date|…\"}," +
-                                        " declared type takes precedence over inference.",
+                                        " declared type takes precedence over inference. " +
+                                        "null is an empty value: beside a column it takes that column's type. " +
+                                        "Declare its type for a date, and in COALESCE({p}, column).",
                                 ),
                             )
                         },

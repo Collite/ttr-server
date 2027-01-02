@@ -75,7 +75,7 @@ class CurrentCompilerLoadSpec :
                 )
             b.pieces.values
                 .map { it.manifest.toolchain }
-                .toSet() shouldBe setOf("org.tatrman:ttrp:0.23.4")
+                .toSet() shouldBe setOf("org.tatrman:ttrp:0.23.7")
         }
 
         "a recipe loads with its statements; one that is missing or is not the manifest's refuses the commit" {

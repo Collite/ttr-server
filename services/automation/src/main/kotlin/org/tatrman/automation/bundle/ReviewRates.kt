@@ -29,7 +29,10 @@ internal class ReviewRates(
             found(name).problem?.let { "deployment ${deployment.qname.name}: its review of the route $route: $it" }
         }
 
-    /** `review` names no package, so two parameters of one [name] are one only when their values are the same text. */
+    /**
+     * `review` names no package, so two parameters of one [name] are one only when their values are the same text. The
+     * library refuses a name that two packages define; it does not count a file that says no package.
+     */
     private fun found(name: String): Found {
         val named = parameters.filter { it.qname.name == name }
         val texts = named.map { (it.value as? AutoValue.Num)?.text }.distinct()

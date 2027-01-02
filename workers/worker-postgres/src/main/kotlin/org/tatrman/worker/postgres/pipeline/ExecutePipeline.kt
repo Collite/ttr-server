@@ -94,14 +94,17 @@ internal fun parseTimestampParam(iso: String): Timestamp {
  *
  * The names are the translator's (`SurfaceTypeMapping.TABLE`), in small letters or in capitals. Any other name is text.
  *
+ * Every number that is not whole goes as a `NUMERIC`. query-mcp says `float` for a decimal too, and an empty `float8`
+ * beside a `numeric` column makes PostgreSQL answer with a `float8`, which cuts digits. An empty `numeric` beside a
+ * `float8` column changes nothing.
+ *
  * For `TIMESTAMP` the driver names no type, and PostgreSQL takes that of the column beside it. So a date goes with a
  * `date`, a `timestamp` and a `timestamptz`, and with a column that holds its dates as text.
  */
 private fun typeOfEmpty(surface: String): Int =
     when (surface.lowercase()) {
         "int", "integer", "bigint", "long" -> Types.BIGINT
-        "float", "double", "real" -> Types.DOUBLE
-        "decimal", "numeric" -> Types.NUMERIC
+        "float", "double", "real", "decimal", "numeric" -> Types.NUMERIC
         "bool", "boolean" -> Types.BOOLEAN
         "date", "timestamp", "datetime" -> Types.TIMESTAMP
         else -> Types.VARCHAR

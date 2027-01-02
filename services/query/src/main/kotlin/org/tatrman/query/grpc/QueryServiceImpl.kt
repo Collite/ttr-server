@@ -453,7 +453,7 @@ class QueryServiceImpl(
                 DispatchRequest
                     .newBuilder()
                     .setPlan(dbPlan)
-                    .setContext(authorized ?: context)
+                    .setContext(ParameterCheck.withTypesOfEmptyValues(dbPlan, authorized ?: context))
                     .setOptions(request.executionOptions)
                     .setConnectionId(dispatchConnection)
                     .setCheckedModel(model.checked)

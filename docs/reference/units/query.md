@@ -33,6 +33,30 @@ the named references of its executable plan, cached plans included: a reference 
 parameter must be sent as explicit NULL. Bind the bare name (`id`, not `{id}`). For SQL text, give the parameter names
 and types so translate can parse `{name}`. `Compile` reports an unbound reference instead of refusing it.
 
+**The type of an empty value.** A worker sends an empty value with a type, and PostgreSQL decides by it whether the value
+can stand beside a column. For an empty value without a type, query takes that of what stands beside the parameter in the
+plan:
+
+| Beside the parameter | The empty value is sent as |
+|---|---|
+| a text | `text` |
+| a whole number | `int` |
+| any other number | `decimal`, which cuts no digits |
+| a yes/no value | `bool` |
+| a date, a time or a timestamp | `timestamp`, which PostgreSQL takes for each of them |
+| two types, also two kinds of number, or nothing with a type | without a type, so as text |
+
+Give the type yourself in three kinds of question:
+
+- **An optional filter on a date,** `{p} IS NULL OR sold_on = {p}`. PostgreSQL ends with "could not determine data type"
+  otherwise.
+- **`COALESCE({p}, amount)`.** Nothing in it names a type, and the amounts come back as texts otherwise.
+- **One parameter beside two kinds of number,** `quantity = {p} OR amount = {p}`. PostgreSQL ends with "operator does not
+  exist" otherwise; `decimal` stands beside both.
+
+A type that the caller gives stays as it is. SQL Server gets `decimal` and `timestamp` as text and takes the type of the
+column. This holds for questions; the values of row writes and of procedure calls go on as they came.
+
 **Read scope.** `RunRequest.allowed_er_reads` limits `Run` and `Compile` to the listed entity qnames. Query checks the
 validated entity-level plan on every request, cache hits included; an undeclared read, or a plan that cannot be
 inspected, is refused `out-of-scope-read`. An empty list permits no model reads.

@@ -39,7 +39,8 @@ that may write. Only row writes and stored procedures write.
 **Empty parameters.** An empty value goes out with the type that its parameter declares, and PostgreSQL decides by it
 whether it can compare the value with a column. The names are `text`, `string`, `varchar`, `char`, `int`, `integer`,
 `bigint`, `long`, `float`, `double`, `real`, `decimal`, `numeric`, `bool`, `boolean`, `date`, `timestamp` and `datetime`, in
-small letters or in capitals. Any other name is taken for text.
+small letters or in capitals. Any other name is taken for text. An empty number that is not whole goes as a `numeric`,
+whichever name it has: an empty `float8` would cut the digits of a `numeric` column beside it.
 
 - A number or a `boolean` beside a column of texts ends with `worker_execution_failed` ("operator does not exist"),
   whether it is empty or not. Declare the parameter `text`.

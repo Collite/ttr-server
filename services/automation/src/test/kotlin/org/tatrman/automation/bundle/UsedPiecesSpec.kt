@@ -9,6 +9,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldStartWith
 import kotlinx.coroutines.runBlocking
@@ -195,6 +196,45 @@ class UsedPiecesSpec :
             refused(binding, "${state}ob_state", "${state}ob_block_type", byState)
             refused(binding, "${type}ob_block_type", "${type}ob_state", byState + "read_order_block")
             refused(binding, "${table}order_block", "${table}order_line", byState + "read_order_block")
+        }
+
+        "a target in quotes is the one without them, and one that is no name leads to nothing" {
+            fun Path.target(
+                from: String,
+                to: String,
+            ) = change("model/er2db.ttrm", "$from }", "$to }")
+            // The manifests are of the model without quotes.
+            listOf(
+                "table: db.dbo.order_block" to "table: \"order_block\"",
+                "column: db.dbo.order_block.ob_state" to "column: \"db.dbo.order_block.ob_state\"",
+            ).filterNot { (from, to) ->
+                val dir = WorkflowBundles.compiledNow().also { it.target(from, to) }
+                runCatching { WorkflowBundles.load(dir).warnings.isEmpty() }.getOrDefault(false)
+            }.shouldBeEmpty()
+
+            findings {
+                it.target("column: db.dbo.order_block.ob_state", "column: \"db.dbo.order_block.ob state\"")
+            } shouldContainExactlyInAnyOrder
+                listOf("read_blocks_of_order", "read_missing_lines").flatMap { name ->
+                    callers(name).map { notTheOne(it, "operation $name") }
+                }
+            // No operation reads the stock, so there it is a warning.
+            val unread = WorkflowBundles.compiledNow()
+            unread.target("column: db.dbo.stock.st_item", "column: \"db.dbo.stock.st item\"")
+            WorkflowBundles.load(unread).warnings.single() shouldContain
+                "ttr/binding-target-name: 'db.dbo.stock.st item' is not the name of a column"
+            // Under automation/ it refuses the commit, and a commit that was taken in before as well.
+            unread.resolve("automation/own.ttrm").writeText(
+                "package hartland.own\nmodel binding\n\ndef er2db_attribute verdict_route { " +
+                    "attribute: er.entity.earlier_verdict.route, target: { column: \"db.dbo.verdict.the route\" } }\n",
+            )
+            for (stored in listOf(false, true)) {
+                withClue("stored: $stored") {
+                    shouldThrow<BundleInvalidException> {
+                        WorkflowBundles.loader().load(WorkflowBundles.checkout(unread), BundleKind.SERVED, stored)
+                    }.diagnostics.single() shouldStartWith "automation/own.ttrm:4: ttr/binding-target-name: "
+                }
+            }
         }
 
         "an operation whose query the commit does not have refuses it, and the finding says what is read" {
@@ -420,18 +460,18 @@ class UsedPiecesSpec :
 
         "the finding says what to do, and names the two versions that may differ" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.4", "org.tatrman:ttrp:0.23.0")
+            dir.change(WorkflowBundles.manifest("write_release"), "org.tatrman:ttrp:0.23.7", "org.tatrman:ttrp:0.23.0")
             dir.change(operations, "erp.release_order_block", "erp.another")
             shouldThrow<BundleInvalidException> { WorkflowBundles.load(dir) }
                 .diagnostics
                 .last() shouldEndWith
-                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.4) " +
+                "; compile the workflow again (compiled by org.tatrman:ttrp:0.23.0, read here with 0.23.7) " +
                 "and approve it again"
         }
 
         "a finding for a used piece of the commit names its compiler too" {
             val dir = WorkflowBundles.compiledNow()
-            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.4", "org.tatrman:ttrp:0.23.2")
+            dir.change(WorkflowBundles.manifest("format_release"), "org.tatrman:ttrp:0.23.7", "org.tatrman:ttrp:0.23.2")
             dir.manifest("format_release") { m ->
                 val own = m.getValue("fingerprints").jsonObject
                 m + ("fingerprints" to JsonObject(own + ("text" to other.second)))
@@ -440,7 +480,7 @@ class UsedPiecesSpec :
                 listOf(
                     notTheOne("release_blocked_order", "workflow format_release") +
                         "; compile the workflow format_release (compiled by org.tatrman:ttrp:0.23.2) and the " +
-                        "workflow again (compiled by org.tatrman:ttrp:0.23.4, read here with 0.23.4) " +
+                        "workflow again (compiled by org.tatrman:ttrp:0.23.7, read here with 0.23.7) " +
                         "and approve them again",
                 )
         }
