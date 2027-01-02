@@ -2,23 +2,31 @@
 package org.tatrman.nlp.mcp
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
-import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.tatrman.nlp.mcp.client.NlpAnalyzeResult
 import org.tatrman.nlp.mcp.client.NlpClient
 import org.tatrman.nlp.mcp.client.NlpClientException
 import org.tatrman.nlp.mcp.client.NlpToken
+import shared.ktor.mcp.safeMcpTool
+
+private const val ONE = "must be a single value, not an object or a list"
 
 class ToolsTest :
     StringSpec({
@@ -164,5 +172,33 @@ class ToolsTest :
             assert(result.isError == true) { "Expected isError=true but was ${result.isError}" }
             val text = (result.content[0] as TextContent).text
             assert(text.contains("Error")) { "got '$text'" }
+        }
+
+        // A model mends its own call only when it reads what was wrong with it.
+        listOf(
+            """{"text":"Ahoj","ops":"NER"}""" to "ops must be a list",
+            """{"text":"Ahoj","ops":[["NER"]]}""" to "ops must be a list of single values",
+            """{"text":"Ahoj","ops":["NER"],"engineHints":"nametag"}""" to "engineHints must be an object",
+            """{"text":"Ahoj","ops":["NER"],"engineHints":{"NER":["nametag"]}}""" to "engineHints.NER $ONE",
+            """{"text":["Ahoj"],"ops":["NER"]}""" to "text $ONE",
+            """{"text":"Ahoj","ops":["NER"],"language":{"code":"cs"}}""" to "language $ONE",
+            """{"text":"Ahoj","ops":["NER"],"mode":["NORMAL"]}""" to "mode $ONE",
+        ).forEach { (args, words) ->
+            "a wrong argument is refused with its own words: $args" {
+                val result =
+                    safeMcpTool("analyze", 5_000) { tools.analyzeCallback(it) }(
+                        CallToolRequest(CallToolRequestParams("analyze", Json.parseToJsonElement(args).jsonObject)),
+                    )
+                result.isError shouldBe true
+                result.structuredContent
+                    ?.get("errorCode")
+                    ?.jsonPrimitive
+                    ?.content shouldBe "INVALID_ARGUMENT"
+                result.structuredContent
+                    ?.get("error")
+                    ?.jsonPrimitive
+                    ?.content shouldBe words
+                (result.content.single() as TextContent).text shouldContain words
+            }
         }
     })

@@ -212,6 +212,7 @@ class CnDoorTest :
                     "definition.render:v1" to """{"concept":"cn.OverdueInvoice","layer":"sql"}""",
                     "definition.render:v1" to """{"concept":"cn.OverdueInvoice","layer":"er","mode":"table"}""",
                     "definition.render:v1" to """{"concept":"cn.OverdueInvoice","layer":"er","as_of":"yesterday"}""",
+                    "definition.render:v1" to """{"concept":"cn.OverdueInvoice","layer":"er","columns":[["a"]]}""",
                 )
             for ((tool, raw) in cases) {
                 val r = door.call(tool, args(raw))

@@ -263,7 +263,8 @@ and MCP tools.
   `McpKtorConfig.timeoutFor(tool)` gives a tool's timeout. `mountMcpStreamableHttp(path = "/mcp", …)` and
   `mcpStreamableHttpWithSessionExpiry(...)` mount the MCP SDK's Streamable HTTP transport with an
   idle-session timeout and a session cap. `safeMcpTool(name, timeoutMs) { … }` wraps a tool handler in its
-  timeout and logs each call's outcome and duration; `installMcpRequestHeaders()` makes the caller's `Authorization` and
+  timeout and logs each call's outcome and duration, and answers [what the handler throws](#tool-errors);
+  `installMcpRequestHeaders()` makes the caller's `Authorization` and
   `X-User-Id` headers readable in tool handlers (`McpRequestHeaders`).
 - `Route.adminOnly(config) { … }` refuses (403) callers without an `admin` role in `X-Roles` or a key
   from `security.admin-api-keys` in `X-API-Key`, whatever `security.enabled` says.
@@ -277,6 +278,21 @@ and MCP tools.
 | `mcp.connection-idle-timeout-seconds`, `mcp.request-timeout-seconds` | `120`, `90` | MCP server timeouts. |
 | `mcp.default-tool-timeout-ms`, `mcp.tool-timeouts.<tool>` | `60000` | Tool timeouts. |
 | `security.admin-api-keys` | none | Comma-separated admin keys for `adminOnly`. |
+
+<a id="tool-errors"></a>
+**What a caller reads when a tool throws**
+
+| The handler throws | `errorCode` | `error` | More |
+|---|---|---|---|
+| `ToolArgumentException` | `INVALID_ARGUMENT` | its own words, which say what to send instead | `message` with the same words |
+| anything else | `EXECUTION_ERROR` | `An unexpected error.`, the same each time | `number`, and `message` with the sentence and the number |
+| nothing within the timeout | `TIMEOUT` | the tool's name and the limit | |
+
+- **The number** leads to the log of the server: its line has the same number, the exception's class, its words and its stack. Callers are
+  told none of these.
+- **For the arguments** there are `singleArg`, `wholeNumberArg`, `objectArg` and `listArg`, which throw the first kind.
+  `UnexpectedError.logged(log, what, cause)` gives a tool the sentence and the number for an answer of its own.
+- **An error outside of a tool,** in `/ready` for example, is a 500 with `{"error": "An unexpected error.", "type": "InternalServerError", "number": "…"}`.
 
 <a id="exit-codes"></a>
 **The exit codes of the Kotlin services**

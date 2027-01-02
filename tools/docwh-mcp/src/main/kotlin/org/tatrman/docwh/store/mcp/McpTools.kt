@@ -351,6 +351,7 @@ class McpTools(
         // the args first: a refused one (an id that is not a number) reaches nothing, not even the RLS check's ACL read
         val spec =
             try {
+                LibrarySpecs.checkMart(args)
                 specOf(toolName, args)
             } catch (e: InvalidArgException) {
                 return refused("INVALID_ARGUMENT", e.message ?: "invalid argument")

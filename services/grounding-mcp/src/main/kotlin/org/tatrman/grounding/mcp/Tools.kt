@@ -17,12 +17,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
 import org.tatrman.grounding.mcp.client.GroundingClient
 import org.tatrman.grounding.mcp.client.ScanCapability
+import shared.ktor.mcp.objectArg
+import shared.ktor.mcp.single
+import shared.ktor.mcp.singleArg
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -96,15 +98,11 @@ class Tools(
 
     /** `scan_time(text, context, package)` → `{spans: [{start, end, text, kind, confidence, trigger}], messages}`. */
     suspend fun scanTimeCallback(request: CallToolRequest): CallToolResult {
-        val args = request.arguments
-        val text = args?.get("text")?.jsonPrimitive?.contentOrNull
+        val args = request.arguments ?: JsonObject(emptyMap())
+        val text = args.singleArg("text")
         if (text.isNullOrBlank()) return argError("Missing required argument: text")
         val ref =
-            args["context"]
-                ?.jsonObject
-                ?.get("referenceDatetime")
-                ?.jsonPrimitive
-                ?.contentOrNull
+            referenceDatetime(args)
         if (ref.isNullOrBlank()) {
             return argError(
                 "Missing required argument: context.referenceDatetime (load-bearing for Scan)",
@@ -166,16 +164,12 @@ class Tools(
         client: GroundingClient,
         requireReferenceDatetime: Boolean,
     ): CallToolResult {
-        val args = request.arguments
-        val spanText = args?.get("spanText")?.jsonPrimitive?.contentOrNull
+        val args = request.arguments ?: JsonObject(emptyMap())
+        val spanText = args.singleArg("spanText")
         if (spanText.isNullOrBlank()) return argError("Missing required argument: spanText")
         if (requireReferenceDatetime) {
             val ref =
-                args["context"]
-                    ?.jsonObject
-                    ?.get("referenceDatetime")
-                    ?.jsonPrimitive
-                    ?.contentOrNull
+                referenceDatetime(args)
             if (ref.isNullOrBlank()) {
                 return argError("Missing required argument: context.referenceDatetime (load-bearing for ${kind.name})")
             }
@@ -205,6 +199,9 @@ class Tools(
         )
         return toCallResult(response)
     }
+
+    private fun referenceDatetime(args: JsonObject): String? =
+        args.objectArg("context")?.get("referenceDatetime")?.single("context.referenceDatetime")
 
     // ----- mapping (JsonFormat, both directions) -----
 
@@ -433,6 +430,3 @@ class Tools(
         val DEFAULT_STATUS_TTL: Duration = 60.seconds
     }
 }
-
-private val kotlinx.serialization.json.JsonPrimitive.contentOrNull: String?
-    get() = if (this is kotlinx.serialization.json.JsonNull) null else content

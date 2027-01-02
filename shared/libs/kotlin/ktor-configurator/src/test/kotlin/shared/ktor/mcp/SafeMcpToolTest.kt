@@ -41,26 +41,6 @@ class SafeMcpToolTest :
             result.isError shouldBe false
         }
 
-        "safeMcpTool returns error result when inner throws exception" {
-            val inner: suspend (
-                io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest,
-            ) -> io.modelcontextprotocol.kotlin.sdk.types.CallToolResult = {
-                throw RuntimeException("Database error")
-            }
-            val safe = safeMcpTool("test_tool", 60_000, inner)
-
-            val request = mockk<io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest>(relaxed = true)
-            every { request.params } returns mockk(relaxed = true)
-            every { request.params.name } returns "test_tool"
-
-            val result = kotlinx.coroutines.runBlocking { safe(request) }
-
-            result.isError shouldBe true
-            result.content.size shouldBe 1
-            val textContent = result.content[0] as io.modelcontextprotocol.kotlin.sdk.types.TextContent
-            textContent.text shouldBe "Tool 'test_tool' failed: Database error"
-        }
-
         "safeMcpTool returns error result with TIMEOUT errorCode on timeout" {
             val inner: suspend (
                 io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest,
