@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 // MCP-tool-arg → proto enum/binding conversions. Separated from the tool
 // itself so they're trivially unit-testable and reusable across `query`
@@ -48,11 +49,10 @@ internal fun parseSqlDialect(raw: String?): SqlDialect? =
  *     bool/boolean→bool, date/datetime/timestamp→datetime.
  *
  * Bare-form inference (unchanged):
- *   * JsonNull → "text", is_null=true
+ *   * JsonNull → no type, is_null=true
  *   * JsonPrimitive(boolean) → "bool"
  *   * JsonPrimitive(number, integral) → "int"
  *   * JsonPrimitive(number, fractional) → "float"
- *   * JsonNull → no type
  *   * JsonPrimitive(string) → "datetime" if ISO-8601, else "text"
  *   * Anything else → "text" via toString()
  */
@@ -91,9 +91,11 @@ private fun surfaceTypeToTag(t: String): String =
 
 /** Build (tag, Value) for the typed `{value, type}` form. */
 private fun typedParameterTypeAndValue(obj: JsonObject): Pair<String, Value> {
-    val rawType = (obj["type"] as? JsonPrimitive)?.content ?: ""
-    val tag = surfaceTypeToTag(rawType)
+    val rawType = (obj["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val rawValue = obj["value"] ?: JsonNull
+    // Without a type it is a bare null. `compile` answers one so, and a caller may send that back.
+    if (rawValue is JsonNull && rawType.isBlank()) return inferParameterTypeAndValue(rawValue)
+    val tag = surfaceTypeToTag(rawType)
     if (rawValue is JsonNull) {
         return tag to Value.newBuilder().setIsNull(true).build()
     }

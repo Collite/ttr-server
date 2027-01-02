@@ -912,7 +912,7 @@ class ApprovalRoutesSpec :
                 reviewed
                     .getValue("rates")
                     .jsonObject
-                    .text("released")
+                    .text("release")
                     .toBigDecimal() shouldBe "0.05".toBigDecimal()
                 // Each says what the write then does.
                 for (one in needed) {

@@ -64,7 +64,8 @@ Compiles a query into target-dialect SQL without running it.
 | `source_schema` | no | `er`, `db` or `obj`, passed to `ParseToRelNode`. Absent, translate detects it, which differs from `query`'s `db` default for `sql`: pass `db` to compile exactly what `query` ran. Pass `er` for a question in `transdsl` or `dfdsl` on entities: without it the question is taken as one on tables, and an entity in it is refused with `schema_mixed`. `compile` asks the rules on tables; a rule on an entity is not in its SQL. Another value is `unknown_source_schema`. |
 
 Output: `content[0]` is the SQL (`text/plain`); `structuredContent.compiledSql` is the same string and
-`structuredContent.parameterPlan` lists `{name, type, bound, label?}`; `type` is empty for a bare `null`.
+`structuredContent.parameterPlan` lists `{name, type, bound, label?}`; `type` is empty for a bare `null`, and
+`{"value": null, "type": ""}` is taken as one.
 
 The SQL is written from the model that the plan was checked with. When the model changes in between and translate no longer has
 that one, the answer is the error `translator_unreachable`, and the call may come again.

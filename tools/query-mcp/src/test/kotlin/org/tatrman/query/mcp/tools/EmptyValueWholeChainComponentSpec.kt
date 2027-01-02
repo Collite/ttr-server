@@ -130,7 +130,7 @@ class EmptyValueWholeChainComponentSpec :
             val (type, value) = typed
             "a filter on $column that is left empty gives every row, and one with a value its own" {
                 val filter = "SELECT id FROM line WHERE {p} IS NULL OR $column = {p} ORDER BY id"
-                for (empty in listOf(JsonNull, declared(type, JsonNull))) {
+                for (empty in listOf(JsonNull, declared("", JsonNull), declared(type, JsonNull))) {
                     withClue("$empty") {
                         ask(filter, empty) shouldBe listOf("1", "2")
                         ask("SELECT id FROM line WHERE $column = {p} ORDER BY id", empty) shouldBe emptyList()
