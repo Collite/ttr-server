@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.slf4j.LoggerFactory
 import org.tatrman.docwh.pipeline.clients.StoreClient
 import org.tatrman.docwh.pipeline.dispatch.WorkItemDispatcher
+import org.tatrman.docwh.pipeline.errorNumber
+import org.tatrman.docwh.pipeline.keptWords
 import org.tatrman.docwh.pipeline.kinds.EmbedEngine
 import org.tatrman.docwh.pipeline.kinds.EmbedKind
 import org.tatrman.docwh.pipeline.manifest.Pack
@@ -500,11 +502,13 @@ class RunLifecycle(
         } catch (e: LifecycleException) {
             throw e
         } catch (e: Exception) {
+            val why = keptWords(e, errorNumber())
+            log.error("{}: the promotion of {} was interrupted ({})", jobId, what, why, e)
             val done = state.tx { job(jobId)!!.done }
             throw LifecycleException(
                 LifecycleException.Kind.UNAVAILABLE,
                 "job/promote-interrupted",
-                "$what: ${e.message?.lineSequence()?.first()} — $done of ${job.documents} documents promoted; " +
+                "$what: $why — $done of ${job.documents} documents promoted; " +
                     "PromoteJob again resumes here",
             )
         }

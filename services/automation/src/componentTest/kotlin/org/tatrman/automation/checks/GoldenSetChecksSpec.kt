@@ -18,8 +18,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tatrman.automation.bundle.ApprovalFps
 import org.tatrman.automation.bundle.ApprovalRecord
-import org.tatrman.automation.bundle.Fingerprints
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.checks.GoldenCases.HOLD
+import org.tatrman.automation.checks.GoldenCases.golden
+import org.tatrman.automation.checks.GoldenCases.thanks
+import org.tatrman.automation.checks.GoldenCases.wait
 import org.tatrman.automation.identity.Caller
 import org.tatrman.automation.identity.TestRealm
 import org.tatrman.automation.ledger.LedgerBundles
@@ -31,7 +34,6 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
-import kotlin.io.path.readText
 
 /** The golden set of an LLM call in a check: which is measured, what the check answers of it, and what is kept. */
 class GoldenSetChecksSpec :
@@ -56,9 +58,16 @@ class GoldenSetChecksSpec :
             start: Boolean = true,
             compared: Boolean = true,
             block: (CheckRig) -> Unit,
-        ) = CheckRig(main, changed, config = config, name = name, start = start, compared = compared).use {
+        ) = CheckRig(
+            main,
+            changed,
+            config = config,
+            name = name,
+            start = start,
+            compared = compared,
+            answering = { HOLD },
+        ).use {
             it.preview(maya)
-            it.gateway.answering = { HOLD }
             block(it)
         }
 
@@ -404,40 +413,5 @@ private const val WISH = "block_wish"
 private const val RECIPE = "release_comment_block"
 private const val WORKFLOW = "ask_kind"
 private const val SET = "tests/cases.yaml"
-private const val HOLD = """{"remark_type": "hold"}"""
 private const val MARKED = "PLEASE-WAIT-4711"
 private val NO_WISH = arrayOf(golden("one", "x", """{"rows": [{"wish": "unknown", "remark_type": "unknown"}]}"""))
-
-private fun golden(
-    name: String,
-    text: String,
-    result: String,
-) = JsonObject(
-    mapOf("name" to JsonPrimitive(name), "text" to JsonPrimitive(text), "result" to json(result)),
-)
-
-/** A remark that asks to wait, as the gateway of the rig says of each. */
-private fun wait(name: String) = golden(name, "please wait, $name", """{"rows": [$HOLD]}""")
-
-/** One that asks for nothing. */
-private fun thanks(name: String) = golden(name, "thank you, $name", """{"rows": [{"remark_type": "no_request"}]}""")
-
-private fun JsonObject.scores(): List<JsonObject> = getValue("scores").jsonArray.map { it.jsonObject }
-
-private fun JsonObject.right(): Int = getValue("right").jsonPrimitive.content.toInt()
-
-/** The checksum of the set in the bundle of [piece]. */
-private fun Path.sum(piece: String): String =
-    Fingerprints.sha256(resolve("automation/$piece/$piece.bundle/$SET").readText())
-
-/** The fingerprint of the LLM call [name], as [piece] uses it. */
-private fun Path.fingerprint(
-    name: String,
-    piece: String = RECIPE,
-): String =
-    json(resolve(WorkflowBundles.manifest(piece)).readText())
-        .getValue("uses")
-        .jsonArray
-        .map { it.jsonObject }
-        .single { it.text("kind") == CALL && it.text("name") == name }
-        .text("fingerprint")

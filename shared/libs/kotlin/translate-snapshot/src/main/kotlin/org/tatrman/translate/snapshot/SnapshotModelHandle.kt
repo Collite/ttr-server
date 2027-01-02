@@ -110,6 +110,13 @@ class SnapshotModelHandle(
                 .map { Lead(it.qname.withoutPackage(), null, placed = true) }
     }
 
+    /**
+     * Where a write to [table] leads when the model has a declaration of exactly this name, so one without a package:
+     * there, wherever it stands in the model. Null when it has none, and the write leads where a read does.
+     */
+    fun writeLeadOf(table: QualifiedName): Lead? =
+        tablesByQname[table.withoutPackage()]?.let { Lead(it.qname, it.physicalSchema, placed = false) }
+
     override fun columns(tableQname: QualifiedName): List<ModelColumn> =
         tablesByQname[tableQname]?.columns
             ?: placedTables[tableQname.name]?.takeIf { tableQname.schemaCode == SchemaCode.DB }?.columns

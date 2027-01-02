@@ -1,0 +1,10 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kte\305\231\303\255" char_end: 5 lemma: "kter\303\275" upos: "DET" xpos: "P4MP1----------" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "PronType" value: "Int,Rel" } dep_head: 5 dep_relation: "nsubj" }
+tokens { text: "jsou" char_start: 6 char_end: 10 lemma: "b\303\275t" upos: "AUX" xpos: "VB-P---3P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_head: 5 dep_relation: "cop" }
+tokens { text: "na\305\241i" char_start: 11 char_end: 15 lemma: "n\303\241\305\241" upos: "DET" xpos: "PSMP1-P1-------" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "Number[psor]" value: "Plur" } feats { key: "Person" value: "1" } feats { key: "Poss" value: "Yes" } feats { key: "PronType" value: "Prs" } dep_head: 5 dep_relation: "det" }
+tokens { text: "aktivn\303\255" char_start: 16 char_end: 23 lemma: "aktivn\303\255" upos: "ADJ" xpos: "AAMP1----1A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 5 dep_relation: "amod" }
+tokens { text: "z\303\241kazn\303\255ci" char_start: 24 char_end: 33 lemma: "z\303\241kazn\303\255k" upos: "NOUN" xpos: "NNMP1-----A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_relation: "root" }
+tokens { text: "?" char_start: 33 char_end: 34 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 5 dep_relation: "punct" }
+sentences { char_end: 34 }
+detected_language: "cs"

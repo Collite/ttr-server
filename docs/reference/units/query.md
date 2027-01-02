@@ -33,6 +33,30 @@ the named references of its executable plan, cached plans included: a reference 
 parameter must be sent as explicit NULL. Bind the bare name (`id`, not `{id}`). For SQL text, give the parameter names
 and types so translate can parse `{name}`. `Compile` reports an unbound reference instead of refusing it.
 
+**The type of an empty value.** A worker sends an empty value with a type, and PostgreSQL decides by it whether the value
+can stand beside a column. For an empty value without a type, query takes that of what stands beside the parameter in the
+plan:
+
+| Beside the parameter | The empty value is sent as |
+|---|---|
+| a text | `text` |
+| a whole number | `int` |
+| any other number | `decimal`, which cuts no digits |
+| a yes/no value | `bool` |
+| a date, a time or a timestamp | `timestamp`, which PostgreSQL takes for each of them |
+| two types, also two kinds of number, or nothing with a type | without a type, so as text |
+
+Give the type yourself in three kinds of question:
+
+- **An optional filter on a date,** `{p} IS NULL OR sold_on = {p}`. PostgreSQL ends with "could not determine data type"
+  otherwise.
+- **`COALESCE({p}, amount)`.** Nothing in it names a type, and the amounts come back as texts otherwise.
+- **One parameter beside two kinds of number,** `quantity = {p} OR amount = {p}`. PostgreSQL ends with "operator does not
+  exist" otherwise; `decimal` stands beside both.
+
+A type that the caller gives stays as it is. SQL Server gets `decimal` and `timestamp` as text and takes the type of the
+column. This holds for questions; the values of row writes and of procedure calls go on as they came.
+
 **Read scope.** `RunRequest.allowed_er_reads` limits `Run` and `Compile` to the listed entity qnames. Query checks the
 validated entity-level plan on every request, cache hits included; an undeclared read, or a plan that cannot be
 inspected, is refused `out-of-scope-read`. An empty list permits no model reads.
@@ -45,7 +69,11 @@ from. When the names within one question differ, query asks the question again f
 changes again, it refuses with `translator_unavailable` and "The model changed while the question was translated; ask
 again." This holds for `Run`, `Compile` and row writes, and always before anything is dispatched. The counter
 `query_model_changed_total` has the attribute `outcome`: `asked_again` or `refused`. A translate that names no model is
-not compared.
+not compared. Each call after the first one tells translate the model's name, so metadata is asked once for them all.
+
+The plan goes to dispatch with the name of the model that validate checked it with. When the model changes after that and
+translate no longer has the named one, the worker answers `translator_unavailable`. Nothing has been sent to the database, and query
+does not ask again by itself: the caller may ([a new model](translate.md#a-new-model)).
 
 **A message that is too large.** When translate or validate refuses a message for its size, or their answer is over query's own limit,
 the message of `detector_unavailable`, `translator_unavailable` or `validator_unavailable` is the gRPC library's own, as
@@ -55,6 +83,46 @@ again, so do not repeat it. Any other failure of these calls may pass.
 **When query itself runs out of memory.** Before anything has gone on to dispatch, the answer of `Run` and `Compile` is the message
 `query_unavailable`, "the query service ran out of memory": nothing has run, and a later try may pass. After that it is
 `query_failed`, which does not say whether anything has run, and for a procedure call a gRPC status, as for any unknown outcome.
+
+<a id="room-for-large-requests"></a>
+**Large requests have a share of the heap.** A `Run` or a `Compile` whose message has 256 KiB or more is counted before it is read,
+with 30 times its size: about what a write with many small columns takes. All of them that are under way may have
+`QUERY_LARGE_REQUESTS_HEAP_PERCENT` of the heap together, which with the chart's values is about 12 MiB of messages. The next one is not
+read and is answered at once with the message `query_unavailable`, "the query service is busy with other large requests and has no room
+for this one now; nothing has run". Send it again a little later.
+
+- **The room is free again when the work is done,** also where the caller has gone before that.
+- **A request that needs more than the whole share** is taken when no other large one is under way. When smaller large ones follow each
+  other without a gap, it can be refused each time: then send the largest at a time of its own, or give the service more memory.
+- **What is not counted:** a smaller request, the rows of an answer, and a large question that goes to `translate` directly.
+
+<a id="large-calls-at-the-same-time"></a>
+**Large calls at the same time.** Send at most four large reads at once, and send a large write again when it is
+[refused for want of room](#room-for-large-requests). **More than four large reads at once can use up the memory of a pod** of
+`worker-postgres`, `query` or `dispatch` and end it, and every call that is under way there fails with it. A later release changes the
+memory shares. Four large reads at once were all answered in the runs of the table below. A single one can still fail: in a later run one
+did, because `dispatch` had no room left for its buffers. Send such a read again. Of eight at once
+most fail, and mostly together: in eight tries seven of the eight were answered twice, six once, and one or none five times. After such
+a failure send fewer at a time. Of writes of 14 MB one is taken at a time, and the others are refused until it is done. Measured in two
+runs on a laptop, with one pod each of `query`, `dispatch` and `worker-postgres`, 1 GiB of memory and one CPU for each, and 33 percent
+of it for the heap of `dispatch`. A read had 9,999 rows and 33 MB, a write 9,999 rows, about 14 MB sent and 10 MB answered. A refused
+write was sent again for up to 120 seconds, after 0.2 seconds and then after twice as long each time without an end, as `automation` did
+it before. Now it waits [7.5 seconds at most](automation.md#the-verdict-table); with these waits the table was not measured:
+
+| At the same time | Answered |
+|---|---|
+| four reads, half of the tries beside one write | 32 of 32 |
+| eight reads, half of the tries beside one write | 24 of 64 |
+| one write beside four or eight reads | 8 of 8 |
+| four writes, with some reads beside them | 8 of 8, the last after 64 seconds |
+| eight writes, with some reads beside them | 10 of 16, the last after 115 seconds; the other six were refused each time |
+| the reads beside these four or eight writes | 36 of 36 |
+
+Five to seven reads at once, more pods and more memory were not measured. The failed reads had `worker_stream_failed` or `query_failed`.
+A write took 12 to 18 seconds once it was taken. None of the refused writes left a row.
+
+**The chart of `dispatch` gives its heap 40 percent, not the 33 of these runs.** In a run with the charts' values four reads at once were
+all answered.
 
 **Plan cache.** Caffeine LRU of the compiled plans of SQL questions over tables, keyed by the model's name as translate
 gives it, the SHA-256 of the source, the stated schema and the parameter names and types (not values). The first
@@ -172,6 +240,7 @@ in another namespace needs both in one entry. The policy takes effect where the 
 | `QUERY_SERVER_GRPC_BIND_ADDRESS` | empty (all interfaces) | gRPC bind address |
 | `QUERY_SERVER_GRPC_PROTECTED_INGRESS` | `false` | protected mode: needs bind `127.0.0.1`, reflection off, the Flight edge off, a loopback dispatch proxy and the HOCON `query.scoped-read` binding |
 | `GRPC_REFLECTION_ENABLED` | `false` | gRPC server reflection |
+| `QUERY_LARGE_REQUESTS_HEAP_PERCENT` | `75` | what the [large requests](#room-for-large-requests) under way may need together, in percent of the largest heap (1 to 100); the service does not start with another value |
 | `TRANSLATE_SERVER`, `TRANSLATE_SERVER_GRPC_PORT` | `translate`, `7276` | translate |
 | `TRANSLATE_DEADLINE_SECONDS` | `120` | translate deadline (room for a cold first parse) |
 | `VALIDATE_SERVER`, `VALIDATE_SERVER_GRPC_PORT` | `validate`, `7286` | validate |

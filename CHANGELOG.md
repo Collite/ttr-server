@@ -20,6 +20,66 @@ outside this repo could notice is in.
   begins with `The server is lost`, and Kubernetes starts the container again. A stop by signal keeps its code 143, a failed start its 1 and
   the end of memory in `automation` its 3. The library
   `org.tatrman:ktor-configurator` has the function for it, `serveUntilStopped()`. More in the [reference](docs/reference/libraries.md#exit-codes).
+- **`resolver`: a value label is found in another case, under the entity that the question names.** „Kolik stížností na kvalitu
+  máme?“ now meets the complaint type `Kvalita`, and „ztracených zákazníků“ the customer's status `Ztracený`; the words stayed open,
+  and the count was of everything. Labels of several words are found as they are written („faktur po splatnosti“). `neúspěšných` never
+  meets `Úspěšný`, and `aktivnějších` never `Aktivní`. **After the update** a label's text that two attributes of the entity
+  have is asked about, where the word was left open until now. **And under a negated verb no value label is bound any more**,
+  as written neither: in „Kolik stížností na doručení nemáme?“ the word `doručení` stays open, where it was taken for the complaints
+  that are about delivery. The same holds for what a question excludes („bez“, „kromě“, „mimo“, „vyjma“, „s výjimkou“, „až na“, „ne“), for what
+  it groups by („podle doručení“) and for `jiné` before a noun. The words are in `frame-roles.conf`; a copy of your own without the
+  new lists keeps ours. `resolve.gate` is unchanged and still confirms such a label when a caller hands the word back. Not found yet: a label of several words in another case, one with a word in it that is a name of its own, as
+  `prodejny` in „vlastní prodejny“, and an adjective whose label is not masculine („otevřených faktur“). No setting and no change of the model. More in the
+  [overview](docs/overview/resolver-slots-and-equivalence.md#a-word-is-looked-up-among-the-value-labels-of-its-entity).
+- **`translate`: some questions gave wrong rows without an error until now.** The SQL is written by `ttr-translator` 0.18.0. **Look at reports that
+  were made with questions like these:**
+  - **An optional filter that was left empty** gave no row: `{p} IS NULL OR quantity = {p}`. It gives every row.
+  - **A whole number beside a number with decimals** lost the decimals: `CASE WHEN quantity > 5 THEN quantity ELSE 4.7 END` gave 4 for 4.7. The
+    same goes for `COALESCE`, `GREATEST`, `LEAST` and `UNION ALL`, and for a limit such as `quantity * 0.1 < 0.47`, which was asked as `< 0.4`.
+  - **A sort by a name that two columns have** was by the other one, and with a `LIMIT` other rows came: `SELECT id, price / quantity AS price FROM
+    sales ORDER BY price / quantity DESC LIMIT 3`.
+  - **A check of a cast for an empty value** was lost: `COALESCE(CAST(x AS FLOAT), 0)` stayed empty, and gives 0.
+
+  A decimal in an answer can have up to 38 digits, where it had 19, and `CAST(amount AS DECIMAL(24, 4))` no longer ends with "numeric field overflow"
+  for a large amount. All of it is in the [translator's changelog](https://github.com/Collite/ttr-core/blob/translator/v0.18.0/CHANGELOG.md).
+  **Still wrong, as in earlier versions:**
+  - **An exact amount beside something else is computed as a `float`** and keeps about 15 digits: `COALESCE(amount, 0)`, `SUM(COALESCE(amount, 0))`,
+    `GREATEST(amount, quantity)`, `CASE … THEN amount ELSE quantity END`, and a `UNION ALL` of the two. `SUM(COALESCE(amount, 0))` can differ from
+    `SUM(amount)` in the last digits, so a check of two sums can fail. **On PostgreSQL write `SUM(CASE WHEN amount IS NULL THEN 0 ELSE amount END)`
+    in place of `SUM(COALESCE(amount, 0))`.** In `CASE … THEN CAST(amount AS DECIMAL(24, 4)) ELSE amount END` an amount with more than 15 digits
+    before the point was an error; now it comes rounded to about 15 digits.
+  - **An average of whole numbers over a window** on PostgreSQL, `AVG(quantity) OVER (…)`, is cut to a whole number. Write
+    `AVG(CAST(quantity AS FLOAT)) OVER (…)`.
+
+  **Update in this order, in one sitting:** `query`, every pod of `translate`, `worker-postgres`, `query-mcp`, `metadata`. Then send `POST /refresh` to
+  each pod of `query` or restart it, for it keeps the old SQL's plans for up to 60 minutes. With the new `worker-postgres` beside the old
+  `translate`, or the other way round, a question with an empty date or decimal can end with an error. **Back:** `query-mcp` first, then
+  `worker-postgres`, then `translate`, and the plans again.
+- **`query`, `query-mcp`: an empty value without a type gets that of the column beside it.** A bare `null` in the `parameters` of the tools `query` and
+  `compile` was sent as a text, so PostgreSQL refused it beside a number, a date or a `boolean`. Now `query` reads the type from the plan. It takes
+  `decimal` for every number that is not whole, for an empty `float` beside an exact number makes PostgreSQL round that number to about 15 digits.
+  - **Declare the type of a date in an optional filter,** `{p} IS NULL OR sold_on = {p}`: it ends with an error otherwise, as until now.
+  - **Declare it in `COALESCE({p}, amount)`,** where nothing names one: the amounts come back as texts otherwise. Until now they were empty. A sum
+    of them, `SUM(COALESCE({p}, amount))`, ends with an error for an amount with more than 19 digits before the point.
+  - **Declare it for a parameter beside a whole number and a decimal,** `quantity = {p} OR amount = {p}`; `decimal` stands beside both.
+  - **On SQL Server** an empty whole number is sent as a `bigint`, so a column such as `CASE WHEN {p} IS NOT NULL THEN {p} ELSE quantity END` is a
+    `bigint` where it was an `int`. The values are the same.
+  - In the answer of `compile` the `type` of a bare `null` is empty, where it was `text`.
+
+  It needs the new `translate` and `worker-postgres`. More in the [reference](docs/reference/units/query.md#behaviour).
+- **`worker-postgres`: an empty parameter of any type can stand beside a column of its type.** The worker knew `int`, `float`, `bool` and
+  `datetime` and sent every other empty value as text. So a filter with an empty `date`, `timestamp`, `decimal`, `numeric`, `integer`, `bigint`,
+  `long`, `double`, `real` or `boolean` ended with "operator does not exist", and the names in capitals did too. **After the update** an empty
+  number or `boolean` of these names beside a column of **texts** ends with that error, as one with a value does already; it found no rows
+  until now. Declare such a parameter `text`. An empty number or `boolean` where a date is expected, `CAST({day} AS date)` or
+  `COALESCE(sold_on, {day})`, ends with "cannot cast type bigint to date" or a like error: declare it `date`. And `SELECT {share} AS share`
+  with an empty number or `boolean` gives a column of numbers or of yes/no values; it was a column of texts. An empty `float`, `double` or `real`
+  goes as a `numeric`: in `COALESCE({p}, amount)` an empty `float` cut an exact amount to about 15 digits. More in the [reference](docs/reference/units/worker-postgres.md#interfaces).
+- **`validate`: a collation, a type or a table hint in a question has to be a plain name.** Another one is refused with `name_not_plain`,
+  and the message says which of the three it is. A collation may have letters, digits and `_`. **After the update** these are refused too:
+  in `CONVERT` and `TRY_CONVERT` a type of your own, and a style that is not a written number; in `WITH (…)` a comment, an index name with
+  signs other than A to Z, digits and `_` that is not in brackets, and two hints without a comma between them when one of them has options.
+  More in the [reference](docs/reference/units/validate.md).
 - **`metadata`: the warnings of the strict report are in the log and in the issues of `/status`.** They were dropped, so nobody was told of a
   name that one text defines twice, which is to become an error in a later version. The model is served as before. **After the update**
   look in the log for `will be an error in a later version` and correct what those lines name: that version refuses such a model. With
@@ -39,6 +99,20 @@ outside this repo could notice is in.
   texts go to a model that an approved call asks already, and to another one only when the check names the call. New settings:
   `checks.maxScoreCases`, `checks.scoreTimeout` and `checks.scorePerMinute`. More in the
   [reference](docs/reference/units/automation.md#the-golden-set-of-an-llm-call).
+- **`automation`: a check can measure LLM calls beside what has changed.** `POST /automation/checks` takes `measure` in place of `pieces`:
+  `[{"llmCall": "order_remark_type", "model": "small-7"}]`. The golden sets of these calls are measured too, changed or not, and their
+  texts may go to the model that is named, approved or not. What a finished check has measured of them is not sent again: the score
+  has `checkId`, the check that it is from. So the first change of a new installation can have the score that an approval needs without
+  naming all its pieces. More in the [reference](docs/reference/units/automation.md#a-check-of-golden-cases).
+- **`automation`: a change can be approved on its preview, before it is merged.** `POST /automation/approvals` approves a piece as `main` or a preview
+  serves it, when the check of its golden cases has passed; `GET /automation/approvals/needed` says what a slot has without an approval, with the
+  check and the scores of each piece and whether an approval of it was withdrawn; `GET /automation/approvals` who approved what, and `POST
+  /automation/approvals/{id}/withdraw` takes one back. Both writes are for people with a role in the new setting `ops.approveRoles`
+  (`AUTOMATION_OPS_APPROVE_ROLES`), which is empty: nobody may until you set it. The descriptor says in `pieces` whether each piece is approved. **An
+  approval now stays with its fingerprint:** a new one no longer supersedes the earlier ones, by the development route neither, so a text that is put
+  back runs at once, and **what must never run again has to be withdrawn**. What an earlier version superseded stays so. In the view `approvals`
+  several rows of one object can be `approved`, and `status` can be `withdrawn`: look at what reads it. **Update with all replicas stopped
+  (`Recreate`)**: a replica of an older version would still supersede. More in the [reference](docs/reference/units/automation.md#an-approval).
 - **`translate`, `validate`, `metadata`: a binding may write the package and the kind of what it names,** as in `shop.er.entity.sale` and
   `shop.db.dbo.table.t_sale`. With a kind the table was not found; with a package, an attribute over an expression made every query of its
   entity fail, and `indexed_only` missed the column. A filter over a view works with a package too.
@@ -56,6 +130,23 @@ outside this repo could notice is in.
   not there is not called back, and the refresh warns. Let the addresses through where a network policy limits what leaves the pod.
   Runs that end on an older version are not sent, nor is one that began there with such an address or without that `correlation`. More in
   the [reference](docs/reference/units/automation.md#the-callback).
+- **`translate`: a question in TransDSL or in the DataFrame DSL goes through the same steps as one in SQL.** This holds from the version
+  after 0.12.0.
+  **A TransDSL question over several tables can give fewer rows.** Its tables are joined by the one foreign key between them, as
+  `FROM paper, salary` in SQL is: with these two in `core` and `amount > 100` as the `filter` the answer had every paper beside every such
+  salary, and now it has each paper beside its own. Without a foreign key the rows stay, and the answer has the warning `JOIN_NO_RELATION`,
+  which is new for these questions; with several it is `JOIN_AMBIGUOUS_RELATIONS`. A question on entities was joined by the model already.
+  - Such a question that is stated on tables and reads an entity, by itself or through a stored query, is refused with `schema_mixed`:
+    state the schema `er`. [query-mcp](docs/reference/units/query-mcp.md)'s `compile` takes a question without `source_schema` as one on
+    tables.
+  - Where a rule has a `mask` it is answered, so there is no need any more to ask in SQL. A rule on the rows of an entity holds in an
+    entity that is made from it by a stored query, as for SQL.
+  - A stored query in TransDSL or in the DataFrame DSL that reads another stored query is refused with `schema_mixed` in a question on
+    tables. Write it in SQL.
+  - A plan inside such a question is taken without `expanded_from`, as `query` takes a plan that a caller sends.
+  - An unknown table, column or function is refused with `rel_node_schema_resolution_failed`, before the question reaches a worker.
+  - These are the codes of `translate` and of `compile`. `query` says `translator_rejected` for both, with the same text.
+  - More in the [reference](docs/reference/units/translate.md).
 - **`validate`: a column rule holds where the table is read.** With `mask` a filter, a join, a sort, a group and an aggregate go by the
   rule's value, as the answer does; without a `mask-value` it is a NULL of the column's type. The page now also says what `deny` does to
   the other columns of a table, and what a rule on a column of an entity does not cover.
@@ -66,6 +157,17 @@ outside this repo could notice is in.
   **Update `validate` before `translate`, or both together:** a caller under a rule is refused a plan with a part that `validate` does not
   know, with the same new code. More in the [reference](docs/reference/units/validate.md#column-rules).
 - **`query`: a plan that a caller sends is taken without `expanded_from`.** That field is `translate`'s to set.
+- **`query`: large requests that come at the same time are taken as far as the heap has room for them.** A `Run` or a `Compile` of 256 KiB or
+  more that finds no room is not read and is answered at once with `query_unavailable`: nothing has run, and it can be sent again.
+  `automation` does so by itself for the writes of a step. New setting: `QUERY_LARGE_REQUESTS_HEAP_PERCENT` (75), what they may need
+  together, in percent of the heap; with the chart's values it is about 12 MiB of messages. More in the
+  [reference](docs/reference/units/query.md#room-for-large-requests).
+- **`automation`: a `decide` that sends its verdicts again waits 7.5 seconds at most.** Each wait was twice as long as the one before,
+  without an end: a write that `query` had no room for could wait 51 seconds while the room was free. Now the waits grow up to 5 seconds,
+  and each is up to half as long again, by chance, so steps that were refused together do not come back together. The same holds for a
+  read of a `decide` that has no token yet. A query step and the call of a procedure get only the part by chance, for there `retry` ends
+  the sending. **A database that is away is asked more often:** every 5 to 7.5 seconds by each step that waits. More in the
+  [reference](docs/reference/units/automation.md#the-verdict-table).
 - **`translate`, `metadata`: on PostgreSQL a table is written with the schema that the model binds it to.** Such a table no longer has
   to be on the connection's search path. A view of the model (`def view`) is still written by its name alone, so keep its schema on the
   search path. A table whose schema is not bound keeps its bare name. **Before the update,** and update `translate`, `metadata` and
@@ -94,6 +196,17 @@ outside this repo could notice is in.
     with many callers give it another one.
   - **Update `worker-postgres` and `worker-mssql` before `translate`.** For an older worker `translate` asks `metadata` for each row of a
     write: the statements of 9,999 rows then take 2 seconds and not 1.
+- **`translate` writes the SQL of a question from the model that the question was compiled with, and asks `metadata` less often.** More in
+  the [reference](docs/reference/units/translate.md#a-new-model). What an operator can notice:
+  - **`metadata` is asked once for the translation of a question,** or twice where no rule on tables is loaded. While
+    every call asked, as the entry above on the new model says, it was two to four times.
+    The translation of a question is 0.1 to 0.7 ms shorter than then, and with ten callers at once one replica translates 5 to 12 % more
+    questions in a second (on a laptop, without a network).
+  - **A question can be refused with `translator_unavailable` when the model changes while the question is on its way.** Nothing has been
+    sent to the database, and it may come again. While `metadata` itself is updated this can last some seconds.
+  - **Run `validate` and `translate` of one release.** Until they are, `translate` can take the current model, and its log says so.
+  - **New fields:** `checked_model` in `ValidateResponse`, `DispatchRequest`, `ExecuteRequest` and `UnparseRequest`, and
+    `model_identity` in `ParseRequest`. A client that calls `validate` and `translate` itself should hand `checked_model` on.
 - **`validate`: a rule for a schema holds for every schema of the database that the model binds its tables to.** A caller under it
   gets `relation_undecided` for a relation of another schema that leads there. More in the
   [reference](docs/reference/units/validate.md#the-schema-of-a-rule-in-the-database).
@@ -198,6 +311,27 @@ outside this repo could notice is in.
   Three settings that only such runs read are gone too: `budgets.detailLimit`, `worldZones` (`AUTOMATION_WORLD_ZONES`) and
   `engine.clientId` (`AUTOMATION_ENGINE_CLIENT_ID`, in the chart's values as well). A deployment that still sets them starts as before,
   and they have no effect. No table changes.
+- **`automation`, `metadata`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.7.** Bundles that 0.23.4 compiled still load,
+  but for what stands below. **Before the update look at the bindings of your model, and at the `review` of its deployments:**
+  - **A target in quotes,** such as `target: { column: "db.dbo.customer.email" }`, **is found now.** A column, a view or a query in quotes
+    was lost without a word. So was a table, unless it stood in a `def er2db_entity` and was written in full, `"db.dbo.customer"`. In
+    canonical YAML a plain text after `column:` is one in quotes, and `ref:` is not. So a query can answer more than before. **A rule that
+    closes a column has to name this one too: look at your rules first.** An operation whose query reads a binding that was lost has
+    another fingerprint, and a new commit with its workflow is `422 bundle-invalid` until the workflow is compiled and approved again. A
+    recipe and a shared query that read one still load, and need a new approval after their next build.
+  - **A target in quotes that is no name,** such as `"db.dbo.customer.e mail"`, is an error. `metadata` does not take such a model, unless
+    `METADATA_STRICT_SWAP` is `false`: a refresh keeps the one before, and after a start the service is not ready. `automation` warns
+    where the binding stands in `model/`. In `automation/` or in a file with a world it refuses the commit with `422 bundle-invalid`,
+    and after a start it serves nothing until a corrected commit is there. A new commit is refused too where the query of a
+    workflow's operation reads the binding. **Correct it while the older version still runs.**
+  - **A target with a package that is not the package of the table, view or query:** a commit with a workflow whose operation reads the
+    entity is `422 bundle-invalid` until the binding is corrected. Before, the package was passed over.
+  - **A parameter that two packages define, where the `review` of a deployment names it,** is an error, also with the same value in both.
+    `automation` refuses the commit with `422 bundle-invalid`, and after a start it serves nothing until a corrected commit is there.
+    `metadata` does not take such a model either. **Give one of the two another name while the older version still runs.**
+
+  Where two packages of a model define a table, an entity or a query of one name, the model has one of the two, as before. `metadata`
+  now warns of it and names both.
 - **`automation`, `metadata`: models are read with `tatrman-grammar` and `ttr-metadata` 0.23.4.** Bundles that 0.23.3 compiled still load,
   with one exception. If a binding, a relation or a foreign key of your model names something with a package of several parts, such as
   `shop.model.db.dbo.orders`, an operation whose query reads it has another fingerprint, and a new commit with its workflow is
@@ -210,6 +344,9 @@ outside this repo could notice is in.
     package stands in `automation/` or in a file with a world. Give that part another name.
   - **A parameter of a `def template_list` that is not `int`, `decimal`, `date`, `timestamp` or `bool`.** `metadata` does not take such
     a model either, and `automation` refuses the commit.
+
+  Repair both while the older version of `automation` still runs: at its start the new one reads the served commit again, and with one of the
+  two errors it serves nothing.
 - **`automation`: the model is read with compiler library 0.23.3, and workflows are compiled again for it.** The fingerprint of an operation
   covers what it names: the columns of its schemas, the text of its query, and what the entities of that query are bound to. A new
   commit whose workflows call such an operation, compiled by 0.23.2 or before, is `422 bundle-invalid`. **Before the update compile every
@@ -249,8 +386,9 @@ outside this repo could notice is in.
   (`jvm.mallocArenas`). Before, the heap was a quarter of the limit, and steps with about 10,000 wide rows ran out of memory in `query`.
   Limit (1Gi) and request (512Mi) stay. **An estate that sets its own memory limit for one of them keeps it, and the heap gets the new
   share of that one:** below 1Gi set a share of your own, because what is outside the heap does not shrink with the limit. The pods hold
-  more than before under large steps and after them. Many large steps at once can now end the pod of `query` or `worker-postgres`, and not
-  only the one call, because the heap and the buffers outside it can together reach the limit; it did not happen in our runs.
+  more than before under large steps and after them. Many large steps at once can now end the pod of `query`, `dispatch` or
+  `worker-postgres`, and not only the one call, because the heap and the buffers outside it can together reach the limit. **Keep to four
+  large reads at once;** a later release changes the shares.
   A share that an estate gives in `JAVA_TOOL_OPTIONS` no longer counts, because the chart's own comes later; an `-Xmx` there still does.
   More in the reference: [The size of a message](docs/reference/units/automation.md#the-size-of-a-message).
 - **Charts of the services: `jvm.maxRamPercentage` and `jvm.mallocArenas`.** Any service on the JVM can be given the heap's share of its
@@ -294,6 +432,15 @@ outside this repo could notice is in.
   values. Both lines have the correlation id. A failed row write of `worker-postgres` has the same two lines. The caller gets
   the message and the receipt as before. More in the reference:
   [worker-postgres](docs/reference/units/worker-postgres.md), [worker-mssql](docs/reference/units/worker-mssql.md).
+- **`worker-postgres`: one statement per question, always in a read-only transaction.** This holds on every connection; before, a
+  connection with `read-only = true` ran its questions without a transaction. A question with more than one statement is
+  answered with `more_than_one_statement`, and none of them runs. What a question sets for its session does not stay for the
+  next one. A question costs one more round trip to the database, its rollback. Row writes and stored procedures are as before.
+  **Before you update, look at the connections that have a `jdbc-url` of their own,** also at one that comes from a secret. With
+  `readOnlyMode=ignore` or `preferQueryMode=simple` in it the worker answers every question on that connection with
+  `connection_not_for_questions`, and the message names the setting. Take the setting out. Look also for functions that write
+  to a table, and for `nextval`, called by a question itself or through a view: PostgreSQL now refuses them on a connection with
+  `read-only = true` too, where they could succeed before. More in the [reference](docs/reference/units/worker-postgres.md).
 - **`worker-postgres`, `worker-mssql`: for a statement over 65,536 characters, which a receipt leaves out, the log at DEBUG has its length
   and the correlation id.**
 - **`query`: the warning for a receipt that could not be written has the correlation id, the error's class and the SQLSTATE.** The
@@ -824,6 +971,10 @@ outside this repo could notice is in.
     while a workflow step is in flight.
   - A staging store set through `extraEnv` or `configFragment` keeps working with one replica.
 
+- **`worker-docproc`: a run that ends with an unexpected error keeps a fixed sentence and a number.** The run keeps the
+  class of the error, the sentence and the number. The worker's log has one line with the same number and the details.
+  The worker's own codes, and an answer that docwh-store gave, are kept as they were. A load that ends with one of the
+  worker's own codes keeps that code now, where only the class stood. Errors that are stored already do not change.
 - **`docwh-pipeline`: an abort stops a job's queued steps.** Before, `AbortJob` only marked the job, and what was queued
   still ran and cost. Now every step no worker holds is cancelled (`STEP_FAILED`, `job/aborted`) and its message
   removed. A step a worker holds runs to its end; nothing starts after it. The job's `detail` gives both counts. An
@@ -839,6 +990,11 @@ outside this repo could notice is in.
   reports its tokens, model and cost, so `pipeline_run_cost_usd{family="compile"}` is no longer empty. An
   answer cut at the cap has the new status `degraded (output cap)` in the run's artefact, beside `degraded`.
 
+- **`docwh-pipeline`: an unexpected error is answered and stored as a fixed sentence and a number.** This holds for the
+  answers of its HTTP and gRPC interfaces and for the error that a run or a step keeps. The service's log has one line with
+  the same number and the details. The service's own refusals, and a refusal of docwh-store with its code, are kept as
+  they were. Of any other answer of docwh-store or the LLM gateway the request and the status are kept. Errors that are
+  stored already do not change.
 - **`docwh-pipeline`: a job's estimate says what it leaves out.** `cost_estimate_usd` counts a step that the promotion
   runs again twice. The job's `detail` names the families without a limit and gives the sum with every retry used. The
   `estimate` in the answer of a withdrawal has the same text as `detail`.

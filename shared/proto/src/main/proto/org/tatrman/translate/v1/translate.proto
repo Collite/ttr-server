@@ -113,7 +113,11 @@ message ParseRequest {
   // body reads. Applies to a `target_schema = ER` parse; otherwise a no-op. Default false: today's plan.
   bool expand_logical_bodies = 6;
 
-  reserved 7 to 9;
+  // The `model_identity` of an earlier answer to the same question. While this server serves that model, metadata is
+  // not asked for this call; otherwise the call goes as without it. It is no condition: compare the answer's own
+  // `model_identity`. Empty: the current model.
+  string model_identity = 7;
+  reserved 8 to 9;
 }
 
 message ParseResponse {
@@ -150,7 +154,12 @@ message UnparseRequest {
   // one write come from one model. Metadata is asked no more for it. Refused with gRPC UNAVAILABLE when that model
   // is no longer the current one. Empty: the current model.
   string model_name = 6;
-  reserved 7 to 10;
+
+  // The model that the plan was checked with: ValidateResponse.checked_model, as it is. The SQL is written from that
+  // model, and metadata is not asked while this server serves it. Refused with gRPC UNAVAILABLE when that model is
+  // not the current one. Empty, or in a form that this server does not know: the current model, whichever it is.
+  string checked_model = 7;
+  reserved 8 to 10;
 }
 
 message UnparseResponse {

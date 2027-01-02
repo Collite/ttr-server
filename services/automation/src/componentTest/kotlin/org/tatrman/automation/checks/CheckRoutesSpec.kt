@@ -38,6 +38,9 @@ import org.tatrman.automation.api.checkRoutes
 import org.tatrman.automation.api.installAutomationErrors
 import org.tatrman.automation.api.installRequestErrors
 import org.tatrman.automation.bundle.WorkflowBundles
+import org.tatrman.automation.checks.GoldenCases.fits
+import org.tatrman.automation.checks.GoldenCases.line
+import org.tatrman.automation.checks.GoldenCases.released
 import org.tatrman.automation.identity.AUTOMATION_AUTH
 import org.tatrman.automation.identity.AutomationBearerProvider
 import org.tatrman.automation.identity.Caller
@@ -116,7 +119,7 @@ class CheckRoutesSpec :
                 }
                 routing {
                     authenticate(AUTOMATION_AUTH) {
-                        checkRoutes(checks, roles, RoleGate({ replica.bundles.served }, verifier))
+                        checkRoutes(checks, roles, roles, RoleGate({ replica.bundles.served }, verifier))
                     }
                 }
             }
@@ -257,6 +260,50 @@ class CheckRoutesSpec :
                         return own.putIfAbsent(path, bytes)
                     }
                 }
+        }
+
+        "what to measure is a list of pairs, a call and its model, and does not go with pieces" {
+            fun measure(list: String) = """{"slot": "main", "measure": $list}"""
+
+            fun entry(
+                call: String,
+                model: String = "typing-small",
+            ) = """{"llmCall": "$call", "model": "$model"}"""
+            val good = entry("order_remark_type")
+            rig { rig ->
+                rig.over { post, _ ->
+                    for (body in listOf(
+                        measure("[]"),
+                        measure(good),
+                        measure("""["llm_call:order_remark_type"]"""),
+                        measure("""[{"llmCall": "order_remark_type"}]"""),
+                        measure("""[{"model": "typing-small"}]"""),
+                        measure("""[{"llmCall": "order_remark_type", "model": 1}]"""),
+                        measure("""[{"llmCall": "order_remark_type", "model": "typing-small", "modell": "x"}]"""),
+                        measure("[${entry("")}]"),
+                        measure("[${entry("order_remark_type", " ")}]"),
+                        measure("[${entry("order_remark_type", "typing\\u0000")}]"),
+                        """{"slot": "main", "pieces": ["recipe:line_fits"], "measure": [$good]}""",
+                    )) {
+                        withClue(body) {
+                            post(pipeline, body).let { it.status to it.code shouldBe (400 to "bad-request") }
+                        }
+                    }
+                    post(pipeline, measure("[$good, ${entry("nobody")}]")).let {
+                        it.status to it.code shouldBe (404 to "piece_unknown")
+                        it.text shouldContain "nobody"
+                    }
+                    // Left out, as `pieces` can be.
+                    val none = post(pipeline, measure("null"))
+                    none.status shouldBe 202
+                    rig.done(UUID.fromString(none.json.text("checkId")))
+                    val asked = post(pipeline, measure("[$good]"))
+                    asked.status shouldBe 202
+                    // The call has no golden set here.
+                    rig.done(UUID.fromString(asked.json.text("checkId"))).getValue("withoutCases").jsonArray shouldBe
+                        listOf(JsonPrimitive("llm_call:order_remark_type"))
+                }
+            }
         }
 
         "the same question again while the check runs is the same check; another one is told which one runs" {
@@ -536,24 +583,6 @@ private const val ASKED = """{"slot": "${CheckRig.SLOT}"}"""
 
 private fun blocks() = PartsDoor(listOf("block_id", "order_number", "state") to listOf(listOf(7L, 10L, "active")))
 
-/** One line, which is short. */
-private fun fits(name: String): JsonObject =
-    goldenCase(
-        name,
-        """{"recipe": "line_fits", "key": {}}""",
-        """{"decide": {"reads": {$LINES}}}""",
-        """{"status": "done", "decisions": [{"step": "decide", "candidate": {"line_id": 1}, "route": "short"}]}""",
-    )
-
-/** The same line decided by a workflow, with the route that is expected. */
-private fun line(route: String): JsonObject =
-    goldenCase(
-        "a line",
-        """{"workflow": "decide_line", "key": {"line": 1}}""",
-        """{"verdict": {"reads": {$LINES}}}""",
-        """{"status": "done", "decisions": [{"step": "verdict", "candidate": {"line_id": 1}, "route": "$route"}]}""",
-    )
-
 /** A loop, whose only round fails: its set is staged, so that a store can hold it. */
 private fun loops(
     result: String = """{"status": "failed", "rounds": [{"step": "per_block", "round": 0, "outcome": "failed"}]}""",
@@ -564,18 +593,6 @@ private fun loops(
         """{"blocks": {"rows": [{"block_id": 5, "block_type": "credit"}]}}""",
         result,
     )
-
-private fun released(status: String = "done"): JsonObject =
-    goldenCase(
-        "released",
-        """{"workflow": "write_release", "key": {"block": 7}}""",
-        """{"release": {"outcome": "Returned", "code": 0, "outs": {}}}""",
-        """{"status": "$status"}""",
-    )
-
-/** The two reads of `line_fits`, by their names, for one line. */
-private const val LINES =
-    """"p_928e114d": [{"line_id": 1, "quantity": 5, "item": 1}], "p_6a0e5d27": [{"line_id": 1, "low": 6, "high": 9}]"""
 
 /** The Studio asks on behalf of its user. */
 private val WORLD =

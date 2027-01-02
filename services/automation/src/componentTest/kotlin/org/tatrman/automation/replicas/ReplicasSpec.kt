@@ -122,13 +122,13 @@ class ReplicasSpec :
 
         "a replica is killed with a write in flight: the other takes the run up and seals it" {
             Replica("r0", dir, realm).use { a ->
+                a.ready()
+                val run = a.request("killed")
+                await("the write is in flight") { a.entered(run).takeIf { it } }
+                // Not before: any replica that works may take a new run.
                 Replica("r1", dir, realm).use { b ->
-                    b.open()
-                    a.ready()
-                    val run = a.request("killed")
-                    await("the write is in flight") { a.entered(run).takeIf { it } }
+                    b.ready().open()
                     a.kill()
-                    b.ready()
                     val result = b.sealed(run, Duration.ofSeconds(60))
                     result.text("status") shouldBe "done"
                     val effect =
@@ -205,13 +205,14 @@ class ReplicasSpec :
                 return json(answer.body())
             }
             Replica("r0", dir, realm, settings).use { a ->
+                a.ready()
+                a.get("/automation/pause", operator).statusCode() shouldBe 403
+                // One write is in flight on the first replica's one thread, and its queue has the other runs.
+                val runs = (1..4).map { a.request("paused-$it") }
+                val inFlight = await("a write is in flight") { runs.singleOrNull(a::entered) }
+                // Not before: any replica that works may take a new run.
                 Replica("r1", dir, realm, settings).use { b ->
-                    listOf(a, b).forEach { it.ready() }
-                    a.get("/automation/pause", operator).statusCode() shouldBe 403
-                    // One write is in flight on the first replica's one thread, and its queue has the other runs.
-                    val runs = (1..4).map { a.request("paused-$it") }
-                    val inFlight = await("a write is in flight") { runs.singleOrNull(a::entered) }
-
+                    b.ready()
                     val path = "/automation/runs/$inFlight/protocol"
                     val protocol = { a.get(path, operator).statusCode() }
                     val before = protocol()

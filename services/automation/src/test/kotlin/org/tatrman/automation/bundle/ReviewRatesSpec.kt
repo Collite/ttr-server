@@ -7,6 +7,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
@@ -64,8 +65,14 @@ class ReviewRatesSpec :
                 }
         }
 
-        "two parameters of one name are one when they have the same text, and else the two files are named" {
-            rates(WorkflowBundles.load(commit("release: share", "0.05", "0.05"))) shouldBe mapOf("release" to "0.05")
+        "a parameter that two packages define refuses the commit, also with one value and one taken in before" {
+            val several = "which several packages define: hartland.automation.rates0, hartland.automation.rates1"
+            val same = commit("release: share", "0.05", "0.05")
+            refused(same).single() shouldEndWith several
+            shouldThrow<BundleInvalidException> {
+                WorkflowBundles.loader().load(WorkflowBundles.checkout(same), BundleKind.SERVED, stored = true)
+            }.diagnostics.single() shouldEndWith several
+            // With two values the two files are named beside it.
             for (other in listOf("0.1", "0.050", "\"0.05\"")) {
                 withClue(other) {
                     refused(commit("release: share", "0.05", other)) shouldContain

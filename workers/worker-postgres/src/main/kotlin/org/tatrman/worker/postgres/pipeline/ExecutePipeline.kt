@@ -38,12 +38,15 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import org.apache.arrow.memory.RootAllocator
+import org.postgresql.PGStatement
 import org.slf4j.LoggerFactory
 import org.tatrman.worker.postgres.arrow.ArrowIpcSerializer
 import org.tatrman.worker.postgres.arrow.PostgresArrowTypeMapper
 import org.tatrman.worker.postgres.arrow.ResultSetToArrow
 import org.tatrman.worker.postgres.client.TranslatorClient
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.QuestionRefused
+import org.tatrman.worker.postgres.connection.beginQuestion
 import org.tatrman.worker.postgres.connection.commitSeen
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -86,22 +89,43 @@ internal fun parseTimestampParam(iso: String): Timestamp {
 }
 
 /**
+ * The JDBC type that an empty value of a parameter declared [surface] is sent with. PostgreSQL decides by it whether the
+ * value can be compared with the column beside it.
+ *
+ * The names are the translator's (`SurfaceTypeMapping.TABLE`), in small letters or in capitals. Any other name is text.
+ *
+ * Every number that is not whole goes as a `NUMERIC`. query-mcp says `float` for a decimal too, and an empty `float8`
+ * beside a `numeric` column makes PostgreSQL answer with a `float8`, which cuts digits. An empty `numeric` beside a
+ * `float8` column changes nothing.
+ *
+ * For `TIMESTAMP` the driver names no type, and PostgreSQL takes that of the column beside it. So a date goes with a
+ * `date`, a `timestamp` and a `timestamptz`, and with a column that holds its dates as text.
+ */
+private fun typeOfEmpty(surface: String): Int =
+    when (surface.lowercase()) {
+        "int", "integer", "bigint", "long" -> Types.BIGINT
+        "float", "double", "real", "decimal", "numeric" -> Types.NUMERIC
+        "bool", "boolean" -> Types.BOOLEAN
+        "date", "timestamp", "datetime" -> Types.TIMESTAMP
+        else -> Types.VARCHAR
+    }
+
+/**
  * Orchestrates the seven-step Worker pipeline (the Mssql pipeline re-typed for
  * Postgres):
  *
  *   1. validate `connection_id` ∈ supported_connections
  *   2. clamp `options` against engine limits
  *   3. translator.UnparseFromRelNode(plan, SQL, POSTGRESQL) → SQL + parameter map
- *   4. acquire JDBC connection from pool
+ *   4. acquire JDBC connection from pool, in a read-only transaction for this one statement ([beginQuestion])
  *   5. prepareStatement, bind parameters, set fetchSize + queryTimeout
  *   6. execute → ResultSet
  *   7. ResultSetToArrow batches → Arrow IPC bytes → ResultBatch flow
  *
- * RLS (contracts §2.1): for a connection marked `requires-tenant-id`, execution runs inside a
- * transaction that first binds the tenant via `SET LOCAL app.tenant_id = '<uuid>'` so Postgres
- * row-level-security policies scope every row. Missing tenant → `tenant_id_required` (nothing
- * runs); `SET LOCAL` failure → `rls_set_failed` + rollback. Reads on write-capable pools also
- * use explicit read-only transactions; other connections without the flag retain autocommit.
+ * RLS (contracts §2.1): for a connection marked `requires-tenant-id`, the transaction first binds
+ * the tenant via `SET LOCAL app.tenant_id = '<uuid>'` so Postgres row-level-security policies scope
+ * every row. Missing tenant → `tenant_id_required` (nothing runs); `SET LOCAL` failure →
+ * `rls_set_failed` + rollback.
  *
  * Cancellation: the surrounding gRPC context cancels the coroutine; the pipeline
  * catches CancellationException, calls `Statement.cancel()`, and releases the
@@ -176,7 +200,9 @@ class ExecutePipeline(
 
         // Step 2 — clamp options.
         val opt = clamp(request.options)
-        val readTransaction = requiresTenant || !pool.isReadOnly(request.connectionId)
+        // A read-only pool reads an answer whole: the driver's time limit then covers all of it, and PostgreSQL may use
+        // parallel workers, which it does not for a statement that is fetched in parts.
+        val inParts = requiresTenant || !pool.isReadOnly(request.connectionId)
 
         return flow {
             active.incrementAndGet()
@@ -205,6 +231,7 @@ class ExecutePipeline(
                             .setTargetDialect(SqlDialect.POSTGRESQL)
                             .setOptimize(true)
                             .setContext(context)
+                            .setCheckedModel(request.checkedModel)
                             .build(),
                     )
                 if (unparse.messagesList.any { it.severity == Severity.ERROR }) {
@@ -223,14 +250,9 @@ class ExecutePipeline(
                 parameters = unparse.context.parametersList
                 bindCount = parameters.size
 
-                // Step 4 — acquire connection.
+                // Step 4 — acquire connection. Only a row write and a procedure call may write.
                 connection = pool.acquire(request.connectionId)
-                if (!pool.isReadOnly(request.connectionId)) {
-                    // pgjdbc's default readOnlyMode=transaction enforces this only in an
-                    // explicit transaction. Every non-row-write plan must remain read-only.
-                    connection.isReadOnly = true
-                    connection.autoCommit = false
-                }
+                connection.beginQuestion(sql)
 
                 // Step 4.5 — RLS envelope. `SET LOCAL` is only honoured inside an explicit
                 // transaction, so bind the tenant transaction-scoped (no bleed across pooled
@@ -238,10 +260,8 @@ class ExecutePipeline(
                 // `[0-9a-f-]` — no injection vector — matching Midas-core's TenantContext exactly.
                 if (requiresTenant) {
                     try {
-                        connection.autoCommit = false
                         connection.createStatement().use { it.execute("SET LOCAL app.tenant_id = '$tenantUuid'") }
                     } catch (t: Throwable) {
-                        runCatching { connection.rollback() }
                         logFailure("RLS bind (SET LOCAL app.tenant_id) failed", request, t)
                         emit(
                             errorBatch(
@@ -262,7 +282,11 @@ class ExecutePipeline(
                 startedNanos = System.nanoTime()
                 statement = connection.prepareStatement(sql)
                 bindParameters(statement, unparse.context.parametersList)
-                runCatching { statement.fetchSize = opt.batchSizeRows }
+                // Not kept under a name for the next time: once a column has changed its type, PostgreSQL refuses a
+                // kept statement, and in a transaction the driver cannot send it again by itself.
+                runCatching { statement.unwrap(PGStatement::class.java).prepareThreshold = 0 }
+                // Always set: a `defaultRowFetchSize` in the connection's own URL would else fetch in parts.
+                runCatching { statement.fetchSize = if (inParts) opt.batchSizeRows else 0 }
                 runCatching { statement.queryTimeout = opt.timeoutSeconds }
                 // BI (C-10) — row_limit is exact: the driver asks the server for no more (pgjdbc sends it as the
                 // portal's row count), and the batcher stops reading at it.
@@ -391,12 +415,7 @@ class ExecutePipeline(
                         .setReceiptIfPresent(receipt(request, sql, parameters, rowsTotal, startedNanos, rls))
                         .build(),
                 )
-
-                // End the explicit read-only transaction so the next pooled borrow starts fresh. Nothing was written, so it
-                // does not matter whether this commit is seen to succeed.
-                if (readTransaction) connection.commit()
             } catch (t: Throwable) {
-                if (readTransaction) runCatching { connection?.rollback() }
                 if (t is kotlinx.coroutines.CancellationException) {
                     runCatching { statement?.cancel() }
                     throw t
@@ -410,6 +429,12 @@ class ExecutePipeline(
                             receipt(request, sql, parameters, rowsStreamed, startedNanos, rls),
                         ),
                     )
+                    return@flow
+                }
+                if (t is QuestionRefused) {
+                    logFailure("Question refused (${t.code})", request, t, sql, bindCount)
+                    // Nothing ran, so the receipt names no statement.
+                    emit(errorBatch(t.code, t.message, context, receipt(request, sql = null, rls = rls)))
                     return@flow
                 }
                 if (sql != null) {
@@ -430,6 +455,8 @@ class ExecutePipeline(
             } finally {
                 runCatching { resultSet?.close() }
                 runCatching { statement?.close() }
+                // Not a commit: that would keep what the statement has set for its session for the next question.
+                runCatching { connection?.rollback() }
                 runCatching { connection?.close() }
                 active.decrementAndGet()
             }
@@ -508,7 +535,7 @@ class ExecutePipeline(
                 try {
                     require(request.plan.rowWrites.rowsCount > 0) { "row_writes must not be empty" }
                     val contexts = RowWriteContexts(request.context)
-                    // The first row takes the current model and the others the same one: a write goes to one place.
+                    // The first row takes the model that the plan was checked with, and the others the same one.
                     var model = ""
                     val unparsed =
                         request.plan.rowWrites.rowsList.mapIndexed { index, row ->
@@ -525,6 +552,8 @@ class ExecutePipeline(
                                         .setOptimize(false)
                                         .setContext(contexts.of(row))
                                         .setModelName(model)
+                                        // The first row settles the model, and each other one names that answer's.
+                                        .setCheckedModel(if (index == 0) request.checkedModel else "")
                                         .build(),
                                 )
                             if (index == 0) {
@@ -699,7 +728,7 @@ class ExecutePipeline(
             val pos = idx + 1
             val v = binding.value
             if (!binding.hasValue() || v.isNull) {
-                stmt.setNull(pos, jdbcTypeFor(binding.type))
+                stmt.setNull(pos, typeOfEmpty(binding.type))
                 return@forEachIndexed
             }
             when (v.vCase) {
@@ -708,19 +737,10 @@ class ExecutePipeline(
                 Value.VCase.FLOAT_VALUE -> stmt.setDouble(pos, v.floatValue)
                 Value.VCase.BOOL_VALUE -> stmt.setBoolean(pos, v.boolValue)
                 Value.VCase.DATETIME_VALUE -> stmt.setTimestamp(pos, parseTimestampParam(v.datetimeValue))
-                Value.VCase.V_NOT_SET -> stmt.setNull(pos, jdbcTypeFor(binding.type))
+                Value.VCase.V_NOT_SET -> stmt.setNull(pos, typeOfEmpty(binding.type))
             }
         }
     }
-
-    private fun jdbcTypeFor(surface: String): Int =
-        when (surface) {
-            "int" -> Types.BIGINT
-            "float" -> Types.DOUBLE
-            "bool" -> Types.BOOLEAN
-            "datetime" -> Types.TIMESTAMP
-            else -> Types.VARCHAR
-        }
 
     /**
      * Parse the PipelineContext tenant to a canonical UUID, or null when absent/blank/invalid.

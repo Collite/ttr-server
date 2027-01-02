@@ -47,6 +47,7 @@ import org.tatrman.query.flight.ReceiptSink
 import org.tatrman.query.flight.ReceiptStore
 import org.tatrman.query.flight.StatementListener
 import org.tatrman.query.flight.receiptRoutes
+import org.tatrman.query.grpc.LargeRequests
 import org.tatrman.query.grpc.ScopedReadAccess
 import org.tatrman.query.grpc.QueryBearer
 import org.tatrman.query.grpc.QueryServiceImpl
@@ -160,6 +161,18 @@ fun Application.module(config: Config) {
                     .toSet(),
         )
 
+    val definition = service.bindService()
+    val served =
+        if (protectedIngress) {
+            val run = definition.getMethod(QueryServiceGrpc.getRunMethod().fullMethodName)
+            ServerServiceDefinition.builder(definition.serviceDescriptor.name).addMethod(run).build()
+        } else {
+            definition
+        }
+    val heapPercent = config.getInt(LARGE_REQUESTS_HEAP_PERCENT)
+    require(heapPercent in 1..100) { "$LARGE_REQUESTS_HEAP_PERCENT is $heapPercent, and has to be from 1 to 100" }
+    val largeRequests = LargeRequests(Runtime.getRuntime().maxMemory() / 100 * heapPercent)
+
     val maxMessageSize = config.getInt(MAX_MESSAGE_SIZE)
     val grpcBuilder =
         if (bindAddress.isBlank()) {
@@ -178,17 +191,8 @@ fun Application.module(config: Config) {
             // — e.g. the translator_rejected ResultBatch — were invisible).
             .intercept(IncomingCallLoggingInterceptor())
             .intercept(QueryBearer)
-            .apply {
-                if (protectedIngress) {
-                    val definition = service.bindService()
-                    val run = definition.getMethod(QueryServiceGrpc.getRunMethod().fullMethodName)
-                    addService(
-                        ServerServiceDefinition.builder(definition.serviceDescriptor.name).addMethod(run).build(),
-                    )
-                } else {
-                    addService(service)
-                }
-            }.apply { if (reflectionEnabled) addService(ProtoReflectionServiceV1.newInstance()) }
+            .let { largeRequests.serve(it, served) }
+            .apply { if (reflectionEnabled) addService(ProtoReflectionServiceV1.newInstance()) }
             .build()
 
     // BI (contracts C-1…C-6) — the Flight SQL edge, a client of this door over loopback. Never in fixture mode: it
@@ -354,6 +358,7 @@ private class FlightWiring(
 
 /** The server's limit on a request, and the limit of every client on an answer. */
 private const val MAX_MESSAGE_SIZE = "grpc.max-message-size-bytes"
+private const val LARGE_REQUESTS_HEAP_PERCENT = "grpc.large-requests-heap-percent"
 
 internal fun savedQueryClient(config: Config) =
     GrpcSavedQueryClient(

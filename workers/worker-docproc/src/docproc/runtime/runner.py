@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 from docproc.bus.pgmq import DONE, Message, PgmqBus, work_queue
 from docproc.config import Config
 from docproc.probes import duration, queue_age, queue_depth, runs, verdicts
-from docproc.runtime.failures import diagnostic, transient
+from docproc.runtime.failures import answered, diagnostic, told, told_outside_kind, transient
 from docproc.runtime.registry import WHOLE_SOURCE_UNITS, KindRefused, KindRegistry, RunContext, TypeRegistryClient
 from docproc.runtime.validators import Validators
 from docproc.sdk.models import (
@@ -254,7 +254,10 @@ class ProcessorRunner:
         except Exception as exc:
             if transient(exc):
                 raise
-            detail = f"{exc.status} {exc.code}" if isinstance(exc, StoreError) else type(exc).__name__
+            if isinstance(exc, StoreError) and answered(exc):
+                detail = f"{exc.status} {exc.code}"
+            else:
+                detail = told_outside_kind(exc, item.run_id)
             completion.status, completion.error = CompletionStatus.FAILED, f"processor/unavailable: {detail}"
             self._complete(msg, ctx, completion, archive=True)
             return completion
@@ -271,8 +274,8 @@ class ProcessorRunner:
         except Exception as exc:
             if transient(exc):
                 raise
-            error = f"store/{exc.code}" if isinstance(exc, StoreError) else str(exc)
-            completion.status, completion.error = CompletionStatus.FAILED, error
+            completion.status = CompletionStatus.FAILED
+            completion.error = told_outside_kind(exc, item.run_id)
             self._complete(msg, ctx, completion)
             return completion
         vt = max(1, int(manifest["budget"]["timeout_s"]) + self.config.vt_slack_s)
@@ -382,7 +385,7 @@ class ProcessorRunner:
                         raise
                     output = []
                     completion.status = CompletionStatus.FAILED
-                    completion.error = f"{type(exc).__name__}: {exc}"
+                    completion.error = told(exc, item.run_id)
                 if output:
                     self._stage(item.run_id, completion, sections)
                     try:
@@ -397,8 +400,8 @@ class ProcessorRunner:
                     except Exception as exc:
                         if transient(exc):
                             raise
-                        error = f"store/{exc.code}" if isinstance(exc, StoreError) else type(exc).__name__
-                        completion.status, completion.error = CompletionStatus.FAILED, error
+                        completion.status = CompletionStatus.FAILED
+                        completion.error = told_outside_kind(exc, item.run_id)
                         self._complete(msg, ctx, completion, sections=sections)
                         return completion
                     completion.annotation_ids = loaded.ids

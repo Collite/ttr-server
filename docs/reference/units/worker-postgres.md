@@ -24,12 +24,34 @@ of the execution receipt (dialect, statement, masked parameters, connection, row
 `json`/`jsonb` to VARCHAR with metadata, ranges and arrays to opaque VARBINARY with an `unsupported_type_as_binary`
 warning. A cell over 8 MiB is rejected (`blob_too_large`).
 
-**Tenant binding.** On a connection with `requires-tenant-id = true`, each `Execute` runs in one transaction that
-first issues `SET LOCAL app.tenant_id = '<uuid>'`, the tenant parsed from `PipelineContext.tenant_id` to a canonical
-UUID. A missing or invalid tenant fails closed (`tenant_id_required`, nothing runs); a failed `SET LOCAL` rolls back
-(`rls_set_failed`). `SET LOCAL` is transaction-scoped, so no tenant leaks across pooled connections. Use a role that
-does not own the tables, so the database enforces its policies. Reads on write-capable connections run in explicit
-read-only transactions.
+**One statement, read-only.** A question is one statement in a read-only transaction, on every connection, also on one
+that may write. Only row writes and stored procedures write.
+
+- A text with more statements is answered with `more_than_one_statement`, and none of them runs. A semicolon in a literal,
+  in a name or in a comment is no further statement, nor is one at the end with nothing behind it. A comment behind it counts.
+- PostgreSQL refuses a write to its tables, also in a function that a question calls, itself or through a view, and it refuses
+  `nextval`. The answer is `worker_execution_failed` with the database's message.
+- What a statement sets for its session does not stay: the transaction ends with a rollback.
+- A connection's own `jdbc-url` must not set `readOnlyMode=ignore` or `preferQueryMode=simple`. With one of them the
+  connection answers every question with `connection_not_for_questions`, and the message names the setting. Its row writes
+  go on.
+
+**Empty parameters.** An empty value goes out with the type that its parameter declares, and PostgreSQL decides by it
+whether it can compare the value with a column. The names are `text`, `string`, `varchar`, `char`, `int`, `integer`,
+`bigint`, `long`, `float`, `double`, `real`, `decimal`, `numeric`, `bool`, `boolean`, `date`, `timestamp` and `datetime`, in
+small letters or in capitals. Any other name is taken for text. An empty number that is not whole goes as a `numeric`,
+whichever name it has: an empty `float8` would cut the digits of a `numeric` column beside it.
+
+- A number or a `boolean` beside a column of texts ends with `worker_execution_failed` ("operator does not exist"),
+  whether it is empty or not. Declare the parameter `text`.
+- A date or a time goes with a column of texts too. The two are then compared as text, and a value is sent with its time of
+  day, so a day such as `2026-09-18` is not found there. Declare the parameter `text` here as well.
+
+**Tenant binding.** On a connection with `requires-tenant-id = true`, the transaction of each `Execute` first issues
+`SET LOCAL app.tenant_id = '<uuid>'`, the tenant parsed from `PipelineContext.tenant_id` to a canonical UUID. A missing or
+invalid tenant fails closed (`tenant_id_required`, nothing runs); a failed `SET LOCAL` rolls back (`rls_set_failed`).
+`SET LOCAL` is transaction-scoped, so no tenant leaks across pooled connections. Use a role that does not own the tables,
+so the database enforces its policies.
 
 **Row writes.** One request is one transaction, on a connection that is not `read-only`. It answers one batch with one row
 per write: `seq`, `rows_affected` and `prior`. Every row is translated by a call of its own, which carries only the
@@ -45,9 +67,16 @@ The answer's batch comes only after a commit that the worker has seen succeed. A
   everything. Read the rows back before you send them again.
 
 When translate is not reached, or has no current model, a read and a write are answered with `translator_unavailable`: nothing has
-been sent to the database, and the same request may come again. All statements of one write come from one model
+been sent to the database, and the same request may come again. So it is when translate no longer has the model that the plan was
+checked with (`checked_model` in the request). All statements of one write come from one model
 ([translate](translate.md#a-new-model)); if the model changes while they are made, or translate is updated from a version that does
 not name its model, the write is refused in the same way.
+
+**Large calls at the same time.** With the charts' values four reads of 33 MB at once were answered, and of eight at once most failed.
+**More than four can also reach the memory limit of the pod and end it,** and every call that is under way there fails with it. So keep to
+four; a later release changes the memory shares. Large writes reach
+the worker only as far as `query` has [room for them](query.md#room-for-large-requests), and each replica of `query` has a room of its
+own. The figures are on the page of [query](query.md#large-calls-at-the-same-time).
 
 **Stored procedures.** A plan that is a `ProcedureCall` is executed as one prepared `CALL "schema"."name"("p" => ?, …)`:
 names quoted, parameters by name, every value bound. It needs PostgreSQL 14 or later. The answer is one batch with one

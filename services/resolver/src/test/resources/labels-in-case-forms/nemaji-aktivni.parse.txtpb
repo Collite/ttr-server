@@ -1,0 +1,10 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Kte\305\231\303\255" char_end: 5 lemma: "kter\303\275" upos: "DET" xpos: "P4MP1----------" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "PronType" value: "Int,Rel" } dep_head: 4 dep_relation: "nsubj" }
+tokens { text: "aktivn\303\255" char_start: 6 char_end: 13 lemma: "aktivn\303\255" upos: "ADJ" xpos: "AAMP1----1A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Degree" value: "Pos" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } feats { key: "Polarity" value: "Pos" } dep_head: 3 dep_relation: "amod" }
+tokens { text: "z\303\241kazn\303\255ci" char_start: 14 char_end: 23 lemma: "z\303\241kazn\303\255k" upos: "NOUN" xpos: "NNMP1-----A----" feats { key: "Animacy" value: "Anim" } feats { key: "Case" value: "Nom" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Plur" } dep_head: 4 dep_relation: "nsubj" }
+tokens { text: "nemaj\303\255" char_start: 24 char_end: 30 lemma: "m\303\255t" upos: "VERB" xpos: "VB-P---3P-NAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Plur" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Neg" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "fakturu" char_start: 31 char_end: 38 lemma: "faktura" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 4 dep_relation: "obj" }
+tokens { text: "?" char_start: 38 char_end: 39 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 4 dep_relation: "punct" }
+sentences { char_end: 39 }
+detected_language: "cs"

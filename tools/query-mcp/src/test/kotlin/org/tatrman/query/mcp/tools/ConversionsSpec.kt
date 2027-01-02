@@ -3,6 +3,8 @@ package org.tatrman.query.mcp.tools
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
@@ -167,13 +169,35 @@ class ConversionsSpec :
             b.value.stringValue.contains("extra") shouldBe true
         }
 
+        "bare null → an empty value without a type" {
+            val b = parametersToBindings(buildJsonObject { put("p", JsonNull) }).single()
+            b.type shouldBe ""
+            b.value.isNull shouldBe true
+        }
+
+        "typed form with null value and no type → as a bare null, for so compile answers it" {
+            listOf(JsonPrimitive(""), JsonPrimitive(" "), JsonNull).forEach { type ->
+                val typed = JsonObject(mapOf("value" to JsonNull, "type" to type))
+                val b = parametersToBindings(mapOf("p" to typed)).single()
+                b.type shouldBe ""
+                b.value.isNull shouldBe true
+            }
+        }
+
+        "typed form with a value and no type → text, as before" {
+            val typed = JsonObject(mapOf("value" to JsonPrimitive(7), "type" to JsonPrimitive("")))
+            val b = parametersToBindings(mapOf("p" to typed)).single()
+            b.type shouldBe "text"
+            b.value.stringValue shouldBe "7"
+        }
+
         "typed form with null value → is_null binding" {
             val args =
                 buildJsonObject {
                     put(
                         "stred",
                         buildJsonObject {
-                            put("value", kotlinx.serialization.json.JsonNull)
+                            put("value", JsonNull)
                             put("type", JsonPrimitive("varchar"))
                         },
                     )

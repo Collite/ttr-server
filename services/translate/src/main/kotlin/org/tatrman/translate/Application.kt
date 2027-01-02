@@ -126,8 +126,9 @@ fun Application.module(config: Config) {
         config.hasPath("translate.use-fixture-model") && config.getBoolean("translate.use-fixture-model")
 
     // Production: a MetadataServiceModelHandleProvider that asks the metadata service's GetSnapshot
-    // at every call (ETag-skip), and polls it besides. Until the first model is loaded every call is
-    // refused. Tests / no Metadata reachable: the static boot fixture (translate.use-fixture-model = true).
+    // (ETag-skip) at every call that does not name the model it holds, and polls it besides. Until the
+    // first model is loaded every call is refused. Tests / no Metadata reachable: the static boot
+    // fixture (translate.use-fixture-model = true).
     var metadataChannel: ManagedChannel? = null
     var getQueryFn: (suspend (GetQueryRequest) -> GetQueryResponse)? = null
     val modelProvider: ModelHandleProvider =

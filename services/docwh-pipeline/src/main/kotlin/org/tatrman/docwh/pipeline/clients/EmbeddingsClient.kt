@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 
 /** One gateway embeddings answer: the vectors in submission order, the model the reply names, the input tokens. */
 class Embedded(
@@ -54,6 +55,8 @@ class HttpEmbeddingsClient(
     private val base: String,
     private val apiKey: String,
 ) : Embeddings {
+    private val log = LoggerFactory.getLogger(HttpEmbeddingsClient::class.java)
+
     @Serializable
     private data class Body(
         val model: String,
@@ -95,10 +98,8 @@ class HttpEmbeddingsClient(
                 }
             val text = response.bodyAsText()
             if (!response.status.isSuccess()) {
-                throw GatewayException(
-                    response.status.value,
-                    "POST /v1/embeddings → ${response.status.value}: ${text.take(300)}",
-                )
+                log.warn("POST /v1/embeddings → {}: {}", response.status.value, text.take(300))
+                throw GatewayException(response.status.value, "POST /v1/embeddings → ${response.status.value}")
             }
             val reply = JSON.decodeFromString(Reply.serializer(), text)
             if (reply.data.size != texts.size) {

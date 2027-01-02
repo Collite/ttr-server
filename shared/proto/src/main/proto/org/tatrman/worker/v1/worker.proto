@@ -135,7 +135,11 @@ message ExecuteRequest {
   // ignore this field; setting it on a Worker that advertises
   // `supports_stateful_sessions = false` is a no-op.
   string assign_to_workspace = 5;
-  reserved 6 to 9;
+
+  // DispatchRequest.checked_model. A worker that has its SQL written by translate hands it on as it is, in
+  // UnparseRequest.checked_model; one that writes no SQL ignores it.
+  string checked_model = 6;
+  reserved 7 to 9;
 }
 
 message ExecutionOptions {

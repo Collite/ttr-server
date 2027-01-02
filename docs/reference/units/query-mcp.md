@@ -34,7 +34,7 @@ Runs a query and returns the formatted result plus a structured envelope.
 |---|---|---|
 | `source` | yes | query text in the chosen language |
 | `source_language` | yes | `sql`, `transdsl`, `dfdsl` or `rel_node` |
-| `parameters` | no | bound parameters by name: a bare scalar (type inferred) or `{"value": …, "type": "varchar\|int\|decimal\|bool\|date\|…"}` |
+| `parameters` | no | bound parameters by name: a bare scalar (type inferred) or `{"value": …, "type": "varchar\|int\|decimal\|bool\|date\|…"}`. A bare `null` is an empty value and takes the [type of the column beside it](query.md#behaviour); give its type for a date and in `COALESCE({p}, column)` |
 | `world` | no | the world to read (query's `QUERY_WORLDS`); required when the door requires one |
 | `session_id` | no | sticky-routing token for stateful workers |
 | `format` | no | `json` (default), `csv`, `tsv`, `markdown`, `xlsx`, `parquet`; the last two return bytes as a resource |
@@ -61,10 +61,14 @@ Compiles a query into target-dialect SQL without running it.
 | `target_dialect` | yes | `mssql`, `postgresql` or `mysql_mariadb` |
 | `parameters`, `user_id` | no | as for `query` |
 | `apply_security` | no | default true; `false` needs the admin role (`permission_denied` otherwise) |
-| `source_schema` | no | `er`, `db` or `obj`, passed to `ParseToRelNode`. Absent, translate detects it, which differs from `query`'s `db` default for `sql`: pass `db` to compile exactly what `query` ran. Another value is `unknown_source_schema`. |
+| `source_schema` | no | `er`, `db` or `obj`, passed to `ParseToRelNode`. Absent, translate detects it, which differs from `query`'s `db` default for `sql`: pass `db` to compile exactly what `query` ran. Pass `er` for a question in `transdsl` or `dfdsl` on entities: without it the question is taken as one on tables, and an entity in it is refused with `schema_mixed`. `compile` asks the rules on tables; a rule on an entity is not in its SQL. Another value is `unknown_source_schema`. |
 
 Output: `content[0]` is the SQL (`text/plain`); `structuredContent.compiledSql` is the same string and
-`structuredContent.parameterPlan` lists `{name, type, bound, label?}`.
+`structuredContent.parameterPlan` lists `{name, type, bound, label?}`; `type` is empty for a bare `null`, and
+`{"value": null, "type": ""}` is taken as one.
+
+The SQL is written from the model that the plan was checked with. When the model changes in between and translate no longer has
+that one, the answer is the error `translator_unreachable`, and the call may come again.
 
 ### The envelope
 

@@ -19,6 +19,7 @@ import org.tatrman.plan.v1.QualifiedName
 import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.plan.v1.TableScanNode
 import org.tatrman.translate.snapshot.BindingNames
+import org.tatrman.translate.snapshot.ModelName
 import org.tatrman.validate.stages.PlanWalker
 import org.tatrman.validate.stages.RuleEnforcer
 import org.tatrman.validate.stages.dotted
@@ -29,6 +30,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /** The names of a model's relations, and the one of them that a plan's name means. Built by [of]. */
 class ModelNames private constructor(
     private val byName: Map<String, List<Relation>>,
+    /** The name of the model that these are the names of, for whoever writes SQL from a plan that was placed in it. */
+    val checkedModel: String,
 ) {
     /** A relation by the model's own name, and the package it is declared in. */
     private data class Relation(
@@ -166,7 +169,7 @@ class ModelNames private constructor(
                     else -> Unit
                 }
             }
-            return ModelNames(relations.groupBy { it.name.name.key() })
+            return ModelNames(relations.groupBy { it.name.name.key() }, ModelName.checked(snapshot))
         }
 
         private fun QualifiedName.with(
@@ -207,8 +210,10 @@ class RelationPlacer(
 
     sealed interface Result
 
+    /** [plan] in the names of the model [checkedModel]. */
     data class Placed(
         val plan: PlanNode,
+        val checkedModel: String,
     ) : Result
 
     data class Refused(
@@ -254,7 +259,7 @@ class RelationPlacer(
                     error(RELATION_UNDECIDED, undecided(relation, it, names))
                 }
             }
-        return if (undecided.isEmpty()) Placed(placed) else Refused(undecided)
+        return if (undecided.isEmpty()) Placed(placed, names.checkedModel) else Refused(undecided)
     }
 
     /**

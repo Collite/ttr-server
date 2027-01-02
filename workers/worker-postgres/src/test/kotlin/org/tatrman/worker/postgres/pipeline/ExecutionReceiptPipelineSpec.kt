@@ -15,13 +15,13 @@ import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
 import org.tatrman.worker.postgres.client.TranslatorClient
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.driverConnection
 import org.tatrman.worker.receipt.ExecutionReceiptBuilder
 import org.tatrman.worker.v1.ExecuteRequest
 import org.tatrman.worker.v1.ExecutionOptions
 import org.tatrman.worker.v1.ResultBatch
 import org.tatrman.worker.v1.RlsOutcome
 import org.tatrman.worker.v1.StatementKind
-import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.ResultSetMetaData
@@ -187,7 +187,7 @@ class ExecutionReceiptPipelineSpec :
         "row_limit reaches the driver as maxRows, so the server stops at it too" {
             val statement = mockk<PreparedStatement>(relaxed = true)
             every { statement.executeQuery() } returns fakeResultSet()
-            val connection = mockk<Connection>(relaxed = true)
+            val connection = driverConnection()
             every { connection.prepareStatement(any()) } returns statement
             val pool = pool().also { every { it.acquire(CONN) } returns connection }
             runBlocking {
@@ -302,7 +302,7 @@ private fun run(
             if (setLocalThrows != null) every { it.execute(any<String>()) } throws setLocalThrows
         }
     val connection =
-        mockk<Connection>(relaxed = true).also {
+        driverConnection().also {
             every { it.prepareStatement(any()) } returns statement
             every { it.createStatement() } returns setLocal
         }

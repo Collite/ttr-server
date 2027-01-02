@@ -111,6 +111,12 @@ message ValidateResponse {
   // additional filters applied because of your role".
   repeated SecurityRuleApplied security_applied = 3;
 
+  // The model that the plan was checked with, as `<form>;<version>;<tables>`: the version of metadata's model and a
+  // sum over where it leads each table. Whoever has SQL written from the plan of this answer hands it on as it is, in
+  // DispatchRequest.checked_model or UnparseRequest.checked_model. Empty: no model was needed for the answer, for no
+  // rule on tables is loaded, security is switched off, or the plan calls a procedure.
+  string checked_model = 4;
+
   repeated org.tatrman.common.v1.ResponseMessage messages = 99;
   reserved 100 to 104;
 }

@@ -186,6 +186,16 @@ object Approvals : Table("automation.approvals") {
     /** V9 (D-185): the toolchain the approval was given under; NULL on rows written before it. */
     val toolchain = text("toolchain").nullable()
 
+    /** V37: what it was given on. */
+    val slot = text("slot").nullable()
+    val slotIssuer = text("slot_issuer").nullable()
+    val slotSubject = text("slot_subject").nullable()
+    val checks = json("checks")
+    val scores = json("scores").nullable()
+    val withdrawnBy = text("withdrawn_by").nullable()
+    val withdrawnAt = timestampWithTimeZone("withdrawn_at").nullable()
+    val withdrawnNote = text("withdrawn_note").nullable()
+
     override val primaryKey = PrimaryKey(id)
 }
 

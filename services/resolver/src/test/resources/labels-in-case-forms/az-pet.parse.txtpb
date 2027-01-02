@@ -1,0 +1,11 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Uka\305\276" char_end: 4 lemma: "uk\303\241zat" upos: "VERB" xpos: "Vi-S---2--A-P--" feats { key: "Aspect" value: "Perf" } feats { key: "Mood" value: "Imp" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "2" } feats { key: "Polarity" value: "Pos" } feats { key: "VerbForm" value: "Fin" } dep_relation: "root" }
+tokens { text: "mi" char_start: 5 char_end: 7 lemma: "j\303\241" upos: "PRON" xpos: "PH-S3--1-------" feats { key: "Case" value: "Dat" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "1" } feats { key: "PronType" value: "Prs" } feats { key: "Variant" value: "Short" } dep_head: 1 dep_relation: "obl:arg" }
+tokens { text: "a\305\276" char_start: 8 char_end: 10 lemma: "a\305\276" upos: "PART" xpos: "TT-------------"  dep_head: 4 dep_relation: "advmod:emph" }
+tokens { text: "5" char_start: 11 char_end: 12 lemma: "5" upos: "NUM" xpos: "C=-------------" feats { key: "NumForm" value: "Digit" } feats { key: "NumType" value: "Card" } dep_head: 5 dep_relation: "nummod:gov" }
+tokens { text: "st\303\255\305\276nost\303\255" char_start: 13 char_end: 22 lemma: "st\303\255\305\276nost" upos: "NOUN" xpos: "NNFP2-----A----" feats { key: "Case" value: "Gen" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Plur" } dep_head: 1 dep_relation: "obj" }
+tokens { text: "na" char_start: 23 char_end: 25 lemma: "na" upos: "ADP" xpos: "RR--4----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Acc" } dep_head: 7 dep_relation: "case" }
+tokens { text: "kvalitu" char_start: 26 char_end: 33 lemma: "kvalita" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 5 dep_relation: "nmod" }
+sentences { char_end: 33 }
+detected_language: "cs"

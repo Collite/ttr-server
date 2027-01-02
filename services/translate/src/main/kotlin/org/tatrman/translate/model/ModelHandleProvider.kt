@@ -6,6 +6,7 @@ import io.grpc.StatusRuntimeException
 import org.tatrman.plan.v1.PlanNode
 import org.tatrman.translate.snapshot.SnapshotModelHandle
 import org.tatrman.translate.snapshot.tableNamesIn
+import org.tatrman.translate.snapshot.writtenNamesIn
 import org.tatrman.translator.framework.ModelHandle
 
 /**
@@ -38,11 +39,20 @@ fun interface ModelHandleProvider {
     fun served(): ServedModel = ServedModel(current(), "")
 
     /**
-     * The model for one call, from its beginning to its end: a source that can change is asked first. [wished] is the
-     * name of the model that the caller wants, or empty. Fails with gRPC `UNAVAILABLE` when the current model is not
-     * known, or is not the one wished for.
+     * The model for one call, from its beginning to its end: a source that can change is asked first, unless the
+     * caller names the model that is served, in one of three ways. Each may be empty.
+     *
+     * - [wished] is a [ServedModel.name], and [checked] a [ServedModel.checked]: the call is about this model, and
+     *   fails with gRPC `UNAVAILABLE` when it is not the current one.
+     * - [identity] is a [ServedModel.identity]: the call takes the current model, whichever it is.
+     *
+     * Fails with gRPC `UNAVAILABLE` too when the current model is not known.
      */
-    suspend fun forCall(wished: String = ""): ServedModel = served()
+    suspend fun forCall(
+        wished: String = "",
+        checked: String = "",
+        identity: String = "",
+    ): ServedModel = served()
 }
 
 /** A model and its [identity], the `model_identity` of the answers made from it. */
@@ -51,18 +61,24 @@ data class ServedModel(
     val identity: String,
     /** The `model_name` of the SQL written from it. */
     val name: String = "",
+    /** The `checked_model` of a plan that was checked with it. */
+    val checked: String = "",
     /** A newer model, which is not served yet because its stored queries are still being parsed. */
     val offered: SnapshotModelHandle? = null,
 ) {
     /**
      * Refuses [plan] with `UNAVAILABLE` when a newer model is offered and does not send every table of the plan to
-     * where this one sends it.
+     * where this one sends it. A table that is written to can lead elsewhere than one that is read.
      */
     fun requireSettled(plan: PlanNode) {
         val next = offered ?: return
-        val leads = (handle as? SnapshotModelHandle)?.let { it::leadsOf } ?: return
-        val moved = tableNamesIn(plan).filter { leads(it) != next.leadsOf(it) }
-        if (moved.isNotEmpty()) throw newModelComing("it changes ${moved.joinToString { "'${it.dotted()}'" }}")
+        val now = handle as? SnapshotModelHandle ?: return
+        val moved =
+            tableNamesIn(plan).filterTo(LinkedHashSet()) { now.leadsOf(it) != next.leadsOf(it) } +
+                writtenNamesIn(plan).filter { now.writeLeadOf(it) != next.writeLeadOf(it) }
+        if (moved.isNotEmpty()) {
+            throw newModelComing("it changes ${moved.map { "'${it.dotted()}'" }.distinct().joinToString()}")
+        }
     }
 }
 

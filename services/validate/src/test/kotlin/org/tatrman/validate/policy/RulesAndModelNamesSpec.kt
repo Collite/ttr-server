@@ -38,6 +38,7 @@ import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.translate.grpc.TranslatorServiceImpl
 import org.tatrman.translate.model.ModelHandleProvider
 import org.tatrman.translate.model.ServedModel
+import org.tatrman.translate.snapshot.ModelName
 import org.tatrman.translate.snapshot.SnapshotModelHandle
 import org.tatrman.translate.v1.Language
 import org.tatrman.translate.v1.ParseRequest
@@ -681,7 +682,7 @@ class RulesAndModelNamesSpec :
                 val calls = List(20) { async { placer.place(plan, nobody) } }
                 yield()
                 gate.complete(Unit)
-                calls.awaitAll().forEach { it shouldBe RelationPlacer.Placed(plan) }
+                calls.awaitAll().forEach { it shouldBe RelationPlacer.Placed(plan, ModelName.checked(snapshot)) }
             }
             whole shouldBe 1
             // The one that was first, and one for all who came while it was on its way.
@@ -704,7 +705,7 @@ class RulesAndModelNamesSpec :
                 gate.complete(Unit)
                 calls.awaitAll().count { it.isFailure } shouldBe 20
                 asked shouldBe 2
-                placer.place(plan, nobody) shouldBe RelationPlacer.Placed(plan)
+                placer.place(plan, nobody) shouldBe RelationPlacer.Placed(plan, ModelName.checked(snapshot))
             }
         }
 
@@ -727,9 +728,9 @@ class RulesAndModelNamesSpec :
                 val first = async { placer.place(plan, nobody) }
                 val over = async(GrpcContextElement(short)) { runCatching { placer.place(plan, nobody) } }
                 val others = List(8) { async { placer.place(plan, nobody) } }
-                first.await() shouldBe RelationPlacer.Placed(plan)
+                first.await() shouldBe RelationPlacer.Placed(plan, ModelName.checked(snapshot))
                 over.await().isFailure shouldBe true
-                others.awaitAll().forEach { it shouldBe RelationPlacer.Placed(plan) }
+                others.awaitAll().forEach { it shouldBe RelationPlacer.Placed(plan, ModelName.checked(snapshot)) }
             }
             asked shouldBe 3
         }

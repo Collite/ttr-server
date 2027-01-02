@@ -13,6 +13,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.postgresql.ds.PGSimpleDataSource
 import org.tatrman.plan.v1.PlanNode
+import org.tatrman.plan.v1.SchemaCode
 import org.tatrman.testkit.containers.Containers
 import org.tatrman.validate.columns.SmallShop.KEEPER
 import org.tatrman.validate.columns.SmallShop.ask
@@ -116,6 +117,62 @@ class ColumnRuleRowsComponentSpec :
 
         "under a rule on an entity over a stored query, too" {
             wrongs(Rules.onTheStackedEntity, Questions.onStacked).shouldBeEmpty()
+        }
+
+        "a question that does not name the masked column gets the rows that the rule leaves" {
+            val onEntities = Questions.withoutTheAmount.filter { it.lane == SchemaCode.ER }
+            val wrong =
+                Rules.onTheTable.flatMap { wrongs(it, Questions.withoutTheAmount) } +
+                    Rules.onTheEntity.flatMap { wrongs(it, onEntities) }
+            wrong.shouldBeEmpty()
+        }
+
+        "without a rule a question in TransDSL or DataFrame DSL gets the rows of its twin in SQL" {
+            val twins =
+                DslQuestions.twinsOnTables + DslQuestions.twinsOnEntities + DslQuestions.twinsOnStacked +
+                    DslQuestions.twinsOnFiltered + DslQuestions.twinsOnTheKey + DslQuestions.twinsWithoutTheAmount
+            val wrong =
+                twins.mapNotNull { (question, sql) ->
+                    val ordered = question.ordered && sql.ordered
+                    val answers =
+                        listOf(question, sql).map { runCatching { stored.rows(free.ask(it).sql(), ordered) } }
+                    "$question: ${answers.first()} instead of ${answers.last()}".takeIf {
+                        answers.any { it.isFailure } || answers.distinct().size > 1
+                    }
+                }
+            wrong.shouldBeEmpty()
+        }
+
+        // The condition of their one foreign key, as a comma list in SQL gets it. Without one it stays the product.
+        "a TransDSL question on two tables gets the rows that belong together" {
+            fun rows(question: Question) = stored.rows(free.ask(question).sql(), false).rows
+            rows(DslQuestions.severalTables()) shouldBe listOf(listOf<String?>("p1", "ann"), listOf("p3", "ann"))
+            rows(DslQuestions.severalTables(without = true)).size shouldBe SmallShop.badge.rows.size * 3
+        }
+
+        "a rule on the rows of an entity holds in a question on one that is made from it, in each language" {
+            val narrowed = Rules.not("wage", "70001", "int")
+            val service = SmallShop.validateWith(Rules.rule(SmallShop.staffPay, narrowed = narrowed))
+            for (question in DslQuestions.columnsOf(SmallShop.payView, SchemaCode.ER, "id", "pay") +
+                Questions.ofEntities("select id, pay from pay_view")) {
+                withClue(question) {
+                    stored.rows(service.ask(question).sql(), false).rows shouldBe
+                        listOf(listOf<String?>("1", "70003"), listOf("3", "70004"), listOf("4", "70002"))
+                }
+            }
+        }
+
+        "a stored query over a table gives by its name the rows of the same question in SQL, also under a rule" {
+            val masked = Rules.rule(SmallShop.salary.name, Rules.mask("amount"))
+            for (rules in listOf(emptyList<String>(), listOf(masked))) {
+                val service = SmallShop.validateWith(*rules.toTypedArray())
+
+                fun rows(question: Question) = stored.rows(service.ask(question).sql(), false).rows
+                val inSql = rows(Questions.ofText("select id, amount from obj.query.good_pay__filter"))
+                for (question in DslQuestions.columnsOf(SmallShop.goodPayByName, SchemaCode.DB, "id", "amount")) {
+                    withClue("$question | $rules") { rows(question) shouldBe inSql }
+                }
+            }
         }
 
         // The rule on an entity is about the questions that name it; the one on the table closes the value.

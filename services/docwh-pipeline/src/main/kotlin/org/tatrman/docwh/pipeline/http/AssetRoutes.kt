@@ -23,8 +23,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import io.ktor.http.HttpHeaders
+import org.tatrman.docwh.pipeline.errorNumber
 import org.tatrman.docwh.pipeline.operator.OperationException
 import org.tatrman.docwh.pipeline.operator.Operations
+import org.tatrman.docwh.pipeline.unexpectedError
 import org.tatrman.docwh.pipeline.v1.RegisterAssetRequest
 
 private val log = LoggerFactory.getLogger("org.tatrman.docwh.pipeline.http.AssetRoutes")
@@ -96,8 +98,9 @@ fun Route.assetRoutes(
         } catch (e: OperationException) {
             call.refuse(httpOf(e.code), e.slug, e.message.orEmpty())
         } catch (e: Exception) {
-            log.error("POST /v1/assets failed", e)
-            call.refuse(HttpStatusCode.InternalServerError, "asset/internal", e.message.orEmpty())
+            val number = errorNumber()
+            log.error("POST /v1/assets failed (number {})", number, e)
+            call.refuse(HttpStatusCode.InternalServerError, "asset/internal", unexpectedError(number))
         }
     }
 }

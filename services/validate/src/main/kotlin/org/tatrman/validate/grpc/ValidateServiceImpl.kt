@@ -20,6 +20,7 @@ import org.tatrman.validate.roles.RoleSource
 import org.tatrman.validate.roles.RoleSourceUnavailableException
 import org.tatrman.validate.stages.LlmGuard
 import org.tatrman.validate.stages.MixedLayerDetector
+import org.tatrman.validate.stages.PlainNames
 import org.tatrman.validate.stages.PlanWalker
 import org.tatrman.validate.stages.RuleEnforcer
 import org.tatrman.validate.stages.SecurityApplier
@@ -31,6 +32,8 @@ import org.tatrman.translator.framework.VerificationResult
 /**
  * gRPC entrypoint for the Validator. The order of operations is:
  *
+ *   0. PLAIN NAMES. A collation, a type or a table hint that is no plain name refuses the plan with
+ *      `name_not_plain`, whatever the options say.
  *   1. Schema-version verification (Section F). Mismatch produces a warning
  *      that flows back to the caller via PipelineContext + ResponseMessage,
  *      never a hard error.
@@ -78,6 +81,22 @@ class ValidateServiceImpl(
 
         val responseMessages = mutableListOf<ResponseMessage>()
         val contextBuilder = incomingContext.toBuilder()
+
+        // The names come first, before any other step.
+        PlainNames.refusal(incomingPlan)?.let { reason ->
+            log.warn(
+                "Plan refused for user '{}' (correlation_id={}), {}: {}",
+                incomingContext.userId,
+                incomingContext.correlationId,
+                PlainNames.NOT_PLAIN,
+                reason,
+            )
+            return rejection(
+                incomingContext,
+                emptyList(),
+                listOf(message(Severity.ERROR, PlainNames.NOT_PLAIN, reason)),
+            )
+        }
 
         val writesRows = incomingPlan.nodeCase == org.tatrman.plan.v1.PlanNode.NodeCase.ROW_WRITES
         val callsProcedure = PlanWalker.callsProcedure(incomingPlan)
@@ -204,13 +223,14 @@ class ValidateServiceImpl(
         }
 
         // The rules are compared with the model's own names, and the plan goes on with the names they were compared
-        // with. A procedure's plan names no relation.
+        // with, and with the name of that model. A procedure's plan names no relation.
+        var checkedModel = ""
         val plan =
             if (relationPlacer == null || !applySecurity || callsProcedure) {
                 incomingPlan
             } else {
                 when (val result = relationPlacer.place(incomingPlan, PolicyEngine.callerOf(contextBuilder.build()))) {
-                    is RelationPlacer.Placed -> result.plan
+                    is RelationPlacer.Placed -> result.plan.also { checkedModel = result.checkedModel }
                     is RelationPlacer.Refused -> {
                         responseMessages.addAll(result.messages)
                         return rejection(contextBuilder.build(), emptyList(), responseMessages)
@@ -306,6 +326,7 @@ class ValidateServiceImpl(
             .newBuilder()
             .setPlan(workingPlan)
             .setContext(contextBuilder.build())
+            .setCheckedModel(checkedModel)
             .addAllSecurityApplied(applied)
             .addAllMessages(responseMessages)
             .build()

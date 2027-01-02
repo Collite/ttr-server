@@ -623,7 +623,7 @@ object Binder {
     /** The object kind of an attribute — the one spelling the gate, the frame roles and the mention layer read. */
     internal const val KIND_ATTRIBUTE = "attribute"
 
-    private const val KIND_MEASURE = "measure"
+    internal const val KIND_MEASURE = "measure"
     private const val KIND_ENTITY_WITH_MEASURES = "entity_with_measures"
 
     /** The only rule name MH produces; the wire vocabulary is open (contracts §5). */

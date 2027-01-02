@@ -33,7 +33,12 @@ class Question(
     val source: String,
 ) {
     /** Whether the order of the answer's rows is part of the answer. */
-    val ordered: Boolean = language == Language.SQL && Regex("order by [^)]*$").containsMatchIn(source)
+    val ordered: Boolean =
+        when (language) {
+            Language.SQL -> Regex("order by [^)]*$").containsMatchIn(source)
+            Language.DATAFRAME_DSL -> "\"orderby\"" in source
+            else -> false
+        }
 
     override fun toString() = name
 }
@@ -133,7 +138,9 @@ object Questions {
             ),
         )
 
-    val onTables = inSql + inPlans + marked
+    private fun List<DslQuestions.Twins>.asked() = map { it.question }
+
+    val onTables = inSql + inPlans + marked + DslQuestions.twinsOnTables.asked()
 
     private val pay = scan(SmallShop.staffPay)
     private val wage = named("x", column("wage"))
@@ -158,7 +165,8 @@ object Questions {
             "select r.who, r.wage from obj.query.all_pay r",
         ).map(::entities) +
             plan("the scan of an entity alone", pay, SchemaCode.ER) +
-            plan("a sort over an entity", sorted(pay, "wage", "id"), SchemaCode.ER)
+            plan("a sort over an entity", sorted(pay, "wage", "id"), SchemaCode.ER) +
+            DslQuestions.twinsOnEntities.asked()
 
     /** An entity over a stored query, whose plan translate puts in under a mark. */
     val onStacked =
@@ -168,7 +176,7 @@ object Questions {
             "select max(pay) as m from pay_view",
             "select id from pay_view order by pay, id",
             "select pay, count(*) as n from pay_view group by pay",
-        ).map(::entities)
+        ).map(::entities) + DslQuestions.twinsOnStacked.asked()
 
     /** Entities that leave rows out, by a filter of the binding and by one of the stored query. */
     val onFiltered =
@@ -177,7 +185,7 @@ object Questions {
             "select id, who, wage from good_pay",
             "select id from high_pay",
             "select id, who, pay from high_pay",
-        ).map(::entities)
+        ).map(::entities) + DslQuestions.twinsOnFiltered.asked()
 
     /** As [marked], over an entity. None in a window: translate leaves the entity there, and validate refuses that. */
     val markedOnEntities = listOf(plan("a mark over the entity", project(pay, wage, mark = mark), SchemaCode.ER))
@@ -193,7 +201,10 @@ object Questions {
                 "select badge.label, staff_pay.who from badge join staff_pay",
                 "select paper.label, staff_pay.who from paper join staff_pay",
                 "select id, who from staff_pay",
-            ).map(::entities)
+            ).map(::entities) + DslQuestions.twinsOnTheKey.asked()
+
+    /** They read the table and never name the amount, so a mask on it changes nothing for them. */
+    val withoutTheAmount = DslQuestions.twinsWithoutTheAmount.asked()
 
     /** The key where no attribute pair gives the condition: [bare] says `join`, the other one a comma. */
     fun byForeignKey(bare: Boolean) =
@@ -221,35 +232,6 @@ object Questions {
     fun ofText(sql: String) = tables(sql)
 
     fun ofEntities(sql: String) = entities(sql)
-
-    /** A question for the columns [names] of [from], in the two languages that are written as JSON. */
-    fun inTransDsl(
-        from: QualifiedName,
-        vararg names: String,
-    ) = inJson(
-        from,
-        Language.TRANSFORMATION_DSL,
-        """{"core": [{"dataObject": ${from.json()}}], "columns": [${names.json()}]}""",
-    )
-
-    fun inDataFrameDsl(
-        from: QualifiedName,
-        vararg names: String,
-    ) = inJson(
-        from,
-        Language.DATAFRAME_DSL,
-        """{"ops": [{"from": {"table": ${from.json()}}}, {"select": {"columns": [${names.json()}]}}]}""",
-    )
-
-    private fun inJson(
-        from: QualifiedName,
-        language: Language,
-        source: String,
-    ) = Question("$language: ${from.name}", from.schemaCode, language, source)
-
-    private fun QualifiedName.json() = """{"schemaCode": "$schemaCode", "namespace": "$namespace", "name": "$name"}"""
-
-    private fun Array<out String>.json() = joinToString { """{"name": "$it"}""" }
 
     fun column(name: String): Expression =
         Expression.newBuilder().setColumnRef(ColumnRef.newBuilder().setName(name)).build()

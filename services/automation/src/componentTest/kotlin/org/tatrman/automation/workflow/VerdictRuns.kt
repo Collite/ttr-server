@@ -73,6 +73,7 @@ class VerdictRuns(
         LOST_BEFORE,
         UNAVAILABLE,
         REFUSED,
+        NO_ROOM,
         ROW_FAILED,
     }
 
@@ -98,6 +99,7 @@ class VerdictRuns(
                             Answer.LOST_BEFORE -> emit(message("worker_stream_failed", "UNAVAILABLE: gone from db1"))
                             Answer.UNAVAILABLE -> throw Status.UNAVAILABLE.asRuntimeException()
                             Answer.REFUSED -> emit(message("access_denied", "no"))
+                            Answer.NO_ROOM -> emit(message("query_unavailable", "no room for it; nothing has run"))
                             Answer.ROW_FAILED -> emit(message("worker_execution_failed", "row_writes seq 0: refused"))
                         }
                     }

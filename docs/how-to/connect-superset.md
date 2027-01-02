@@ -6,10 +6,10 @@ edge with [ttr-sqlalchemy](../reference/units/ttr-sqlalchemy.md), which carries 
 Superset's engine spec for it. On the open server you run Superset yourself; this page shows how.
 
 Every chart, dataset and SQL Lab statement goes through translate, validate and dispatch like any other caller's.
-Validate writes the viewer's row rules into the plan, so a chart cannot show rows its viewer may not see, however it
-was built. That holds only if the edge knows who the viewer is, so **a Tatrman database always reads as its viewer**,
-with the viewer's own Keycloak token, never a shared login. Each statement leaves a
-[receipt](../reference/units/query.md#receipts-store) on the server.
+Validate writes the viewer's row rules into the plan, however the chart was built. Put a rule that has to hold for every
+chart on the table: a rule on an entity does not cover its table. The rules hold only if the edge knows who the viewer
+is, so **a Tatrman database always reads as its viewer**, with the viewer's own Keycloak token, never a shared login.
+Each statement leaves a [receipt](../reference/units/query.md#receipts-store) on the server.
 
 ## Before you start
 

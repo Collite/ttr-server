@@ -1,0 +1,12 @@
+language: "cs"
+engine_used: "stanza"
+tokens { text: "Jakou" char_end: 5 lemma: "jak\303\275" upos: "DET" xpos: "P4FS4----------" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } feats { key: "PronType" value: "Int,Rel" } dep_head: 2 dep_relation: "det" }
+tokens { text: "cenu" char_start: 6 char_end: 10 lemma: "cena" upos: "NOUN" xpos: "NNFS4-----A----" feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Fem" } feats { key: "Number" value: "Sing" } dep_head: 3 dep_relation: "obj" }
+tokens { text: "m\303\241" char_start: 11 char_end: 13 lemma: "m\303\255t" upos: "VERB" xpos: "VB-S---3P-AAI--" feats { key: "Aspect" value: "Imp" } feats { key: "Mood" value: "Ind" } feats { key: "Number" value: "Sing" } feats { key: "Person" value: "3" } feats { key: "Polarity" value: "Pos" } feats { key: "Tense" value: "Pres" } feats { key: "VerbForm" value: "Fin" } feats { key: "Voice" value: "Act" } dep_relation: "root" }
+tokens { text: "v\303\275robek" char_start: 14 char_end: 21 lemma: "v\303\275robek" upos: "NOUN" xpos: "NNIS4-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Acc" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } dep_head: 3 dep_relation: "nsubj" }
+tokens { text: "v" char_start: 22 char_end: 23 lemma: "v" upos: "ADP" xpos: "RR--6----------" feats { key: "AdpType" value: "Prep" } feats { key: "Case" value: "Loc" } dep_head: 7 dep_relation: "case" }
+tokens { text: "ka\305\276d\303\251m" char_start: 24 char_end: 30 lemma: "ka\305\276d\303\275" upos: "DET" xpos: "AAIS6----1A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Loc" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } feats { key: "PronType" value: "Tot" } dep_head: 7 dep_relation: "det" }
+tokens { text: "regionu" char_start: 31 char_end: 38 lemma: "region" upos: "NOUN" xpos: "NNIS6-----A----" feats { key: "Animacy" value: "Inan" } feats { key: "Case" value: "Loc" } feats { key: "Gender" value: "Masc" } feats { key: "Number" value: "Sing" } dep_head: 3 dep_relation: "obl" }
+tokens { text: "?" char_start: 38 char_end: 39 lemma: "?" upos: "PUNCT" xpos: "Z:-------------"  dep_head: 3 dep_relation: "punct" }
+sentences { char_end: 39 }
+detected_language: "cs"

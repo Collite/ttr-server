@@ -23,9 +23,11 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
+import org.tatrman.docwh.pipeline.errorNumber
 import org.tatrman.docwh.pipeline.operator.Caller
 import org.tatrman.docwh.pipeline.operator.OperationException
 import org.tatrman.docwh.pipeline.operator.Operations
+import org.tatrman.docwh.pipeline.unexpectedError
 import org.tatrman.docwh.pipeline.v1.EvaluateJobRequest
 import org.tatrman.docwh.pipeline.v1.GetCatalogueRequest
 import org.tatrman.docwh.pipeline.v1.GetGraphRequest
@@ -294,7 +296,8 @@ private suspend fun ApplicationCall.respond(
     } catch (e: OperationException) {
         refuse(e.http?.let(HttpStatusCode::fromValue) ?: httpOf(e.code), e.slug, e.message.orEmpty())
     } catch (e: Exception) {
-        log.error("{} {} failed", request.local.method.value, request.local.uri, e)
-        refuse(HttpStatusCode.InternalServerError, "operator/internal", e.message.orEmpty())
+        val number = errorNumber()
+        log.error("{} {} failed (number {})", request.local.method.value, request.local.uri, number, e)
+        refuse(HttpStatusCode.InternalServerError, "operator/internal", unexpectedError(number))
     }
 }

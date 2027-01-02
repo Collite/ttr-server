@@ -28,6 +28,7 @@ import org.tatrman.translate.v1.UnparseRequest
 import org.tatrman.translate.v1.UnparseResponse
 import org.tatrman.worker.postgres.client.TranslatorClient
 import org.tatrman.worker.postgres.connection.ConnectionPoolManager
+import org.tatrman.worker.postgres.connection.driverConnection
 import org.tatrman.worker.v1.ExecuteRequest
 import org.tatrman.worker.v1.ResultBatch
 import java.sql.Connection
@@ -100,7 +101,7 @@ class FailureLogSpec :
         }
 
         "a failed tenant bind has the same warning, and its texts at DEBUG" {
-            val connection = mockk<Connection>(relaxed = true)
+            val connection = driverConnection()
             val bind = mockk<Statement>(relaxed = true)
             every { connection.createStatement() } returns bind
             every { bind.execute(any<String>()) } throws DATABASE_ERROR
@@ -192,7 +193,7 @@ class FailureLogSpec :
         fun statementFails(with: Throwable): Connection {
             val statement = mockk<PreparedStatement>(relaxed = true)
             every { statement.executeQuery() } throws with
-            return mockk<Connection>(relaxed = true).also { every { it.prepareStatement(any()) } returns statement }
+            return driverConnection().also { every { it.prepareStatement(any()) } returns statement }
         }
 
         /** A real pool whose driver gives [connection]. */
