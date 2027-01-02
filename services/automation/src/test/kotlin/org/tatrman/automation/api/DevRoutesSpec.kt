@@ -160,14 +160,15 @@ class DevRoutesSpec :
             val dir = WorkflowBundles.compiled().also { it.recipes() }
             dir.resolve("model/worlds/hero.ttrm").let { world ->
                 val pick = "def deployment pick { recipe: release_payment_block, run_as: identity.automation_decider }"
-                // The workflow's deployment holds the recipe too: here it goes.
+                // The workflow's deployment holds the recipe too: here it goes, and its review with the recipe's route.
                 world.writeText(
                     world
                         .readText()
                         .replace(
                             "workflow: release_blocked_order,\n        run_as",
                             "workflow: format_release,\n        run_as",
-                        ).replaceFirst("    def grant {", "    $pick\n    def grant {"),
+                        ).replace(",\n        review: { released: released_sample }", "")
+                        .replaceFirst("    def grant {", "    $pick\n    def grant {"),
                 )
             }
             val loaded = WorkflowBundles.load(dir)

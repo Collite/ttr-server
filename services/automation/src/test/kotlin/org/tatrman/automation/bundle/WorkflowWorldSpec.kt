@@ -52,7 +52,7 @@ class WorkflowWorldSpec :
                     "workflow" to
                         (
                             "workflow: release_blocked_order,\n        run_as" to
-                                "workflow: answer_only,\n        run_as"
+                                "workflow: release_order,\n        run_as"
                         ),
                     "run_as" to
                         ("run_as: identity.automation_decider,\n        user: gates_writes" to "run_as: author"),
