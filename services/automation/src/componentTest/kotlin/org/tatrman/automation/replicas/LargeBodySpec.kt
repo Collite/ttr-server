@@ -73,8 +73,9 @@ class LargeBodySpec :
                         r.get("/ready").statusCode() shouldBe 200
                     }
                 }
-                // One that names five bytes and sends more in a piece with a length of its own: the server lets none pass
-                // that says both, so no false length comes to the service.
+                // One that names five bytes and a body in pieces as well: the server lets none pass that says both, so no false
+                // length comes to the service. It answers after the head and closes, so the head is all that is sent: whoever
+                // still writes then gets a broken pipe in place of the answer.
                 val head =
                     listOf(
                         "POST /automation/requests HTTP/1.1",
@@ -84,10 +85,8 @@ class LargeBodySpec :
                         "Content-Length: 5",
                         "Transfer-Encoding: chunked",
                     ).joinToString("\r\n")
-                val over = (LIMIT + 1).toInt()
-                val piece = over.toString(16) + "\r\n" + " ".repeat(over)
-                withClue("one byte over, a false length\n${r.log().takeLast(1000)}") {
-                    r.raw("$head\r\n\r\n$piece\r\n0\r\n\r\n").orEmpty() shouldContain " 400 Bad Request"
+                withClue("a false length\n${r.log().takeLast(1000)}") {
+                    r.raw("$head\r\n\r\n").orEmpty() shouldContain " 400 Bad Request"
                 }
                 // At the limit it is read, and is no request.
                 for (body in listOf(named(LIMIT), spaces(LIMIT))) {
