@@ -87,6 +87,7 @@ import org.slf4j.LoggerFactory
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import java.nio.file.Path
 import kotlin.system.exitProcess
 
@@ -100,7 +101,7 @@ fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "metadata", 7203)
     try {
-        KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+        KtorServerBootstrap.createServer(serverConfig) { module(config) }.serveUntilStopped()
     } catch (e: MissingContentSourceException) {
         log.error(e.message)
         exitProcess(1)

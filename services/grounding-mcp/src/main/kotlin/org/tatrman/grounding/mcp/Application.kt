@@ -23,6 +23,7 @@ import shared.ktor.mcp.installMcpKtorBase
 import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
 import kotlin.time.Duration.Companion.seconds
+import shared.ktor.serveUntilStopped
 
 private const val TOOL_TIMEOUT_MS = 25_000L
 
@@ -108,7 +109,7 @@ fun main(): Unit =
                         },
                     )
                 },
-            ).start(wait = true)
+            ).serveUntilStopped()
         } finally {
             chrono.close()
             geo.close()

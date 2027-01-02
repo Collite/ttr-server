@@ -223,7 +223,7 @@ in another namespace needs both in one entry. The policy takes effect where the 
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | liveness |
+| GET | `/health` | liveness: the process answers over HTTP. It does not ask the gRPC server or the connections behind it. A lost HTTP server ends the process with [exit code 4](../libraries.md#exit-codes) |
 | GET | `/ready` | 200 when the downstream clients are wired and an enabled Flight edge is running |
 | GET | `/status` | gRPC port, active runs, cache statistics, `worlds`, `require_world`, the `flight` block |
 | POST | `/refresh` | empty the plan cache; answers `cleared_entries` |

@@ -254,6 +254,10 @@ and MCP tools.
   embedded server and
   `Application.installKtorServerBase(config)` installs JSON content negotiation, CORS, call logging
   and forwarded headers.
+- `serveUntilStopped()` starts such a server and waits until the process is stopped. Every Kotlin service and MCP tool of this
+  repository starts with it. When the server is lost while the process goes on, the process ends itself with
+  [a code of its own](#exit-codes). `ports` names the ports to watch when a process has a second server, `within` the longest time
+  for its shutdown hooks, and `beforeTheEnd` waits for an end that the process has begun in its own way.
 - `KtorConfigFactory.mcpFromConfig(...)`, `McpKtorServerBootstrap` and
   `Application.installMcpKtorBase(...)` do the same for an MCP server, with `/health` and `/ready`;
   `McpKtorConfig.timeoutFor(tool)` gives a tool's timeout. `mountMcpStreamableHttp(path = "/mcp", …)` and
@@ -273,6 +277,22 @@ and MCP tools.
 | `mcp.connection-idle-timeout-seconds`, `mcp.request-timeout-seconds` | `120`, `90` | MCP server timeouts. |
 | `mcp.default-tool-timeout-ms`, `mcp.tool-timeouts.<tool>` | `60000` | Tool timeouts. |
 | `security.admin-api-keys` | none | Comma-separated admin keys for `adminOnly`. |
+
+<a id="exit-codes"></a>
+**The exit codes of the Kotlin services**
+
+| Code | What happened |
+|---|---|
+| 143 | the process was told to stop (`SIGTERM`), by Kubernetes or by hand |
+| 1 | the start failed; the log has the error |
+| 3 | `automation` only: [its memory ran out](units/automation.md#when-memory-runs-out) |
+| 4 | an HTTP server of the process was lost; the log has one line at `ERROR` that begins with `The server is lost` |
+| 137 | the process was killed from outside. With `OOMKilled` the container met its memory limit |
+
+- **A server is lost** when its own wait ends although nobody stops the process, or when its port was open and then refuses three
+  knocks in a row, 5 seconds apart. The process then ends within 30 seconds, in `automation` after the steps in flight
+  ([a replica that stops](units/automation.md#a-replica-that-stops)). Kubernetes starts it again.
+- **What is not noticed:** a server that takes connections and answers none. The liveness probe is for that, so it stays needed.
 
 ## lex-matcher-core
 

@@ -473,6 +473,8 @@ then the process exits. Kubernetes starts it again, and the runs go on.
   stops, `/health` stays `UP`, and until Kubernetes has seen `/ready` it still sends requests here; what is no read is answered `503 draining`.
 - **What does not end it:** the memory that DuckDB takes outside the heap for a decision, and what `query` or another service says of its own
   memory. Those fail the step only.
+- **When it is the HTTP server that is lost,** for this or another reason, the replica stops in the same way and exits with the
+  [exit code 4](../libraries.md#exit-codes). When both happen, the code is that of the end that began first.
 - **What it does not notice:** a connection that hangs after an error of another kind. Then only the steps that use it fail, by their `timeout`.
 
 **Two replicas in one step.** The lock of a step can lapse while its replica lives, after a long pause or a cut to the database;

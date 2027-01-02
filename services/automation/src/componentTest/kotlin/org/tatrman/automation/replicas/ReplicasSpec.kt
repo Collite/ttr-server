@@ -8,6 +8,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -177,6 +178,9 @@ class ReplicasSpec :
                     a.open()
                     b.sealed(inFlight, Duration.ofSeconds(12)).text("status") shouldBe "done"
                     withClue(a.log().takeLast(2000)) { a.ended(Duration.ofSeconds(15)) shouldBe true }
+                    // The code of a stop by signal, and nobody takes the stop for a loss.
+                    a.exitCode shouldBe 143
+                    a.log() shouldNotContain "The server is lost"
                     journal(inFlight) shouldContainExactly
                         listOf("read_type r0 -", "release r0 done_confirmed", "read_tail r1 -")
                     runs.filter { a.entered(it) } shouldContainExactlyInAnyOrder listOf(inFlight)

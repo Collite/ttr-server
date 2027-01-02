@@ -34,6 +34,7 @@ import org.tatrman.docwh.store.http.searchRoutes
 import org.tatrman.docwh.store.http.runStateRoutes
 import org.tatrman.docwh.store.http.vectorRoutes
 import org.tatrman.docwh.store.http.unitRoutes
+import shared.ktor.serveUntilStopped
 
 private val log = LoggerFactory.getLogger("org.tatrman.docwh.store.Application")
 
@@ -75,7 +76,7 @@ fun main() {
 
     embeddedServer(Netty, port = probePort, host = "0.0.0.0", module = {
         probeModule(meterRegistry, stores.profile)
-    }).start(wait = true)
+    }).serveUntilStopped(ports = listOf(probePort, httpPort))
 }
 
 fun Application.apiModule(services: CorpusServices) {

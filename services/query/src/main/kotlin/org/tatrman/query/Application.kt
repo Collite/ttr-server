@@ -57,6 +57,7 @@ import org.tatrman.query.world.Worlds
 import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.logging.IncomingCallLoggingInterceptor
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
@@ -67,7 +68,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.query.Application")
 fun main() {
     val config = ConfigFactory.load()
     val serverConfig = KtorConfigFactory.fromConfig(config, "query", 7305)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(config) }.serveUntilStopped()
 }
 
 fun Application.module(config: Config) {

@@ -60,6 +60,7 @@ import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.S3Configuration
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import shared.ktor.serveUntilStopped
 
 private val log = LoggerFactory.getLogger("org.tatrman.docwh.pipeline.Application")
 
@@ -158,7 +159,7 @@ fun main() {
             stage.failure,
             assetContent = stage.store,
         )
-    }).start(wait = true)
+    }).serveUntilStopped()
 }
 
 /**

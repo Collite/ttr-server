@@ -46,6 +46,7 @@ import shared.ktor.KtorConfigFactory
 import shared.ktor.KtorServerBootstrap
 import shared.logging.IncomingCallLoggingInterceptor
 import shared.ktor.installKtorServerBase
+import shared.ktor.serveUntilStopped
 import shared.otel.OtelEndpointConfig
 import shared.otel.createOpenTelemetrySdk
 
@@ -54,7 +55,7 @@ private val log = LoggerFactory.getLogger("org.tatrman.validate.Application")
 fun main() {
     val config = loadValidateConfig()
     val serverConfig = KtorConfigFactory.fromConfig(config, "validate", 7285)
-    KtorServerBootstrap.createServer(serverConfig) { module(config) }.start(wait = true)
+    KtorServerBootstrap.createServer(serverConfig) { module(config) }.serveUntilStopped()
 }
 
 /**

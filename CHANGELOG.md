@@ -16,6 +16,10 @@ outside this repo could notice is in.
 
 ## Unreleased
 
+- **All Kotlin services and MCP tools: a process that has lost its HTTP server ends with the exit code 4.** The log has one line at `ERROR` that
+  begins with `The server is lost`, and Kubernetes starts the container again. A stop by signal keeps its code 143, a failed start its 1 and
+  the end of memory in `automation` its 3. The library
+  `org.tatrman:ktor-configurator` has the function for it, `serveUntilStopped()`. More in the [reference](docs/reference/libraries.md#exit-codes).
 - **`resolver`: a value label is found in another case, under the entity that the question names.** „Kolik stížností na kvalitu
   máme?“ now meets the complaint type `Kvalita`, and „ztracených zákazníků“ the customer's status `Ztracený`; the words stayed open,
   and the count was of everything. Labels of several words are found as they are written („faktur po splatnosti“). `neúspěšných` never

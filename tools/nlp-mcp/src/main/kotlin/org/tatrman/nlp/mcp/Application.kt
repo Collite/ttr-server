@@ -24,6 +24,7 @@ import shared.ktor.mcp.McpKtorConfig
 import shared.ktor.mcp.installMcpKtorBase
 import shared.ktor.mcp.mountMcpStreamableHttp
 import shared.ktor.mcp.safeMcpTool
+import shared.ktor.serveUntilStopped
 
 val logger = LoggerFactory.getLogger("nlp-mcp")
 
@@ -114,7 +115,7 @@ fun main(): Unit =
                     },
                 )
             },
-        ).start(wait = true)
+        ).serveUntilStopped()
     }
 
 /**
