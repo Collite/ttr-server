@@ -95,9 +95,9 @@ object WorkflowBundles {
     }
 
     /**
-     * The compiled sample names three recipes and has none of them. Here they are, by hand, with nothing to decide.
-     * One uses a rule set and a shared context, which the workflow's own `uses` does not name. Two have a parameter of
-     * the model, so that the values of no two are alike.
+     * The compiled sample names three recipes and has none of them. Here they are, by hand, with nothing to decide, and
+     * with the route that the review of the sample names. One uses a rule set and a shared context, which the workflow's
+     * own `uses` does not name. Two have a parameter of the model, so that the values of no two are alike.
      */
     fun Path.recipes(change: (String) -> String = { it }) {
         val workflow = resolve(manifest("release_blocked_order")).readText()
@@ -123,7 +123,8 @@ object WorkflowBundles {
             file.writeText(
                 change(
                     """{"schemaVersion": 5, "kind": "recipe", "name": "$name", "files": [], "tests": ["one"],
-                        "uses": [$uses], "islands": [], "recipe": {"roles": {}, "decision": {},
+                        "uses": [$uses], "islands": [],
+                        "recipe": {"roles": {"routes": [{"name": "released"}]}, "decision": {},
                         "parameters": [$parameters]},
                         "fingerprints": {"text": "${used(name)}", "values": "$values", "labels": ""}}""",
                 ),

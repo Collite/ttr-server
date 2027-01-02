@@ -212,11 +212,11 @@ class ReviewedRunsSpec :
             }
         }
 
-        "a route that nothing decides gives no item and no error, and without a review the run has no rates" {
+        "a route that no decision of the run took gives no item, and without a review the run has no rates" {
             served { r ->
                 val run = r.ask(""""workflow": "decide_twice"""", """{"block": 1}""")
                 r.ended(run).text("status") shouldBe "done"
-                r.review(run) shouldBe """{"released": "1"}"""
+                r.review(run) shouldBe """{"hand_over": "1"}"""
                 r.items(run).shouldBeEmpty()
                 val bare = r.ask(""""workflow": "decide_lines"""", """{"order": 3}""")
                 r.ended(bare).text("status") shouldBe "partial"
@@ -269,6 +269,6 @@ private val WORLD =
     def deployment each { workflow: judge_each, run_as: caller, review: { active: share, short: share } }
     def deployment state { recipe: still_blocked, run_as: caller, review: { active: share } }
     def deployment dry { workflow: decide_state, run_as: caller, dry_run: true, review: { active: share } }
-    def deployment twice { workflow: decide_twice, run_as: caller, review: { released: share } }
+    def deployment twice { workflow: decide_twice, run_as: caller, review: { hand_over: share } }
     def deployment lines { workflow: decide_lines, run_as: caller }
     """
