@@ -142,6 +142,9 @@ dependencies {
     "componentTestImplementation"(libs.kotlinx.coroutines.core)
     "componentTestImplementation"(libs.arrow.vector)
     "componentTestImplementation"(libs.arrow.memory.netty)
+    // EmptyValueComponentSpec sends what the translator writes for SQL Server.
+    "componentTestImplementation"(libs.tatrman.ttr.translator)
+    "componentTestImplementation"(testFixtures(libs.tatrman.ttr.translator))
 }
 
 // Arrow's Netty allocator needs these JDK-module opens on the componentTest JVM,
